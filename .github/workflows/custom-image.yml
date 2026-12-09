@@ -96,6 +96,23 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Export the image frontend for Cloudflare
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          target: frontend-artifacts
+          outputs: type=local,dest=./frontend-dist
+          cache-from: type=gha
+
+      - name: Upload exact frontend build
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend-dist/
+          if-no-files-found: error
+
       - name: Publish deployment summary
         run: |
           {

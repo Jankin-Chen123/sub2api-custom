@@ -40,6 +40,9 @@ RUN pnpm run build
 # -----------------------------------------------------------------------------
 # Stage 2: Backend Builder
 # -----------------------------------------------------------------------------
+FROM scratch AS frontend-artifacts
+COPY --from=frontend-builder /app/backend/internal/web/dist /
+
 FROM ${GOLANG_IMAGE} AS backend-builder
 
 # Build arguments for version info (set by CI)
