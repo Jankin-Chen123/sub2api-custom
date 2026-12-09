@@ -7,9 +7,12 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 )
 
 type fakeRepoForAdapter struct {
+	initialCtx         context.Context
 	upsertCalledWith   []UserPlatformQuotaRecord
 	upsertCalledUserID int64
 	upsertErr          error
@@ -17,7 +20,8 @@ type fakeRepoForAdapter struct {
 	resetErr           error
 }
 
-func (f *fakeRepoForAdapter) BulkInsertInitial(_ context.Context, _ []UserPlatformQuotaRecord) error {
+func (f *fakeRepoForAdapter) BulkInsertInitial(ctx context.Context, _ []UserPlatformQuotaRecord) error {
+	f.initialCtx = ctx
 	return nil
 }
 func (f *fakeRepoForAdapter) GetByUserPlatform(_ context.Context, _ int64, _ string) (*UserPlatformQuotaRecord, error) {
@@ -52,6 +56,28 @@ func TestGenericAdapter_UpsertForUser_ForwardsRecords(t *testing.T) {
 	}
 	if fake.upsertCalledUserID != 42 {
 		t.Errorf("forwarded userID = %d, want 42", fake.upsertCalledUserID)
+	}
+}
+
+func TestGenericAdapter_BulkInsertInitial_DetachesCallerTransaction(t *testing.T) {
+	fake := &fakeRepoForAdapter{}
+	adapter := NewUserPlatformQuotaServiceAdapter(fake)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	tx := &dbent.Tx{}
+	txCtx := dbent.NewTxContext(ctx, tx)
+	if err := adapter.BulkInsertInitial(txCtx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fake.initialCtx == nil || dbent.TxFromContext(fake.initialCtx) != nil {
+		t.Fatal("best-effort defaults must not participate in the caller transaction")
+	}
+	if dbent.TxFromContext(txCtx) != tx {
+		t.Fatal("caller transaction context was changed")
+	}
+	cancel()
+	if !errors.Is(fake.initialCtx.Err(), context.Canceled) {
+		t.Fatal("detaching the transaction must preserve request cancellation")
 	}
 }
 

@@ -120,12 +120,8 @@ func TestSnapshotPlatformQuotaDefaults_AllUnlimitedSkipsInsert(t *testing.T) {
 	}
 }
 
-// TestSnapshotPlatformQuotaDefaults_DetachesCallerTransaction 锁定 fix① 不变量：
-// 平台配额快照是 best-effort，必须脱离调用方事务执行——这样它失败（例如某平台
-// 违反 user_platform_quotas 的 CHECK 约束）也不会把调用方的注册主事务标记为 aborted。
-// 历史 bug：snapshot 在 OAuth pending handler 的 binding tx 中执行，grok 违约毒化整个
-// 事务 → consumePendingOAuthBrowserSessionTx 撞 "transaction aborted" → 500 → 清 cookie → 404。
-func TestSnapshotPlatformQuotaDefaults_DetachesCallerTransaction(t *testing.T) {
+// 事务隔离由 repository adapter 负责，service 保留请求上下文。
+func TestSnapshotPlatformQuotaDefaults_ForwardsCallerContext(t *testing.T) {
 	fakeRepo := &fakeInsertRecorder{}
 	s := &AuthService{userPlatformQuotaRepo: fakeRepo}
 
@@ -146,8 +142,8 @@ func TestSnapshotPlatformQuotaDefaults_DetachesCallerTransaction(t *testing.T) {
 	if fakeRepo.lastCtx == nil {
 		t.Fatal("expected BulkInsertInitial to be called")
 	}
-	if dbent.TxFromContext(fakeRepo.lastCtx) != nil {
-		t.Error("快照必须脱离调用方事务执行（best-effort，失败不得毒化注册事务），但 repo 收到了仍携带事务的 ctx")
+	if fakeRepo.lastCtx != txCtx {
+		t.Error("service must preserve the caller context for the repository port")
 	}
 }
 

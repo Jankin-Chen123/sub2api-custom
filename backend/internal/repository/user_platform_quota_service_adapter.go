@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
@@ -76,7 +77,7 @@ func (a *userPlatformQuotaServiceAdapter) BulkInsertInitial(ctx context.Context,
 			MonthlyLimitUSD: r.MonthlyLimitUSD,
 		}
 	}
-	return a.inner.BulkInsertInitial(ctx, repoRecords)
+	return a.inner.BulkInsertInitial(dbent.WithoutTx(ctx), repoRecords)
 }
 
 // UpsertForUser 全量替换该用户所有平台限额。
@@ -172,7 +173,7 @@ func (a *genericUserPlatformQuotaAdapter) BulkInsertInitial(ctx context.Context,
 			MonthlyLimitUSD: r.MonthlyLimitUSD,
 		}
 	}
-	return a.inner.BulkInsertInitial(ctx, repoRecords)
+	return a.inner.BulkInsertInitial(dbent.WithoutTx(ctx), repoRecords)
 }
 
 // UpsertForUser 全量替换（通用 adapter 实现）。

@@ -1,10 +1,6 @@
 package service
 
-import (
-	"context"
-
-	dbent "github.com/Wei-Shaw/sub2api/ent"
-)
+import "context"
 
 // snapshotUserPlatformQuotaDefaults initializes configured limits for a new user.
 // Callers keep failures best-effort and log them without failing user creation.
@@ -30,5 +26,5 @@ func snapshotUserPlatformQuotaDefaults(ctx context.Context, repo UserPlatformQuo
 		return nil
 	}
 	// A failed best-effort write must not abort the caller's transaction.
-	return repo.BulkInsertInitial(dbent.WithoutTx(ctx), records)
+	return repo.BulkInsertInitial(ctx, records)
 }

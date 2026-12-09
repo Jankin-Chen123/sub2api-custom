@@ -56,6 +56,7 @@ type UserPlatformQuotaRepository interface {
 	// GetByUserPlatform 查询单条配额记录，未找到时返回 (nil, nil)。
 	GetByUserPlatform(ctx context.Context, userID int64, platform string) (*UserPlatformQuotaRecord, error)
 	// BulkInsertInitial 幂等批量插入初始配额记录：冲突时只补既有行为 NULL 的档位；三档全空的记录跳过。
+	// 实现必须在调用方事务之外写入，best-effort 失败不得中止注册事务。
 	BulkInsertInitial(ctx context.Context, records []UserPlatformQuotaRecord) error
 	// IncrementUsageWithReset 原子地累加用量，若窗口已过期则先重置再累加；记录不存在时不建行、直接返回 nil。
 	IncrementUsageWithReset(ctx context.Context, userID int64, platform string, cost float64, now time.Time) error
