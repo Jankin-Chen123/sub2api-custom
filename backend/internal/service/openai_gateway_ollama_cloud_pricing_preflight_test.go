@@ -72,7 +72,9 @@ func assertPricingPreflightRejected(t *testing.T, c *gin.Context, upstream *http
 	require.Nil(t, upstream.lastBody)
 	require.Equal(t, http.StatusBadRequest, rec.Code, "client-visible 状态码必须是 400")
 	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
-	require.Contains(t, rec.Body.String(), wantModel, "错误体必须点名未定价模型")
+	require.Contains(t, rec.Body.String(), "所选模型暂不可用")
+	require.NotContains(t, rec.Body.String(), wantModel)
+	require.NotContains(t, rec.Body.String(), "model_mapping")
 	require.True(t, IsResponseCommitted(c), "响应已提交标记必须置位（handler 不再追加 fallback 错误）")
 
 	var unpricedErr *openAIOllamaCloudUnpricedModelError

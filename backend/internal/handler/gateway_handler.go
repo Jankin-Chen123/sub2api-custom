@@ -23,6 +23,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
@@ -126,6 +127,7 @@ func NewGatewayHandler(
 // Messages handles Claude API compatible messages endpoint
 // POST /v1/messages
 func (h *GatewayHandler) Messages(c *gin.Context) {
+	initGatewayUpstreamAttemptBudget(c, h.cfg)
 	// 从context获取apiKey和user（ApiKeyAuth中间件已设置）
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -222,6 +224,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	setOpsRequestContext(c, reqModel, reqStream)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(reqStream, false)))
 	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricing(c.Request.Context())
+	pricingCtx = h.gatewayService.PrepareAdaptiveSchedulerRequest(pricingCtx, service.AdaptiveSchedulerMessages, body, reqStream)
 	c.Request = c.Request.WithContext(pricingCtx)
 
 	// 验证 model 必填
@@ -1109,7 +1112,9 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				result = adaptOpenAIForwardResultToForwardResult(openAIResult)
 				err = delegateErr
 			} else {
-				result, err = h.gatewayService.Forward(requestCtx, c, account, attemptParsedReq)
+				forwardCtx := service.BeginAdaptiveSchedulerAttempt(requestCtx)
+				result, err = h.gatewayService.Forward(forwardCtx, c, account, attemptParsedReq)
+				h.gatewayService.ObserveAdaptiveSchedulerAttempt(forwardCtx, account, attemptParsedReq.Model, result, err)
 			}
 
 			// 兜底释放串行锁（正常情况已通过回调提前释放）
@@ -1226,7 +1231,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						zap.Any("fallback_group_id", fallbackGroupID),
 						zap.Bool("fallback_used", fallbackUsed),
 					)
-					if !fallbackUsed && fallbackGroupID != nil && *fallbackGroupID > 0 {
+					if !fallbackUsed && fallbackGroupID != nil && *fallbackGroupID > 0 && service.GatewayUpstreamRetryAvailable(c.Request.Context()) {
 						fallbackGroup, err := h.gatewayService.ResolveGroupByID(c.Request.Context(), *fallbackGroupID)
 						if err != nil {
 							reqLog.Warn("gateway.resolve_fallback_group_failed", zap.Int64("fallback_group_id", *fallbackGroupID), zap.Error(err))
@@ -2191,17 +2196,12 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 				respCode = *rule.ResponseCode
 			}
 
-			// 确定响应消息
-			msg := service.ExtractUpstreamErrorMessage(responseBody)
-			if !rule.PassthroughBody && rule.CustomMessage != nil {
-				msg = *rule.CustomMessage
-			}
-
 			if rule.SkipMonitoring {
 				c.Set(service.OpsSkipPassthroughKey, true)
 			}
 
-			h.handleStreamingAwareError(c, respCode, "upstream_error", msg, streamStarted)
+			public := publicerror.ForRule(statusCode, respCode, responseBody)
+			h.handleStreamingAwareErrorWithCode(c, public.Status, public.Type, public.Code, public.Message, streamStarted)
 			return
 		}
 	}
@@ -2210,9 +2210,20 @@ func (h *GatewayHandler) handleFailoverExhausted(c *gin.Context, failoverErr *se
 	upstreamMsg := service.ExtractUpstreamErrorMessage(responseBody)
 	service.SetOpsUpstreamError(c, statusCode, upstreamMsg, "")
 
-	// 使用默认的错误映射
-	status, errType, errMsg := h.mapUpstreamError(statusCode)
-	h.handleStreamingAwareError(c, status, errType, errMsg, streamStarted)
+	public := publicGatewayFailoverError(failoverErr)
+	h.handleStreamingAwareErrorWithCode(c, public.Status, public.Type, public.Code, public.Message, streamStarted)
+
+}
+
+func publicGatewayFailoverError(failoverErr *service.UpstreamFailoverError) publicerror.Error {
+	switch failoverErr.Reason {
+	case service.GatewayFailureReasonContentPolicy:
+		return publicerror.Local(http.StatusBadRequest, "invalid_request_error", "content_policy_violation", "")
+	case service.GatewayFailureReasonUpstreamBalance, service.GatewayFailureReasonUpstreamKey, service.GatewayFailureReasonUpstreamModel:
+		return publicerror.Local(http.StatusServiceUnavailable, "api_error", "", "")
+	default:
+		return publicerror.Upstream(failoverErr.StatusCode, failoverErr.ResponseBody)
+	}
 }
 
 // handleFailoverExhaustedSimple 简化版本，用于没有响应体的情况
@@ -2255,20 +2266,17 @@ func (h *GatewayHandler) handleStreamingAwareErrorWithCode(c *gin.Context, statu
 		// response.completed/failed/incomplete/cancelled 集合。
 		// Anthropic-backed Responses 路径同样会因为通用 error 帧被拒。
 		if inboundIsResponses(c) {
-			if writeResponsesFailedSSE(c, errType, code, message) {
+			if writeResponsesFailedSSE(c, status, errType, code, message) {
 				return
 			}
 		}
-		// Stream already started, send error as SSE event then close
 		flusher, ok := c.Writer.(http.Flusher)
 		if ok {
-			// SSE 错误事件固定 schema，使用 Quote 直拼可避免额外 Marshal 分配。
-			errorCode := ""
-			if code != "" {
-				errorCode = `,"code":` + strconv.Quote(code)
-			}
-			errorEvent := `data: {"type":"error","error":{"type":` + strconv.Quote(errType) + errorCode + `,"message":` + strconv.Quote(message) + `}}` + "\n\n"
-			if _, err := fmt.Fprint(c.Writer, errorEvent); err != nil {
+			e := publicerror.Local(status, errType, code, message)
+			event := e.Envelope(publicerror.ForRequest(c))
+			event["type"] = "error"
+			payload, _ := json.Marshal(event)
+			if _, err := fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", payload); err != nil {
 				_ = c.Error(err)
 			}
 			flusher.Flush()
@@ -2378,14 +2386,7 @@ func (h *GatewayHandler) errorResponse(c *gin.Context, status int, errType, mess
 }
 
 func (h *GatewayHandler) errorResponseWithCode(c *gin.Context, status int, errType, code, message string) {
-	errorObject := gin.H{"type": errType, "message": message}
-	if code != "" {
-		errorObject["code"] = code
-	}
-	c.JSON(status, gin.H{
-		"type":  "error",
-		"error": errorObject,
-	})
+	publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(status, errType, code, message))
 }
 
 // CountTokens handles token counting endpoint

@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -152,7 +153,7 @@ func (s *GatewayService) ForwardAsChatCompletions(
 				UpstreamURL: safeUpstreamURL(upstreamReq.URL.String()),
 			})
 		}
-		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken {
+		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken && GatewayUpstreamRetryAvailable(ctx) {
 			if rotatedToken := s.rotatedClaudeAccessToken(ctx, account, token); rotatedToken != "" {
 				_ = resp.Body.Close()
 				token = rotatedToken
@@ -168,6 +169,10 @@ func (s *GatewayService) ForwardAsChatCompletions(
 	// For example, OpenAI xhigh is forwarded as output_config.effort=max.
 	reasoningEffort := NormalizeClaudeOutputEffort(gjson.GetBytes(forwardedBody, "output_config.effort").String())
 	reasoningEffort = ApplyThinkingEnabledFallback(reasoningEffort, forwardedBody, mappedModel)
+
+	if classified := s.classifiedGatewayHTTPError(ctx, c, account, resp, mappedModel, false); classified != nil {
+		return nil, classified
+	}
 
 	// 12. Handle error response with failover
 	if resp.StatusCode >= 400 {
@@ -253,6 +258,10 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		result, handleErr = s.handleCCBufferedFromAnthropic(resp, c, originalModel, mappedModel, reasoningEffort, startTime)
 	}
 
+	var sseErr *sseStreamErrorEventError
+	if errors.As(handleErr, &sseErr) {
+		return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, mappedModel, false)
+	}
 	return result, handleErr
 }
 
@@ -375,6 +384,11 @@ func (s *GatewayService) handleCCBufferedFromAnthropic(
 	streamStatus.readErr = scanner.Err()
 	if failure := streamStatus.failure(); failure != nil {
 		_ = resp.Body.Close()
+		var sseErr *sseStreamErrorEventError
+		if finalResp == nil && errors.As(failure.err, &sseErr) &&
+			classifyGatewayUpstreamRejection(http.StatusForbidden, []byte(sseErr.RawData)) != "" {
+			return nil, sseErr
+		}
 		writeGatewayCCError(c, http.StatusBadGateway, "server_error", failure.message)
 		return &ForwardResult{
 			UpstreamResponseModel:         observer.Model(),
@@ -634,12 +648,7 @@ func (s *GatewayService) handleCCStreamingFromAnthropic(
 // the Anthropic-upstream CC forwarding path.
 func writeGatewayCCError(c *gin.Context, statusCode int, errType, message string) {
 	MarkResponseCommitted(c)
-	c.JSON(statusCode, gin.H{
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(statusCode, errType, "", message))
 }
 
 // anthropicChatStreamHasUsage distinguishes an explicit zero-valued usage object

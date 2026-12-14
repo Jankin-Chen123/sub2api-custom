@@ -19,7 +19,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // ErrorPolicySkipped 的客户端写出契约（与 OpenAI 网关路径对齐）：
-//   - 池模式：不可 failover 的 4xx 按上游原始状态码/响应体保真写出，不改写成 5xx；
+//   - 池模式：不可 failover 的 4xx 保留 HTTP 状态，向客户端写标准化错误；
 //   - 自定义错误码未命中：统一 500 + 固定文案，上游细节只进 ops 错误日志；
 //   - 可 failover 的状态码（两种账号）一律换号，不透传。
 // ---------------------------------------------------------------------------
@@ -94,7 +94,8 @@ func TestGeminiForwardNative_PoolModeSkipped400PassthroughRealStatus(t *testing.
 	require.False(t, errors.As(err, &failoverErr), "池模式 400 不应换号")
 	require.Contains(t, err.Error(), "gemini upstream error: 400")
 	require.Equal(t, http.StatusBadRequest, rec.Code, "状态码应保真为上游 400")
-	require.Equal(t, upstreamBody, rec.Body.String(), "响应体应原样透传")
+	require.JSONEq(t, `{"error":{"code":400,"message":"请求参数无效，请检查接口要求后重试。","status":"INVALID_ARGUMENT"}}`, rec.Body.String())
+	require.NotContains(t, rec.Body.String(), geminiSkippedTestUpstreamMsg)
 }
 
 func TestGeminiForwardNative_PoolModeSkipped503Failover(t *testing.T) {
@@ -129,7 +130,7 @@ func TestGeminiForwardNative_CustomCodesMiss400HiddenAs500(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, geminiCustomCodeSkippedClientMessage, errObj["message"])
+	require.Equal(t, "服务处理请求时发生错误，请稍后重试。", errObj["message"])
 	require.NotContains(t, rec.Body.String(), geminiSkippedTestUpstreamMsg, "上游细节不应透传给客户端")
 }
 
@@ -169,10 +170,10 @@ func TestGeminiForwardAsChatCompletions_CustomCodesMiss400HiddenAs500(t *testing
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "api_error", errObj["type"])
-	require.Equal(t, geminiCustomCodeSkippedClientMessage, errObj["message"])
+	require.Equal(t, "服务处理请求时发生错误，请稍后重试。", errObj["message"])
 }
 
-func TestGeminiForwardAsChatCompletions_PoolMode400KeepsUpstreamMessage(t *testing.T) {
+func TestGeminiForwardAsChatCompletions_PoolMode400ReturnsLocalizedClientError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc, _ := newGeminiSkippedWriteService(http.StatusBadRequest, geminiSkippedTestUpstreamBody())
 	rec := httptest.NewRecorder()
@@ -191,10 +192,11 @@ func TestGeminiForwardAsChatCompletions_PoolMode400KeepsUpstreamMessage(t *testi
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "invalid_request_error", errObj["type"])
-	require.Equal(t, geminiSkippedTestUpstreamMsg, errObj["message"], "应回传上游 message")
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", errObj["message"])
+	require.NotContains(t, rec.Body.String(), geminiSkippedTestUpstreamMsg)
 }
 
-func TestWriteGeminiMappedError_400KeepsUpstreamMessage(t *testing.T) {
+func TestWriteGeminiMappedError_400KeepsStatusAndHidesDiagnostic(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	svc := &GeminiMessagesCompatService{cfg: &config.Config{}}
 	rec := httptest.NewRecorder()
@@ -209,5 +211,6 @@ func TestWriteGeminiMappedError_400KeepsUpstreamMessage(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
 	errObj, ok := got["error"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, geminiSkippedTestUpstreamMsg, errObj["message"], "应回传上游 message")
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", errObj["message"])
+	require.NotContains(t, rec.Body.String(), geminiSkippedTestUpstreamMsg)
 }

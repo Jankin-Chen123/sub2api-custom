@@ -1,11 +1,10 @@
 package middleware
 
 import (
-	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 
 	"github.com/gin-gonic/gin"
@@ -63,8 +62,7 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 			return
 		}
 		MarkIngressRejected(c, IngressRejectConflictingRequestFields)
-		// 字段名来自客户端请求体，回显时加引号并限制在 64 个字符以内。
-		writeGatewayInvalidRequest(c, http.StatusBadRequest, fmt.Sprintf("Request body declares field %.64q more than once", field))
+		publicerror.Write(c, publicerror.ForRequest(c), publicerror.ConflictingField(field))
 		c.Abort()
 	}
 }
@@ -75,21 +73,5 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 // 相同；不复用它，是因为现有的 Anthropic / OpenAI 写入器把非 404/403 的状态写成
 // api_error / model_not_found。
 func writeGatewayInvalidRequest(c *gin.Context, status int, message string) {
-	path := ""
-	if c.Request != nil && c.Request.URL != nil {
-		path = c.Request.URL.Path
-	}
-	switch {
-	case strings.HasPrefix(path, "/v1beta") || strings.HasPrefix(path, "/antigravity/v1beta"):
-		GoogleErrorWriter(c, status, message)
-	case strings.Contains(path, "/messages"):
-		c.JSON(status, gin.H{
-			"type":  "error",
-			"error": gin.H{"type": "invalid_request_error", "message": message},
-		})
-	default:
-		c.JSON(status, gin.H{
-			"error": gin.H{"type": "invalid_request_error", "message": message},
-		})
-	}
+	publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(status, publicerror.DefaultType(status), "", message))
 }

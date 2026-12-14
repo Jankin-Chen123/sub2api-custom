@@ -247,7 +247,7 @@ func TestPassthroughLifecycle_LaterTurnPreOutputRateLimitRequestsReconnect(t *te
 	var websocketCloseErr coderws.CloseError
 	require.ErrorAs(t, err, &websocketCloseErr)
 	require.Equal(t, coderws.StatusTryAgainLater, websocketCloseErr.Code)
-	require.Equal(t, "upstream rate limit exceeded; please reconnect", websocketCloseErr.Reason)
+	require.Equal(t, "服务暂时不可用，请稍后重试。", websocketCloseErr.Reason)
 	require.Len(t, repo.rateLimitCalls, 1)
 	require.WithinDuration(t, time.Unix(resetAt, 0), repo.rateLimitCalls[0], 2*time.Second)
 
@@ -256,6 +256,7 @@ func TestPassthroughLifecycle_LaterTurnPreOutputRateLimitRequestsReconnect(t *te
 		var closeErr *OpenAIWSClientCloseError
 		require.ErrorAs(t, err, &closeErr)
 		require.Equal(t, coderws.StatusTryAgainLater, closeErr.StatusCode())
+		require.Equal(t, "upstream rate limit exceeded; please reconnect", closeErr.Reason())
 	case <-time.After(time.Second):
 		t.Fatal("later-turn rate limit did not terminate passthrough")
 	}
@@ -365,10 +366,10 @@ func TestPassthroughLifecycle_NonCyberFailureKeepsAccountSideEffects(t *testing.
 	defer cancelControl(context.Canceled)
 	upstream := newStagedPassthroughConn()
 	upstream.Send(`{"type":"response.failed","response":{"id":"resp_non_cyber","error":{"type":"authentication_error","code":"invalid_api_key","status_code":401,"message":"credential rejected"},"usage":{"input_tokens":3,"output_tokens":1}}}`)
-	repo := &openAIStream403AccountRepo{}
 	svc := newPassthroughLifecycleService(passthroughLifecycleConfig(), upstream)
-	svc.rateLimitService = NewRateLimitService(repo, nil, svc.cfg, nil, nil)
 	account := passthroughLifecycleAccount()
+	repo := &gatewayCooldownTestRepo{account: account}
+	svc.rateLimitService = NewRateLimitService(repo, nil, svc.cfg, nil, nil)
 
 	markSeen := make(chan *CyberPolicyMark, 1)
 	server, serverErr := startPassthroughLifecycleServerWithHooks(
@@ -395,8 +396,10 @@ func TestPassthroughLifecycle_NonCyberFailureKeepsAccountSideEffects(t *testing.
 	case <-time.After(3 * time.Second):
 		t.Fatal("non-cyber terminal event did not complete its turn")
 	}
-	require.Equal(t, 1, repo.setErrorCalls, "non-cyber credential failure must retain account failure side effects")
-	require.True(t, svc.isOpenAIAccountRuntimeBlocked(account))
+	require.Equal(t, StatusActive, account.Status, "upstream API-key rejection temporarily pauses scheduling")
+	require.False(t, account.IsSchedulable())
+	require.NotNil(t, account.TempUnschedulableUntil)
+	require.WithinDuration(t, time.Now().Add(gatewayAPIKeyCooldown), *account.TempUnschedulableUntil, time.Second)
 	require.NoError(t, clientConn.Close(coderws.StatusNormalClosure, "done"))
 	select {
 	case <-serverErr:
@@ -435,7 +438,7 @@ func TestPassthroughLifecycle_CyberSkipsFailureAccountSideEffects(t *testing.T) 
 	}
 }
 
-func TestPassthroughLifecycle_CloseReasonTruncationPreservesUTF8(t *testing.T) {
+func TestPassthroughLifecycle_CloseReasonSanitizationPreservesUTF8(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	controlCtx, cancelControl := context.WithCancelCause(context.Background())
 	defer cancelControl(context.Canceled)
@@ -458,11 +461,14 @@ func TestPassthroughLifecycle_CloseReasonTruncationPreservesUTF8(t *testing.T) {
 	require.ErrorAs(t, err, &closeErr)
 	require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
 	require.True(t, utf8.ValidString(closeErr.Reason))
-	require.LessOrEqual(t, len(closeErr.Reason), 120)
-	require.Equal(t, strings.Repeat("a", 119), closeErr.Reason)
+	require.LessOrEqual(t, len(closeErr.Reason), 123)
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", closeErr.Reason)
 
 	select {
-	case <-serverErr:
+	case err := <-serverErr:
+		var internalCloseErr *OpenAIWSClientCloseError
+		require.ErrorAs(t, err, &internalCloseErr)
+		require.Equal(t, originalReason, internalCloseErr.Reason())
 	case <-time.After(3 * time.Second):
 		t.Fatal("passthrough close reason test did not exit")
 	}
@@ -642,7 +648,7 @@ func TestPassthroughLifecycle_ActiveTurnInactivityUsesReadTimeout(t *testing.T) 
 	var websocketCloseErr coderws.CloseError
 	require.ErrorAs(t, err, &websocketCloseErr)
 	require.Equal(t, coderws.StatusGoingAway, websocketCloseErr.Code)
-	require.Equal(t, "upstream websocket read timeout; please reconnect", websocketCloseErr.Reason)
+	require.Empty(t, websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
 		var closeErr *OpenAIWSClientCloseError
@@ -712,7 +718,7 @@ func TestPassthroughLifecycle_RejectsOverlappingResponseCreate(t *testing.T) {
 	var websocketCloseErr coderws.CloseError
 	require.ErrorAs(t, err, &websocketCloseErr)
 	require.Equal(t, coderws.StatusPolicyViolation, websocketCloseErr.Code)
-	require.Equal(t, "overlapping response.create is not supported", websocketCloseErr.Reason)
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
 		var closeErr *OpenAIWSClientCloseError
@@ -849,7 +855,7 @@ func TestPassthroughLifecycle_ResponseCreatedTimeoutClosesWithoutFailover(t *tes
 	var websocketCloseErr coderws.CloseError
 	require.ErrorAs(t, err, &websocketCloseErr)
 	require.Equal(t, coderws.StatusGoingAway, websocketCloseErr.Code)
-	require.Equal(t, "upstream produced no semantic output; please reconnect", websocketCloseErr.Reason)
+	require.Empty(t, websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
 		var failoverErr *UpstreamFailoverError
@@ -890,7 +896,7 @@ func TestPassthroughLifecycle_SecondTurnTimeoutIsNotFailoverSafe(t *testing.T) {
 	var websocketCloseErr coderws.CloseError
 	require.ErrorAs(t, err, &websocketCloseErr)
 	require.Equal(t, coderws.StatusGoingAway, websocketCloseErr.Code)
-	require.Equal(t, "upstream produced no semantic output; please reconnect", websocketCloseErr.Reason)
+	require.Empty(t, websocketCloseErr.Reason)
 	select {
 	case err := <-serverErr:
 		var failoverErr *UpstreamFailoverError
@@ -898,6 +904,7 @@ func TestPassthroughLifecycle_SecondTurnTimeoutIsNotFailoverSafe(t *testing.T) {
 		var closeErr *OpenAIWSClientCloseError
 		require.ErrorAs(t, err, &closeErr)
 		require.Equal(t, coderws.StatusGoingAway, closeErr.StatusCode())
+		require.Equal(t, "upstream produced no semantic output; please reconnect", closeErr.Reason())
 	case <-time.After(2500 * time.Millisecond):
 		t.Fatal("second turn first semantic output was left unbounded")
 	}

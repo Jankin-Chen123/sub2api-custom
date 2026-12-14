@@ -6,7 +6,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-const wsModelConflictCloseReason = "more than once"
+const wsModelConflictCloseReason = "请求字段 model 重复声明，请移除重复字段。"
 
 // 没有开启白名单的分组：首帧里重复 model 键取值不一致（计费按第一个、上游可能
 // 按最后一个绑定）必须以 1008 关闭，帧不到达上游。
@@ -72,7 +72,7 @@ func TestOpenAIResponsesWebSocket_IdenticalDuplicateKeysRejectedWithoutAllowlist
 				group:                   wsAllowlistGroup(false),
 				ingressMode:             mode,
 				firstFrameCloseExpected: true,
-				closeReason:             `declares field "model" more than once`,
+				closeReason:             wsModelConflictCloseReason,
 			})
 		})
 		t.Run(mode+"/subsequent_turn", func(t *testing.T) {
@@ -82,7 +82,7 @@ func TestOpenAIResponsesWebSocket_IdenticalDuplicateKeysRejectedWithoutAllowlist
 				group:                   wsAllowlistGroup(false),
 				ingressMode:             mode,
 				secondTurnCloseExpected: true,
-				closeReason:             `declares field "reasoning.effort" more than once`,
+				closeReason:             "请求字段 reasoning.effort 重复声明，请移除重复字段。",
 			})
 		})
 	}
@@ -98,7 +98,7 @@ func TestOpenAIResponsesWebSocket_ConflictingBillingFieldsRejected(t *testing.T)
 				group:                   wsAllowlistGroup(false),
 				ingressMode:             mode,
 				firstFrameCloseExpected: true,
-				closeReason:             `declares field "service_tier" more than once`,
+				closeReason:             "请求字段 service_tier 重复声明，请移除重复字段。",
 			})
 		})
 		t.Run(mode+"/subsequent_turn_reasoning_effort", func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestOpenAIResponsesWebSocket_ConflictingBillingFieldsRejected(t *testing.T)
 				group:                   wsAllowlistGroup(false),
 				ingressMode:             mode,
 				secondTurnCloseExpected: true,
-				closeReason:             `declares field "reasoning.effort" more than once`,
+				closeReason:             "请求字段 reasoning.effort 重复声明，请移除重复字段。",
 			})
 		})
 	}
@@ -123,6 +123,6 @@ func TestOpenAIResponsesWebSocket_PassthroughSessionUpdateDuplicateRejected(t *t
 		group:                 wsAllowlistGroup(false),
 		ingressMode:           service.OpenAIWSIngressModePassthrough,
 		midFrameCloseExpected: true,
-		closeReason:           `declares field "session.model" more than once`,
+		closeReason:           "请求字段 session.model 重复声明，请移除重复字段。",
 	})
 }

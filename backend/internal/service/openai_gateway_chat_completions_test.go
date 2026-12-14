@@ -1075,8 +1075,9 @@ func TestForwardAsChatCompletions_BufferedContextWindowResponseFailedReturnsErro
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
-	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.Contains(t, rec.Body.String(), "input exceeds the context window")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "context_length_exceeded")
+	require.Contains(t, rec.Body.String(), "输入超过模型的上下文长度限制")
 }
 
 func TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorWithoutFailover(t *testing.T) {
@@ -1120,9 +1121,10 @@ func TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorW
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
-	require.Equal(t, http.StatusBadGateway, rec.Code)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
-	require.Contains(t, rec.Body.String(), "input exceeds the context window")
+	require.Contains(t, rec.Body.String(), "context_length_exceeded")
+	require.Contains(t, rec.Body.String(), "输入超过模型的上下文长度限制")
 	require.NotContains(t, rec.Body.String(), "[DONE]")
 }
 
@@ -1162,7 +1164,7 @@ func TestForwardAsChatCompletions_StreamBareErrorAfterOutputDoesNotFailOver(t *t
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.Contains(t, rec.Body.String(), "partial")
-	require.Contains(t, rec.Body.String(), "temporary upstream failure")
+	require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
 	require.NotContains(t, rec.Body.String(), "[DONE]")
 }
 
@@ -1677,7 +1679,7 @@ func TestBuildChatStreamErrorSSE(t *testing.T) {
 	payload := strings.TrimSuffix(strings.TrimPrefix(got, "data: "), "\n\n")
 	require.Equal(t, "invalid_request_error", gjson.Get(payload, "error.type").String())
 	require.Equal(t, "cyber_policy", gjson.Get(payload, "error.code").String())
-	require.Equal(t, "blocked by policy", gjson.Get(payload, "error.message").String())
+	require.Equal(t, "请求内容触发安全策略，请调整输入后重试。", gjson.Get(payload, "error.message").String())
 }
 
 func TestGPT6RawChatRejectsReasoningToolCalls(t *testing.T) {
@@ -1814,7 +1816,11 @@ func TestGPT61SolRejectsDisabledReasoningBeforeForwarding(t *testing.T) {
 		_, err := svc.forwardAsRawChatCompletions(context.Background(), c, account, body, "")
 		require.Error(t, err)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
-		require.Contains(t, rec.Body.String(), "gpt-6.1-sol")
+		if strings.Contains(field, `"tools"`) {
+			require.Contains(t, rec.Body.String(), "当前模型的工具调用请使用 Responses 接口。")
+		} else {
+			require.Contains(t, rec.Body.String(), "当前模型不支持所选推理强度")
+		}
 	}
 }
 
@@ -1871,7 +1877,11 @@ func TestGPT61SolOnlyChatFallbackRejectsToolsAndDisabledReasoning(t *testing.T) 
 			}
 			require.Error(t, err)
 			require.Equal(t, http.StatusBadRequest, rec.Code)
-			require.Contains(t, rec.Body.String(), "gpt-6.1-sol")
+			if strings.Contains(body, `"tools"`) {
+				require.Contains(t, rec.Body.String(), "当前模型的工具调用请使用 Responses 接口。")
+			} else {
+				require.Contains(t, rec.Body.String(), "当前模型不支持所选推理强度")
+			}
 		}
 	}
 }

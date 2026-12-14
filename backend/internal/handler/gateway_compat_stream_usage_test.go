@@ -164,7 +164,12 @@ func TestGatewayCompatibilityHandlers_StreamUsageRecordedOnceWithTerminalEvent(t
 				require.Equal(t, 1, strings.Count(out, wantMarker), "exactly one terminal event")
 				require.NotContains(t, out, `data: {"type":"error"`, "the handler must not append a fallback frame")
 				if tc.completion == "" {
-					require.Contains(t, out, "stream_timeout")
+					if endpoint == "responses" {
+						require.Contains(t, out, `"code":"stream_timeout"`)
+						require.Contains(t, out, "响应流等待超时，请稍后重试。")
+					} else {
+						require.Contains(t, out, "服务暂时不可用，请稍后重试。")
+					}
 				}
 
 				run.billingRepo.mu.Lock()
@@ -192,7 +197,12 @@ func TestGatewayCompatibilityHandlers_IdleBeforeAnyEventWritesStreamError(t *tes
 			out := run.rec.Body.String()
 			require.Equal(t, 1, strings.Count(out, failureMarker), "exactly one terminal event")
 			require.NotContains(t, out, `data: {"type":"error"`, "the handler must not append a fallback frame")
-			require.Contains(t, out, "stream_timeout")
+			if endpoint == "responses" {
+				require.Contains(t, out, `"code":"stream_timeout"`)
+				require.Contains(t, out, "响应流等待超时，请稍后重试。")
+			} else {
+				require.Contains(t, out, "服务暂时不可用，请稍后重试。")
+			}
 			require.NotContains(t, out, successMarker)
 
 			run.billingRepo.mu.Lock()
@@ -217,7 +227,7 @@ func TestGatewayCompatibilityHandlers_UpstreamErrorEventAfterOutputIsNotBilled(t
 			require.Contains(t, out, "partial")
 			require.Equal(t, 1, strings.Count(out, failureMarker), "exactly one terminal event")
 			require.NotContains(t, out, `data: {"type":"error"`, "the handler must not append a fallback frame")
-			require.Contains(t, out, "Overloaded")
+			require.Contains(t, out, "服务暂时不可用，请稍后重试。")
 			require.NotContains(t, out, successMarker)
 
 			run.billingRepo.mu.Lock()

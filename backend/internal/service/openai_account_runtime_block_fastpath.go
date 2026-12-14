@@ -96,6 +96,14 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	if account != nil && account.Platform == PlatformGrok && isGrokContentPolicyRejection(statusCode, responseBody) {
 		return false
 	}
+	// Existing account-access errors have their own upstream identity recovery.
+	if s != nil && !isOpenAIHTTPUpstreamAccessStateError(statusCode, "", responseBody) {
+		if reason := openAIGatewayAccountRejection(account, statusCode, responseBody); reason != "" &&
+			(reason != GatewayFailureReasonUpstreamModel || s.accountRepo != nil) {
+			s.rateLimitService.handleGatewayProviderRejection(ctx, account, firstRequestedModel(canonicalModel), statusCode, responseBody, reason)
+			return reason != GatewayFailureReasonContentPolicy
+		}
+	}
 	// Any non-2xx upstream HTTP response means the model request was actually sent.
 	if s != nil {
 		scheduleOllamaCloudUsageActivity(s.deferredService, account)

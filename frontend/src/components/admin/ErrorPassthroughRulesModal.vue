@@ -138,14 +138,10 @@
                     </span>
                   </div>
                   <div class="flex items-center gap-1">
-                    <Icon
-                      :name="rule.passthrough_body ? 'checkCircle' : 'xCircle'"
-                      size="xs"
-                      :class="rule.passthrough_body ? 'text-green-500' : 'text-gray-400'"
-                    />
+                    <Icon name="checkCircle" size="xs" class="text-green-500" />
                     <span class="text-gray-600 dark:text-gray-400">
                       {{ t('admin.errorPassthrough.body') }}:
-                      {{ rule.passthrough_body ? t('admin.errorPassthrough.passthrough') : t('admin.errorPassthrough.custom') }}
+                      {{ t('admin.errorPassthrough.normalizedBody') }}
                     </span>
                   </div>
                   <div v-if="rule.skip_monitoring" class="flex items-center gap-1">
@@ -353,25 +349,8 @@
               </div>
             </div>
             <div>
-              <label class="flex items-center gap-1.5">
-                <input
-                  type="checkbox"
-                  v-model="form.passthrough_body"
-                  class="h-3.5 w-3.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                />
-                <span class="text-xs font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('admin.errorPassthrough.form.passthroughBody') }}
-                </span>
-              </label>
-              <div v-if="!form.passthrough_body" class="mt-2">
-                <label class="input-label text-xs">{{ t('admin.errorPassthrough.form.customMessage') }}</label>
-                <input
-                  v-model="form.custom_message"
-                  type="text"
-                  class="input text-sm"
-                  :placeholder="t('admin.errorPassthrough.form.customMessagePlaceholder')"
-                />
-              </div>
+              <p class="text-xs font-medium text-gray-700 dark:text-gray-300">{{ t('admin.errorPassthrough.normalizedBody') }}</p>
+              <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.errorPassthrough.normalizedBodyHint') }}</p>
             </div>
           </div>
         </div>

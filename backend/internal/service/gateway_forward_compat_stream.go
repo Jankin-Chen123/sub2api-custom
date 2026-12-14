@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -38,6 +39,7 @@ type anthropicCompatStream struct {
 	clientGone <-chan struct{}
 
 	clientDisconnected bool
+	adaptiveAttempt    *adaptiveSchedulerAttempt
 	sawMessageStart    bool
 	// sawTerminal 表示上游已发出 message_stop、带 stop_reason 的 message_delta 或 [DONE]。
 	sawTerminal bool
@@ -75,6 +77,7 @@ func newAnthropicCompatStream(cfg *config.Config, c *gin.Context, resp *http.Res
 	}
 	if c.Request != nil {
 		stream.clientGone = c.Request.Context().Done()
+		stream.adaptiveAttempt = adaptiveHTTPStreamAttempt(c.Request.Context())
 	}
 	return stream
 }
@@ -145,6 +148,7 @@ func (st *anthropicCompatStream) nextLine() (string, bool) {
 // observe 记录决定收尾方式的上游事件。收到上游 error 事件时关闭上游 body，
 // 调用方不再处理该事件并结束读取。
 func (st *anthropicCompatStream) observe(event *apicompat.AnthropicStreamEvent, payload string) {
+	markAdaptiveAnthropicEvent(st.adaptiveAttempt, payload, event.Type)
 	switch event.Type {
 	case "message_start":
 		st.sawMessageStart = true
@@ -236,12 +240,12 @@ func finishAnthropicCompatStreamFailure(c *gin.Context, writerSizeBeforeStream i
 // writeAnthropicCompatCCStreamFailure 向 Chat Completions 流写出终止错误帧，
 // 并标记响应已提交，handler 不再追加兜底错误。
 func writeAnthropicCompatCCStreamFailure(c *gin.Context, failure *anthropicCompatStreamFailure) {
-	payload, _ := json.Marshal(map[string]any{
-		"error": map[string]string{
-			"type":    failure.errType,
-			"message": failure.message,
-		},
-	})
+	public := publicerror.Local(http.StatusBadGateway, failure.errType, "", failure.message)
+	var upstreamEvent *sseStreamErrorEventError
+	if errors.As(failure.err, &upstreamEvent) {
+		public = publicerror.Upstream(0, []byte(upstreamEvent.RawData))
+	}
+	payload, _ := json.Marshal(public.Envelope(publicerror.OpenAI))
 	commitAnthropicCompatStreamFailure(c, failure, "data: "+string(payload)+"\n\n")
 }
 
@@ -253,6 +257,14 @@ func writeAnthropicCompatResponsesStreamFailure(c *gin.Context, state *apicompat
 	if responseID == "" {
 		responseID = "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
+	public := publicerror.Local(http.StatusBadGateway, "api_error", failure.errType, failure.message)
+	var upstreamEvent *sseStreamErrorEventError
+	if errors.As(failure.err, &upstreamEvent) {
+		public = publicerror.Upstream(0, []byte(upstreamEvent.RawData))
+		if public.Code == "" {
+			public.Code = "server_error"
+		}
+	}
 	evt := apicompat.ResponsesStreamEvent{
 		Type:           "response.failed",
 		SequenceNumber: state.SequenceNumber,
@@ -263,7 +275,7 @@ func writeAnthropicCompatResponsesStreamFailure(c *gin.Context, state *apicompat
 			Model:     state.Model,
 			Status:    "failed",
 			Output:    []apicompat.ResponsesOutput{},
-			Error:     &apicompat.ResponsesError{Code: failure.errType, Message: failure.message},
+			Error:     &apicompat.ResponsesError{Code: public.Code, Message: public.Message},
 		},
 	}
 	state.SequenceNumber++

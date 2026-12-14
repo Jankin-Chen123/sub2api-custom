@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -669,11 +670,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 				UpstreamInTok:  usage.InputTokens,
 				UpstreamOutTok: usage.OutputTokens,
 			})
-			clientMsg := msg
-			if clientMsg == "" {
-				clientMsg = "Request blocked by upstream cyber-security policy"
-			}
-			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", clientMsg)
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "Request blocked by upstream cyber-security policy")
 			return nil, fmt.Errorf("openai cyber_policy: %s", msg)
 		}
 		message := openAICompatFailedResponseMessage(finalResponse)
@@ -1055,6 +1052,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	var usage OpenAIUsage
 	responseID := ""
 	var firstTokenMs *int
+	adaptiveAttempt := adaptiveHTTPStreamAttempt(c.Request.Context())
 	firstChunk := true
 	clientDisconnected := false
 	clientOutputStarted := false
@@ -1159,6 +1157,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return false
 		}
 		observer.ObserveOpenAI([]byte(payload), event.Type)
+		markAdaptiveResponsesEvent(adaptiveAttempt, payload, event.Type)
 		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
 
 		eventType := strings.TrimSpace(event.Type)
@@ -1195,7 +1194,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 						if clientMsg == "" {
 							clientMsg = "Request blocked by upstream cyber-security policy"
 						}
-						if emit(buildAnthropicStreamErrorSSE("invalid_request_error", clientMsg), true) == nil {
+						if emit(buildAnthropicStreamErrorSSE("cyber_policy", clientMsg), true) == nil {
 							c.Writer.Flush()
 						}
 						clientDisconnected = true
@@ -1511,13 +1510,7 @@ func writeAnthropicError(c *gin.Context, statusCode int, errType, message string
 		}
 		return
 	}
-	c.JSON(statusCode, gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.Anthropic, publicerror.Local(statusCode, errType, "", message))
 }
 
 // buildAnthropicStreamErrorSSE builds one Anthropic SSE `error` event so a
@@ -1525,16 +1518,18 @@ func writeAnthropicError(c *gin.Context, statusCode int, errType, message string
 // cyber_policy) and programmatic clients stop retrying.
 // Marshal 失败的兜底仅保留固定提示。
 func buildAnthropicStreamErrorSSE(errType, message string) string {
-	payload, err := json.Marshal(gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
-	if err != nil {
-		return "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"" + errType + "\",\"message\":\"upstream error\"}}\n\n"
+	status := http.StatusBadGateway
+	code := ""
+	switch errType {
+	case "cyber_policy", "content_policy_violation", "invalid_request_error":
+		status, code = http.StatusBadRequest, errType
+	case "rate_limit_error":
+		status = http.StatusTooManyRequests
+	case "permission_error":
+		status = http.StatusForbidden
 	}
+	e := publicerror.Local(status, errType, code, message)
+	payload, _ := json.Marshal(e.Envelope(publicerror.Anthropic))
 	return "event: error\ndata: " + string(payload) + "\n\n"
 }
 

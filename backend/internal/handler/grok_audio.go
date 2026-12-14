@@ -147,7 +147,7 @@ func (h *OpenAIGatewayHandler) GrokRealtime(c *gin.Context) {
 	if proxyErr != nil {
 		reqLog.Info("grok_realtime.proxy_failed", zap.Error(proxyErr))
 		if !isExpectedGrokRealtimeClose(proxyErr) {
-			_ = conn.Close(coderws.StatusInternalError, "upstream realtime websocket failed")
+			closeOpenAIClientWS(conn, coderws.StatusInternalError, "upstream realtime websocket failed")
 			return
 		}
 	}

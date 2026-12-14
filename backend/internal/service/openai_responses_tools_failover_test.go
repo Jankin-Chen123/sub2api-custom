@@ -118,7 +118,7 @@ func TestResponsesSolToolsWithoutSelectorStillReturns400(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, errors.As(err, &failover))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Contains(t, rec.Body.String(), "gpt-6.1-sol requires Responses for tool calls")
+	require.Contains(t, rec.Body.String(), "当前模型的工具调用请使用 Responses 接口。")
 	require.Empty(t, upstream.requests)
 }
 

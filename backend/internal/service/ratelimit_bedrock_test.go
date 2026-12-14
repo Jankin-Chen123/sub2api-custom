@@ -246,7 +246,7 @@ func TestBedrockUpstreamErrors_ContentFilterReturnsRequestErrorWithoutFailover(t
 	require.Nil(t, out.failover, "内容过滤换号结果相同，不换号")
 	require.Equal(t, http.StatusBadRequest, out.recorder.Code)
 	require.Equal(t, "invalid_request_error", gjson.Get(out.recorder.Body.String(), "error.type").String())
-	require.Equal(t, "Output blocked by content filtering policy", gjson.Get(out.recorder.Body.String(), "error.message").String())
+	require.Equal(t, "请求内容触发安全策略，请调整输入后重试。", gjson.Get(out.recorder.Body.String(), "error.message").String())
 	require.Zero(t, repo.errorCalls)
 	require.Zero(t, repo.tempCalls)
 	require.Empty(t, repo.modelRateLimitCalls)

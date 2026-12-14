@@ -278,7 +278,7 @@ func TestAsyncImageHandlerDisabledReturns404(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound, w.Code)
-	require.Contains(t, w.Body.String(), "not enabled")
+	require.Contains(t, w.Body.String(), "找不到请求的资源或接口，请检查路径和资源 ID。")
 
 	pollReq := httptest.NewRequest(http.MethodGet, "/v1/images/tasks/imgtask_missing", nil)
 	pollWriter := httptest.NewRecorder()

@@ -99,7 +99,7 @@ func TestCompositeTargetPlatformMiddlewareRejectsUnresolvedModel(t *testing.T) {
 			router.ServeHTTP(w, req)
 
 			require.Equal(t, http.StatusBadRequest, w.Code)
-			require.Contains(t, w.Body.String(), "totally-unknown-alias")
+			require.Contains(t, w.Body.String(), "所选模型当前不可用")
 		})
 	}
 }
@@ -364,7 +364,7 @@ func TestCompositeTargetPlatformMiddlewareUsesAnthropicEnvelopeOnMessages(t *tes
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &decoded))
 	require.Equal(t, "error", decoded.Type, "/v1/messages rejections must use the Anthropic error envelope")
 	require.Equal(t, "invalid_request_error", decoded.Error.Type)
-	require.Contains(t, decoded.Error.Message, "totally-unknown-alias")
+	require.Contains(t, decoded.Error.Message, "所选模型当前不可用")
 }
 
 // 跨族池在 /v1/messages 上不再被 400 拒绝：混族池与全兼容族池一样按族归属

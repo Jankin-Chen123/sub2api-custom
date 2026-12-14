@@ -20,6 +20,7 @@ type compatStreamSideEffectsRepo struct {
 	stubOpenAIAccountRepo
 	rateLimitCalls []time.Time
 	errorCalls     []string
+	keyCooldowns   []time.Time
 }
 
 func (r *compatStreamSideEffectsRepo) SetRateLimited(_ context.Context, _ int64, resetAt time.Time) error {
@@ -29,6 +30,15 @@ func (r *compatStreamSideEffectsRepo) SetRateLimited(_ context.Context, _ int64,
 
 func (r *compatStreamSideEffectsRepo) SetError(_ context.Context, _ int64, msg string) error {
 	r.errorCalls = append(r.errorCalls, msg)
+	return nil
+}
+
+func (r *compatStreamSideEffectsRepo) SetGatewayAccountCooldown(_ context.Context, _ int64, _, until time.Time, _ string) error {
+	r.keyCooldowns = append(r.keyCooldowns, until)
+	return nil
+}
+
+func (r *compatStreamSideEffectsRepo) SetGatewayModelCooldown(context.Context, int64, time.Time, string, time.Time, string) error {
 	return nil
 }
 
@@ -102,7 +112,8 @@ func TestForwardAsChatCompletions_StreamErrorAfterOutputAppliesAccountSideEffect
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "output already started: must not fail over")
 	require.Contains(t, rec.Body.String(), "partial", "client output must have started before the error")
-	require.Len(t, repo.errorCalls, 1, "auth failure after output must mark the account exactly once")
+	require.Len(t, repo.keyCooldowns, 1, "auth failure after output must pause the account exactly once")
+	require.Empty(t, repo.errorCalls, "API-key failure uses a temporary scheduling pause")
 	require.Empty(t, repo.rateLimitCalls)
 }
 
@@ -116,7 +127,8 @@ func TestForwardAsAnthropic_StreamErrorAfterOutputAppliesAccountSideEffects(t *t
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "output already started: must not fail over")
 	require.Contains(t, rec.Body.String(), "partial", "client output must have started before the error")
-	require.Len(t, repo.errorCalls, 1, "auth failure after output must mark the account exactly once")
+	require.Len(t, repo.keyCooldowns, 1, "auth failure after output must pause the account exactly once")
+	require.Empty(t, repo.errorCalls, "API-key failure uses a temporary scheduling pause")
 	require.Empty(t, repo.rateLimitCalls)
 }
 
@@ -130,7 +142,10 @@ func TestForwardAsChatCompletions_StreamErrorBeforeOutputCountsOnce(t *testing.T
 	_, err := svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "gpt-5.5")
 	var failoverErr *UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "no output yet: must fail over, got %v", err)
-	require.Len(t, repo.errorCalls, 1, "failover path must not double count")
+	require.Equal(t, GatewayFailureReasonUpstreamKey, failoverErr.Reason)
+	require.False(t, failoverErr.RetryableOnSameAccount)
+	require.Len(t, repo.keyCooldowns, 1, "failover path must not double count")
+	require.Empty(t, repo.errorCalls)
 }
 
 func TestForwardAsAnthropic_StreamErrorBeforeOutputCountsOnce(t *testing.T) {
@@ -141,5 +156,8 @@ func TestForwardAsAnthropic_StreamErrorBeforeOutputCountsOnce(t *testing.T) {
 	_, err := svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "gpt-5.5")
 	var failoverErr *UpstreamFailoverError
 	require.True(t, errors.As(err, &failoverErr), "no output yet: must fail over, got %v", err)
-	require.Len(t, repo.errorCalls, 1, "failover path must not double count")
+	require.Equal(t, GatewayFailureReasonUpstreamKey, failoverErr.Reason)
+	require.False(t, failoverErr.RetryableOnSameAccount)
+	require.Len(t, repo.keyCooldowns, 1, "failover path must not double count")
+	require.Empty(t, repo.errorCalls)
 }

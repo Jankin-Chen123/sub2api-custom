@@ -209,21 +209,6 @@ func grokUpstreamErrorMessage(body []byte) string {
 	return ""
 }
 
-// grokUpstreamErrorCode extends the shared extractor with xAI's top-level code.
-// Nested error.code keeps priority. Like grokUpstreamErrorMessage it stays
-// Grok-only: a top-level code would otherwise short-circuit the OpenAI-
-// compatible model-not-found failover for bodies such as
-// {"object":"error","message":"model not found","code":400}.
-func grokUpstreamErrorCode(body []byte) string {
-	if code := strings.TrimSpace(extractUpstreamErrorCode(body)); code != "" {
-		return code
-	}
-	if code := gjson.GetBytes(body, "code"); code.Type == gjson.String || code.Type == gjson.Number {
-		return strings.TrimSpace(code.String())
-	}
-	return ""
-}
-
 // shouldFailoverGrokUpstreamError is the body-aware counterpart of the
 // status-only failover helper. Grok content refusals must stay on the current
 // account and be returned to the caller instead of consuming the account pool.

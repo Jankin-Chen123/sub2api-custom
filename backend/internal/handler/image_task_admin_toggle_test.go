@@ -106,7 +106,7 @@ func TestAsyncImageEnablesWithoutRestart(t *testing.T) {
 
 	rec := submit()
 	require.Equal(t, http.StatusNotFound, rec.Code, "disabled until an admin configures object storage")
-	require.Contains(t, rec.Body.String(), "async image tasks are not enabled")
+	require.Contains(t, rec.Body.String(), "找不到请求的资源或接口，请检查路径和资源 ID。")
 
 	// The admin saves the setting — no restart, same process.
 	_, err := settings.Update(context.Background(), service.ImageStorageSettings{

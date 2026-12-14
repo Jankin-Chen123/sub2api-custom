@@ -22,8 +22,8 @@ func TestOpenAIForwardRequestBodyMemoryOverloadReturns503(t *testing.T) {
 	require.True(t, c.IsAborted())
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 	require.Equal(t, "1", recorder.Result().Header.Get("Retry-After"))
-	require.Equal(t, "service_unavailable", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
-	require.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "error.message").String(), "retry later")
+	require.Equal(t, "api_error", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
+	require.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "error.message").String(), "服务暂时不可用，请稍后重试。")
 }
 
 func TestOpenAIForwardRequestBodyMemoryOverloadTerminatesCommittedStream(t *testing.T) {
@@ -39,7 +39,7 @@ func TestOpenAIForwardRequestBodyMemoryOverloadTerminatesCommittedStream(t *test
 	require.True(t, c.IsAborted())
 	require.Equal(t, http.StatusOK, recorder.Code)
 	_, errorObject := parseResponsesFailedSSE(t, strings.TrimPrefix(recorder.Body.String(), ": keepalive\n\n"))
-	require.Contains(t, errorObject["message"], "retry later")
+	require.Contains(t, errorObject["message"], "服务暂时不可用，请稍后重试。")
 	require.NotContains(t, recorder.Body.String(), "response.completed")
 	streamError, ok := service.GetOpsStreamError(c)
 	require.True(t, ok)

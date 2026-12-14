@@ -97,7 +97,7 @@ func TestCodexImagesLunaErrorDoesNotCoolImageAccount(t *testing.T) {
 			require.Nil(t, result)
 			var upstreamErr *OpenAIImagesUpstreamError
 			require.ErrorAs(t, err, &upstreamErr)
-			require.Contains(t, rec.Body.String(), "gpt-5.6-luna")
+			require.Contains(t, rec.Body.String(), "请求参数无效，请检查接口要求后重试。")
 			var failover *UpstreamFailoverError
 			require.NotErrorAs(t, err, &failover)
 		})

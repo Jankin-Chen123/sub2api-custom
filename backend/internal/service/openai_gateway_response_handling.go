@@ -17,6 +17,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -93,13 +94,16 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	// Pass through other headers
 	if !stageFirstOutput && resp.Header.Get("x-request-id") != "" {
 		v := resp.Header.Get("x-request-id")
-		c.Header("x-request-id", v)
+		c.Header("x-request-id", publicerror.RequestID(c, v))
 	}
 	applyAttemptResponseHeaders := func() {
 		if !stageFirstOutput || len(attemptResponseHeaders) == 0 || c.Writer.Written() {
 			return
 		}
 		for key, values := range attemptResponseHeaders {
+			if publicerror.RequestID(c, "") != "" && (strings.EqualFold(key, "X-Request-ID") || strings.EqualFold(key, "X-Client-Request-ID")) {
+				continue
+			}
 			for _, value := range values {
 				c.Writer.Header().Add(key, value)
 			}
@@ -126,6 +130,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	}
 	var firstTokenMs *int
 	ttftMode := s.openAITTFTMode(ctx)
+	adaptiveAttempt := adaptiveHTTPStreamAttempt(ctx)
 	firstOutputProgressObserved := false
 	bufferedWriter := bufio.NewWriterSize(w, 4*1024)
 	var firstOutputStage *openAIFirstOutputStage
@@ -166,6 +171,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 	usage := &OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
 	responseID := ""
+	publicResponseID := ""
 	var firstOutputScanGuard atomic.Bool
 	firstOutputScanGuard.Store(stageFirstOutput)
 	scanner := bufio.NewScanner(resp.Body)
@@ -329,7 +335,11 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		errorEventSent = true
 		// Responses error events use top-level code/message/param fields. A nested
 		// Chat Completions error envelope loses the classification in strict clients.
-		payload := `{"type":"error","sequence_number":0,"code":` + strconv.Quote(code) + `,"message":` + strconv.Quote(message) + `,"param":null}`
+		public := publicerror.Local(http.StatusBadGateway, "api_error", code, message)
+		if public.Code == "" {
+			public.Code = "server_error"
+		}
+		payload := `{"type":"error","sequence_number":0,"code":` + strconv.Quote(public.Code) + `,"message":` + strconv.Quote(public.Message) + `,"param":null}`
 		if err := flushBuffered(); err != nil {
 			clientDisconnected = true
 			return
@@ -399,7 +409,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 		}
 		if codexFailureTerminal && sawBareError && !sawResponseFailed && !clientDisconnected {
 			applyAttemptResponseHeaders()
-			if _, err := writePendingString(buildOpenAIResponseFailedSSE(responseID, originalModel, createdAtStamper.Value(), bareErrorPayload, failedMessage)); err != nil {
+			if _, err := writePendingString(buildOpenAIResponseFailedSSE(publicResponseID, originalModel, createdAtStamper.Value(), bareErrorPayload, failedMessage)); err != nil {
 				handlePendingWriteError(err)
 			} else {
 				failureDelivered = true
@@ -567,6 +577,7 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				suppressCurrentEvent = true
 			}
 			observer.ObserveOpenAI(dataBytes, eventType)
+			markAdaptiveResponsesEvent(adaptiveAttempt, data, eventType)
 			// 初始上游 data 的 type 只解析一次：原始值保持终止事件的精确匹配，规范化值供后续分支复用。
 			if openAIStreamEventIsTerminalWithType(data, eventType) {
 				sawTerminalEvent = true
@@ -726,10 +737,13 @@ func (s *OpenAIGatewayService) handleStreamingResponseWithReasoning(ctx context.
 				line = "data: " + data
 				eventType = effectiveOpenAISSEEventType(dataBytes, eventType)
 			}
+			publicResponseID = publicerror.ObserveResponseID(dataBytes, eventType, publicResponseID)
 			if sanitizedData, sanitized := sanitizeOpenAIResponseFailedEventForClient(
 				dataBytes,
 				eventType,
 				openAIStreamClientOutputStarted(c, clientOutputStarted),
+				originalModel,
+				publicResponseID,
 			); sanitized {
 				dataBytes = sanitizedData
 				data = string(sanitizedData)
@@ -1961,8 +1975,9 @@ func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, r
 		c.Writer.Header().Set("Content-Type", contentType)
 	}
 
-	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, body) {
-		c.Data(resp.StatusCode, contentType, body)
+	publicBody := publicerror.RewriteFailedResponse(body)
+	if !writeOpenAICompactSSEBridge(c, resp.StatusCode, publicBody) {
+		c.Data(resp.StatusCode, contentType, publicBody)
 	}
 
 	return &openaiNonStreamingResult{
@@ -2010,7 +2025,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 		if failoverErr := s.nonStreamingTerminalFailureFailover(c, resp, account, false, terminalType, terminalPayload, msg, mappedModel); failoverErr != nil {
 			return nil, failoverErr
 		}
-		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg)
+		return nil, s.writeOpenAINonStreamingProtocolError(resp, c, msg, terminalPayload)
 	}
 	finalResponse, ok := extractCodexFinalResponse(bodyText)
 	if !ok && terminalOK {
@@ -2122,202 +2137,76 @@ func extractOpenAISSEErrorMessage(payload []byte) string {
 // stream that ended on a bare error. created_at and sequence_number are always
 // written: strict clients (grok-build, Codex) reject the frame without them.
 func buildOpenAIResponseFailedSSE(responseID, model string, createdAt int64, source []byte, fallbackMessage string) string {
+	payload := buildOpenAIResponseFailedPayload(responseID, model, createdAt, source, fallbackMessage)
+	return "event: response.failed\ndata: " + string(payload) + "\n\n"
+}
+
+func buildOpenAIResponseFailedPayload(responseID, model string, createdAt int64, source []byte, fallbackMessage string) []byte {
 	responseID = strings.TrimSpace(responseID)
 	if responseID == "" {
 		responseID = "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	}
-	errorType := strings.TrimSpace(gjson.GetBytes(source, "error.type").String())
-	if errorType == "" {
-		errorType = strings.TrimSpace(gjson.GetBytes(source, "response.error.type").String())
+	e := publicerror.Upstream(0, source)
+	if len(source) == 0 {
+		// Only gateway-owned transport codes may refine a missing error body.
+		// Arbitrary fallback diagnostics remain private.
+		switch fallbackMessage {
+		case "stream_timeout", "stream_read_error", "stream_incomplete", "response_too_large":
+			e = publicerror.Local(http.StatusBadGateway, "api_error", fallbackMessage, "")
+		}
 	}
-	code := strings.TrimSpace(gjson.GetBytes(source, "error.code").String())
-	if code == "" {
-		code = strings.TrimSpace(gjson.GetBytes(source, "response.error.code").String())
-	}
-	if code == "" {
-		code = "upstream_error"
-	}
-	message := extractOpenAISSEErrorMessage(source)
-	if message == "" {
-		message = strings.TrimSpace(fallbackMessage)
-	}
-	if message == "" {
-		message = "Upstream response failed"
-	}
-	errorBody := gin.H{"code": code, "message": message}
-	if errorType != "" {
-		errorBody["type"] = errorType
+	if e.Code == "" {
+		e.Code = "server_error"
 	}
 	if createdAt <= 0 {
 		createdAt = time.Now().Unix()
 	}
-	sequenceNumber := openAIResponsesFailedSequenceNumber(source)
 	response := gin.H{
-		"id":         responseID,
-		"object":     "response",
-		"created_at": createdAt,
-		"status":     "failed",
-		"output":     []any{},
-		"error":      errorBody,
+		"id": responseID, "object": "response", "created_at": createdAt, "status": "failed",
+		"output": []any{}, "error": e.Object(),
 	}
 	if model = strings.TrimSpace(model); model != "" {
 		response["model"] = model
 	}
-	payload, err := marshalOpenAIUpstreamJSON(gin.H{
-		"type":            "response.failed",
-		"sequence_number": sequenceNumber,
-		"response":        response,
+	payload, _ := marshalOpenAIUpstreamJSON(gin.H{
+		"type": "response.failed", "sequence_number": openAIResponsesFailedSequenceNumber(source), "response": response,
 	})
-	if err != nil {
-		// All values above are JSON primitives, so this is only a defensive fallback.
-		payload = []byte(`{"type":"response.failed","sequence_number":` + strconv.FormatInt(sequenceNumber, 10) +
-			`,"response":{"object":"response","created_at":` + strconv.FormatInt(createdAt, 10) +
-			`,"status":"failed","output":[],"error":{"code":"upstream_error","message":"Upstream response failed"}}}`)
-	}
-	return "event: response.failed\ndata: " + string(payload) + "\n\n"
+	return payload
 }
 
-var openAISafetyReviewDetailPaths = []string{"response.error.misalignment", "error.misalignment"}
-
-// stripOpenAISafetyReviewDetailsForClient removes the upstream safety-review body
-// from a client-visible response.failed / error event. A shared OAuth account can
-// return an explanation that belongs to another downstream user's session; the
-// stable status, code and message are kept. Other payloads are returned as-is
-// without allocation. The bool is false only when the delete itself failed.
-func stripOpenAISafetyReviewDetailsForClient(payload []byte) ([]byte, bool) {
-	if !bytes.Contains(payload, []byte("misalignment")) {
-		return payload, true
+func sanitizeOpenAIResponseFailedEventForClient(payload []byte, eventType string, clientOutputStarted bool, requestedModel ...string) ([]byte, bool) {
+	var model, publicID string
+	if len(requestedModel) > 0 {
+		model = requestedModel[0]
 	}
-	return stripOpenAISafetyReviewDetailsForClientEvent(payload, gjson.GetBytes(payload, "type").String())
-}
-
-// stripOpenAISafetyReviewDetailsForClientEvent strips using an already resolved
-// event type, so SSE frames whose data omits "type" (the event: line names it)
-// are still covered.
-func stripOpenAISafetyReviewDetailsForClientEvent(payload []byte, eventType string) ([]byte, bool) {
-	if eventType != "response.failed" && eventType != "error" {
-		return payload, true
+	if len(requestedModel) > 1 {
+		publicID = requestedModel[1]
 	}
-	if !bytes.Contains(payload, []byte("misalignment")) {
-		return payload, true
-	}
-	updated := payload
-	for _, path := range openAISafetyReviewDetailPaths {
-		if !gjson.GetBytes(updated, path).Exists() {
-			continue
-		}
-		next, err := sjson.DeleteBytes(updated, path)
-		if err != nil {
-			return payload, false
-		}
-		updated = next
-	}
-	return updated, true
-}
-
-// stripOpenAISafetyReviewDetailsFromFailedResponseForClient is the non-streaming
-// counterpart: payload is a bare Responses object, stripped only when failed.
-func stripOpenAISafetyReviewDetailsFromFailedResponseForClient(payload []byte) []byte {
-	if !bytes.Contains(payload, []byte("misalignment")) ||
-		gjson.GetBytes(payload, "status").String() != "failed" ||
-		!gjson.GetBytes(payload, "error.misalignment").Exists() {
-		return payload
-	}
-	next, err := sjson.DeleteBytes(payload, "error.misalignment")
-	if err != nil {
-		return payload
-	}
-	return next
-}
-
-func sanitizeOpenAIResponseFailedEventForClient(payload []byte, eventType string, clientOutputStarted bool) ([]byte, bool) {
-	eventType = strings.TrimSpace(eventType)
-	isFailedEvent := eventType == "response.failed"
-	if (!isFailedEvent && eventType != "error") || len(payload) == 0 || !gjson.ValidBytes(payload) {
-		return payload, false
-	}
-	updated := payload
-	// 容量降载码对 Codex CLI 是致命错误；事件既然要写给客户端（failover 已不可用），
-	// 就改写为客户端可重试的错误码。error 帧与 response.failed 都要改：上游降载
-	// 总是先推 error 帧再收 failed，两帧携带同一个错误。
-	if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(updated); changed {
-		updated = rewritten
-	}
-	next, ok := stripOpenAISafetyReviewDetailsForClientEvent(updated, eventType)
-	if !ok {
-		return payload, false
-	}
-	updated = next
-	if !isFailedEvent {
-		return updated, !bytes.Equal(updated, payload)
-	}
-	if clientOutputStarted && isOpenAIContextWindowError(extractOpenAISSEErrorMessage(payload), payload) {
-		errorPath := ""
+	if eventType == "response.failed" && clientOutputStarted && isOpenAIContextWindowError(extractOpenAISSEErrorMessage(payload), payload) {
+		var path string
 		switch {
-		case gjson.GetBytes(updated, "response.error").Exists():
-			errorPath = "response.error"
-		case gjson.GetBytes(updated, "error").Exists():
-			errorPath = "error"
+		case gjson.GetBytes(payload, "response.error").IsObject():
+			path = "response.error.code"
+		case gjson.GetBytes(payload, "error").IsObject():
+			path = "error.code"
 		}
-		if errorPath != "" {
-			next, err := sjson.SetBytes(updated, errorPath+".type", "invalid_request_error")
-			if err != nil {
-				return payload, false
+		if path != "" {
+			if annotated, err := sjson.SetBytes(payload, path, "context_length_exceeded"); err == nil {
+				payload = annotated
 			}
-			updated = next
-			next, err = sjson.SetBytes(updated, errorPath+".code", "context_length_exceeded")
-			if err != nil {
-				return payload, false
-			}
-			updated = next
 		}
 	}
-	if !gjson.GetBytes(updated, "response").Exists() {
-		return updated, !bytes.Equal(updated, payload)
-	}
-	for _, path := range []string{
-		"response.instructions",
-		"response.output",
-		"response.usage",
-		"response.metadata",
-		"response.reasoning",
-		"response.tools",
-		"response.tool_choice",
-		"response.parallel_tool_calls",
-		"response.text",
-		"response.truncation",
-		"response.max_output_tokens",
-		"response.incomplete_details",
-	} {
-		next, err := sjson.DeleteBytes(updated, path)
-		if err != nil {
-			return payload, false
-		}
-		updated = next
-	}
-	return updated, !bytes.Equal(updated, payload)
+	return publicerror.RewriteEventWithResponse(payload, eventType, publicerror.OpenAI, model, publicID)
 }
 
-func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolError(resp *http.Response, c *gin.Context, message string) error {
+func (s *OpenAIGatewayService) writeOpenAINonStreamingProtocolError(resp *http.Response, c *gin.Context, message string, payload []byte) error {
 	message = sanitizeUpstreamErrorMessage(strings.TrimSpace(message))
 	if message == "" {
 		message = "Upstream returned an invalid non-streaming response"
 	}
 	setOpsUpstreamError(c, http.StatusBadGateway, message, "")
-	// body-signal compact 心跳可能已把响应头提交为 200，此时只能以
-	// response.failed 终止事件回传错误，不能再写 JSON+状态码。
-	if openAICompactClientWantsStream(c) && StopOpenAICompactSSEKeepaliveCommitted(c) {
-		writeOpenAICompactSSEFailureMessage(c, http.StatusBadGateway, "upstream_error", message)
-		return fmt.Errorf("non-streaming openai protocol error: %s", message)
-	}
-	responseheaders.WriteFilteredHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
-	c.Writer.Header().Set("Content-Type", "application/json; charset=utf-8")
-	c.JSON(http.StatusBadGateway, gin.H{
-		"error": gin.H{
-			"type":    "upstream_error",
-			"message": message,
-		},
-	})
+	public := publicerror.Upstream(0, payload)
+	writeOpenAIPassthroughErrorEnvelope(c, resp.Header, public)
 	return fmt.Errorf("non-streaming openai protocol error: %s", message)
 }
 

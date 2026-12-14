@@ -17,9 +17,9 @@ func TestMapUserErrorCategory(t *testing.T) {
 		{"request", "subscription_error", "quota"},
 		{"request", "invalid_request_error", "invalid_request"},
 		{"routing", "api_error", "service_unavailable"},
-		{"account_auth", "upstream_error", "upstream"},
-		{"upstream", "upstream_error", "upstream"},
-		{"network", "api_error", "upstream"},
+		{"account_auth", "upstream_error", "service_error"},
+		{"upstream", "upstream_error", "service_error"},
+		{"network", "api_error", "service_error"},
 		{"internal", "api_error", "internal"},
 		{"weird", "weird", "other"},
 	}
@@ -43,7 +43,7 @@ func TestCategoryToFilter(t *testing.T) {
 	if len(phases) != 1 || phases[0] != "routing" || len(types) != 0 {
 		t.Fatalf("service_unavailable => phases=%v types=%v", phases, types)
 	}
-	phases, types = CategoryToFilter("upstream")
+	phases, types = CategoryToFilter("service_error")
 	if len(phases) != 3 || phases[0] != "account_auth" || phases[1] != "upstream" || phases[2] != "network" || len(types) != 0 {
 		t.Fatalf("upstream => phases=%v types=%v", phases, types)
 	}
@@ -90,11 +90,11 @@ func TestToUserErrorRequest_RedactsSensitiveFields(t *testing.T) {
 	if out.Category != "rate_limit" {
 		t.Errorf("category=%q", out.Category)
 	}
-	if out.StatusCode != 429 || out.InboundEndpoint != "/v1/chat/completions" || out.Platform != "openai" {
+	if out.StatusCode != 429 || out.InboundEndpoint != "/v1/chat/completions" {
 		t.Errorf("basic fields wrong: %+v", out)
 	}
-	if out.Message != "rate limit exceeded" {
-		t.Errorf("want message=%q, got %q", "rate limit exceeded", out.Message)
+	if out.Message != "请求暂时受限，请稍后重试。" {
+		t.Errorf("want message=%q, got %q", "请求暂时受限，请稍后重试。", out.Message)
 	}
 	if out.KeyName != "my-key" {
 		t.Errorf("want key_name=my-key, got %q", out.KeyName)
@@ -140,14 +140,8 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 	if out.ID != 999 {
 		t.Errorf("want ID=999, got %d", out.ID)
 	}
-	if out.Message != "upstream error" {
-		t.Errorf("want message=%q, got %q", "upstream error", out.Message)
-	}
-	if out.ErrorBody != src.ErrorBody {
-		t.Errorf("ErrorBody mismatch")
-	}
-	if out.UpstreamStatusCode == nil || *out.UpstreamStatusCode != 503 {
-		t.Errorf("UpstreamStatusCode mismatch")
+	if out.Message != "服务暂时不可用，请稍后重试。" {
+		t.Errorf("unexpected public message: %q", out.Message)
 	}
 
 	// client_ip / user_agent / group_name / stream 经产品决策开放（与用量明细口径对齐）
@@ -170,7 +164,7 @@ func TestToUserErrorRequestDetail_WhitelistAndRedacts(t *testing.T) {
 		t.Fatalf("json.Marshal failed: %v", err)
 	}
 	raw := string(b)
-	for _, forbidden := range []string{"user_email", "upstream_endpoint"} {
+	for _, forbidden := range []string{"user_email", "upstream_endpoint", "platform", "upstream_status_code", "error_body", "upstream failed", "api.openai.com"} {
 		if strings.Contains(raw, forbidden) {
 			t.Errorf("sensitive field %q leaked in JSON output: %s", forbidden, raw)
 		}

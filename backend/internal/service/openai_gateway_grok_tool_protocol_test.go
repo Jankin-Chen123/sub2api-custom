@@ -224,7 +224,7 @@ func TestForwardGrokResponsesClientToolNameConflictReturns400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Equal(t, "invalid_request_error", gjson.Get(recorder.Body.String(), "error.type").String())
 	require.Equal(t, "tools", gjson.Get(recorder.Body.String(), "error.param").String())
-	require.Contains(t, gjson.Get(recorder.Body.String(), "error.message").String(), "conflicts")
+	require.Contains(t, gjson.Get(recorder.Body.String(), "error.message").String(), "请检查请求字段 tools 的格式和值。")
 	require.Empty(t, upstream.requests, "an ambiguous request must not reach xAI")
 }
 
@@ -250,7 +250,7 @@ func TestForwardGrokResponsesMalformedToolSearchOutputReturns400BeforeUpstream(t
 	require.Equal(t, http.StatusBadRequest, recorder.Code)
 	require.Equal(t, "invalid_request_error", gjson.Get(recorder.Body.String(), "error.type").String())
 	require.Equal(t, "tools", gjson.Get(recorder.Body.String(), "error.param").String())
-	require.Contains(t, gjson.Get(recorder.Body.String(), "error.message").String(), "call_id")
+	require.Contains(t, gjson.Get(recorder.Body.String(), "error.message").String(), "请检查请求字段 tools 的格式和值。")
 	require.Empty(t, upstream.requests, "malformed lowered output must not reach xAI")
 }
 

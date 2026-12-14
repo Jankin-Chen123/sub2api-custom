@@ -219,7 +219,7 @@ func TestSecurityAuditErrors_StreamingCommittedEmitsSSEEventsInsteadOfRawJSON(t 
 	respOut := recResp.Body.String()
 	require.Contains(t, respOut, ": ping\n\n")
 	require.Contains(t, respOut, "event: response.failed\n")
-	require.Contains(t, respOut, "内容审计拦截测试")
+	require.Contains(t, respOut, "请求内容触发安全策略，请调整输入后重试。")
 
 	// 2. OpenAI /v1/chat/completions 已发出 SSE 心跳后延迟拦截：输出 event: error SSE 帧。
 	recCC := httptest.NewRecorder()
@@ -246,6 +246,7 @@ func TestSecurityAuditErrors_StreamingCommittedEmitsSSEEventsInsteadOfRawJSON(t 
 
 	(&GatewayHandler{}).anthropicSecurityAuditError(cAnth, legacyBlock)
 	anthOut := recAnth.Body.String()
-	require.Contains(t, anthOut, ": ping\n\ndata: {\"type\":\"error\"")
-	require.Contains(t, anthOut, "内容审计拦截测试")
+	require.Contains(t, anthOut, ": ping\n\nevent: error\ndata: ")
+	require.Contains(t, anthOut, "content_policy_violation")
+	require.Contains(t, anthOut, "请求内容触发安全策略，请调整输入后重试。")
 }

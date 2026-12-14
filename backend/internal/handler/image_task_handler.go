@@ -14,6 +14,7 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -191,6 +192,10 @@ func (h *AsyncImageHandler) Get(c *gin.Context) {
 	if task.Status == service.ImageTaskStatusProcessing {
 		c.Header("Retry-After", "3")
 	}
+	if len(task.Error) > 0 {
+		public := publicerror.Upstream(task.HTTPStatus, task.Error)
+		task.Error, _ = json.Marshal(public.Object())
+	}
 	c.JSON(http.StatusOK, task)
 }
 
@@ -344,5 +349,5 @@ func imageTaskError(c *gin.Context, err error) {
 
 func imageTaskJSONError(c *gin.Context, status int, code, message string) {
 	c.Header("Cache-Control", "no-store")
-	c.JSON(status, gin.H{"error": gin.H{"type": code, "code": code, "message": message}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, "", code, message))
 }

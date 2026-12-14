@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -119,7 +120,7 @@ func (h *DedicatedImageHandler) writeError(c *gin.Context, status int, code, mes
 		h.openAI.errorResponse(c, status, code, message)
 		return
 	}
-	c.JSON(status, gin.H{"error": gin.H{"type": code, "message": message}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, "", code, message))
 }
 
 func dedicatedImageTaskResponse(c *gin.Context, job *service.ImageGenerationJob) gin.H {
@@ -133,7 +134,16 @@ func dedicatedImageTaskResponse(c *gin.Context, job *service.ImageGenerationJob)
 		response["data"] = []gin.H{{"url": dedicatedImageContentPath(c, job.JobID)}}
 	}
 	if job.Status == service.ImageGenerationJobStatusFailed || job.Status == service.ImageGenerationJobStatusSubmissionUnknown {
-		response["error"] = gin.H{"code": imageJobString(job.ErrorCode, "image_upstream_rejected"), "message": imageJobString(job.ErrorMessage, "image generation failed")}
+		code := imageJobString(job.ErrorCode, "image_generation_failed")
+		status := http.StatusBadGateway
+		if job.Status == service.ImageGenerationJobStatusSubmissionUnknown {
+			status, code = http.StatusConflict, "image_submission_unknown"
+		}
+		public := publicerror.Local(status, "", code, "")
+		if public.Code == "" {
+			public.Code = "image_generation_failed"
+		}
+		response["error"] = gin.H{"code": public.Code, "message": public.Message}
 	}
 	return response
 }

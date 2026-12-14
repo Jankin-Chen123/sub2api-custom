@@ -45,7 +45,7 @@ func TestForwardOpenCodeUnsupportedModels_ChatCompletionsReturns400(t *testing.T
 		respBody := rec.Body.String()
 		require.Equal(t, "invalid_request_error", gjson.Get(respBody, "error.type").String())
 		require.Equal(t, "model_not_supported", gjson.Get(respBody, "error.code").String())
-		require.Contains(t, gjson.Get(respBody, "error.message").String(), "not supported on OpenCode standard gateway")
+		require.Equal(t, "所选模型不支持此接口，请选择支持该模型的接口。", gjson.Get(respBody, "error.message").String())
 	}
 }
 
@@ -112,7 +112,7 @@ func TestForwardOpenCodeUnsupportedModels_MessagesReturns400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	respBody := rec.Body.String()
 	require.Equal(t, "invalid_request_error", gjson.Get(respBody, "error.type").String())
-	require.Contains(t, gjson.Get(respBody, "error.message").String(), "not supported on OpenCode standard gateway")
+	require.Equal(t, "所选模型不支持此接口，请选择支持该模型的接口。", gjson.Get(respBody, "error.message").String())
 }
 
 func TestAccountTestService_OpenCodeUnsupportedModelReturnsError(t *testing.T) {

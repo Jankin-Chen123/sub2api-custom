@@ -290,13 +290,14 @@ func TestHandleStreamingResponse_StreamReadErrorAfterOutput_PassesThrough(t *tes
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "已经向客户端写过字节时不能再 failover")
 
-	// 客户端必须收到 Anthropic 标准格式的 SSE error 事件，error.type=stream_read_error，
-	// error.message 含具体根因（让 SDK 能解析、UI 能显示具体错误）
+	// 已发出的内容保留，随后发送一条 Anthropic SSE 错误。
 	body := rec.Body.String()
-	require.Contains(t, body, "event: error\n", "必须按 Anthropic SSE 标准发送 error 事件帧")
-	require.Contains(t, body, `"type":"error"`, "data 必须含 type:error 顶层字段（Anthropic 标准）")
-	require.Contains(t, body, `"stream_read_error"`, "error.type 必须为 stream_read_error")
-	require.Contains(t, body, "upstream stream disconnected", "error.message 必须包含具体根因，Claude Code 等客户端才能显示有效错误文案")
+	prefix := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5}}}\n\n"
+	payload := requireGatewayKeepaliveErrorEvent(t, body, prefix)
+	require.Equal(t, "api_error", payload.Error.Type)
+	require.Equal(t, "读取响应流时连接中断，请重试。", payload.Error.Message)
+	require.Contains(t, body, `"code":"stream_read_error"`)
+	require.NotContains(t, body, "upstream stream disconnected")
 }
 
 // 默认 (*net.OpError).Error() 会拼接 Source/Addr 字段，泄露内部 IP/端口与上游

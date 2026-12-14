@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -1303,11 +1304,11 @@ func (s *OpenAIGatewayService) handleGrokMediaErrorResponse(
 			Detail:             upstreamDetail,
 		})
 		MarkResponseCommitted(c)
-		writeGrokMediaErrorResponse(c, http.StatusForbidden, "invalid_request_error", clientMsg, grokUpstreamErrorCode(body))
+		writeGrokMediaErrorResponse(c, http.StatusForbidden, "invalid_request_error", "", "content_policy_violation")
 		return nil, fmt.Errorf("grok content policy rejection: %s", clientMsg)
 	}
 
-	if status, errType, errMsg, matched := applyErrorPassthroughRuleWithMessage(
+	if status, errType, errMsg, matched := applyErrorPassthroughRule(
 		c,
 		account.Platform,
 		resp.StatusCode,
@@ -1315,7 +1316,6 @@ func (s *OpenAIGatewayService) handleGrokMediaErrorResponse(
 		http.StatusBadGateway,
 		"upstream_error",
 		"Upstream request failed",
-		grokUpstreamErrorMessage,
 	); matched {
 		MarkResponseCommitted(c)
 		writeGrokMediaErrorResponse(c, status, errType, errMsg, "")
@@ -1371,39 +1371,23 @@ func (s *OpenAIGatewayService) handleGrokMediaErrorResponse(
 	}
 
 	MarkResponseCommitted(c)
-	writeGrokMediaErrorResponse(c, resp.StatusCode, grokMediaErrorType(resp.StatusCode), upstreamMsg, grokUpstreamErrorCode(body))
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Upstream(resp.StatusCode, body))
 	return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
-}
-
-func grokMediaErrorType(statusCode int) string {
-	switch statusCode {
-	case http.StatusBadRequest:
-		return "invalid_request_error"
-	case http.StatusNotFound:
-		return "not_found_error"
-	case http.StatusTooManyRequests:
-		return "rate_limit_error"
-	default:
-		return "upstream_error"
-	}
 }
 
 func writeGrokMediaErrorResponse(c *gin.Context, statusCode int, errType, message, code string) {
 	if c == nil || c.Writer == nil || c.Writer.Written() {
 		return
 	}
-	payload := gin.H{
-		"type":    strings.TrimSpace(errType),
-		"message": sanitizeUpstreamErrorMessage(strings.TrimSpace(message)),
-	}
-	if code = sanitizeUpstreamErrorMessage(strings.TrimSpace(code)); code != "" {
-		payload["code"] = code
-	}
-	c.JSON(statusCode, gin.H{"error": payload})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(statusCode, errType, code, message))
 }
 
 func writeGrokMediaResponse(c *gin.Context, resp *http.Response, body []byte, filter *responseheaders.CompiledHeaderFilter) {
 	if c == nil || resp == nil {
+		return
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Upstream(resp.StatusCode, body))
 		return
 	}
 	writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, filter)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,7 @@ import (
 // This converts Responses API requests to Anthropic format, forwards to Anthropic
 // upstream, and converts responses back to Responses format.
 func (h *GatewayHandler) Responses(c *gin.Context) {
+	initGatewayUpstreamAttemptBudget(c, h.cfg)
 	streamStarted := false
 
 	requestStart := time.Now()
@@ -106,6 +108,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	// 里的任何工具声明（含 Codex 被动 image_gen namespace）而关闭。生图意图
 	// 仅用于能力路由与图片计费；独立图片/视频端点才在利润门范围之外。
 	requestCtx, pricingAt := service.WithGatewayTokenRequestPricing(requestCtx)
+	requestCtx = h.gatewayService.PrepareAdaptiveSchedulerRequest(requestCtx, service.AdaptiveSchedulerResponses, body, reqStream)
 	// body 已在本函数开头用 gjson.ValidBytes 校验过，之后只经过 sjson 改写
 	// （applyOpenAIReasoningEffortPolicyForRequest），合法性保持，因此走跳过校验的
 	// 变体，避免对同一份字节再全量校验一次。
@@ -526,7 +529,9 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			result = adaptOpenAIForwardResultToForwardResult(openAIResult)
 			err = delegateErr
 		} else {
-			result, err = h.gatewayService.ForwardAsResponses(attemptCtx, c, account, forwardBody, parsedReq)
+			forwardCtx := service.BeginAdaptiveSchedulerAttempt(attemptCtx)
+			result, err = h.gatewayService.ForwardAsResponses(forwardCtx, c, account, forwardBody, parsedReq)
+			h.gatewayService.ObserveAdaptiveSchedulerAttempt(forwardCtx, account, parsedReq.Model, result, err)
 		}
 
 		if accountReleaseFunc != nil {
@@ -655,12 +660,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 
 // responsesErrorResponse writes an error in OpenAI Responses API format.
 func (h *GatewayHandler) responsesErrorResponse(c *gin.Context, status int, code, message string) {
-	c.JSON(status, gin.H{
-		"error": gin.H{
-			"code":    code,
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, "", code, message))
 }
 
 // handleResponsesFailoverExhausted writes a failover-exhausted error in Responses format.
@@ -684,8 +684,14 @@ func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastEr
 	} else if lastErr != nil && service.IsOpenAISilentRefusalErrorBody(lastErr.ResponseBody) {
 		service.SetOpsUpstreamError(c, statusCode, service.OpenAISilentRefusalClientMessage(), "")
 		status, code, message = http.StatusBadGateway, "upstream_error", service.OpenAISilentRefusalClientMessage()
-	} else if lastErr != nil && statusCode == http.StatusTooManyRequests {
-		status, code, message = http.StatusTooManyRequests, "rate_limit_error", "All available accounts are currently rate-limited. Please retry later."
+	} else if lastErr != nil {
+		public := publicGatewayFailoverError(lastErr)
+		status, code, message = public.Status, public.Type, public.Message
+		if !streamStarted {
+			service.SetOpsUpstreamError(c, statusCode, service.ExtractUpstreamErrorMessage(lastErr.ResponseBody), "")
+			publicerror.Write(c, publicerror.OpenAI, public)
+			return
+		}
 	}
 	if streamStarted {
 		// A slot-wait heartbeat commits HTTP 200 before any upstream response.
@@ -694,7 +700,7 @@ func (h *GatewayHandler) handleResponsesFailoverExhausted(c *gin.Context, lastEr
 		// generic response.failed.
 		service.MarkOpsStreamError(c, code, message, status)
 		if c != nil && c.Writer != nil && (c.Writer.Size() <= 0 || gatewayStreamHasOnlyHeartbeats(c)) {
-			writeResponsesFailedSSE(c, code, "", message)
+			writeResponsesFailedSSE(c, status, code, "", message)
 		}
 		return
 	}

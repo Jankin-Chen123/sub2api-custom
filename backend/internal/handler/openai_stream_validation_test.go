@@ -79,7 +79,7 @@ func TestOpenAICompatibleHandlersRejectInvalidStreamFieldType(t *testing.T) {
 			tt.run(c)
 
 			require.Equal(t, http.StatusBadRequest, rec.Code)
-			require.Equal(t, invalidStreamFieldTypeMessage, gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
+			require.Equal(t, "stream 须为布尔值 true 或 false。", gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
 			require.Contains(t, rec.Body.String(), "invalid_request_error")
 		})
 	}
@@ -119,7 +119,7 @@ func TestGatewayOpenAICompatibleHandlersAllowBooleanStreamToContinue(t *testing.
 			tt.run(c)
 
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Contains(t, rec.Body.String(), "This group is restricted to Claude Code clients")
+			require.Contains(t, rec.Body.String(), "当前分组仅开放给 Claude Code 客户端使用 /v1/messages。")
 		})
 	}
 }

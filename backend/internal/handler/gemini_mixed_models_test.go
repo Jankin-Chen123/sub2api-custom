@@ -124,7 +124,7 @@ func TestGeminiNativeModelsMergesNativeUpstream(t *testing.T) {
 			h.GeminiV1BetaListModels(c)
 			if tt.status == 429 {
 				require.Equal(t, 429, rec.Code)
-				require.JSONEq(t, tt.body, rec.Body.String())
+				require.JSONEq(t, `{"error":{"code":429,"message":"请求暂时受限，请稍后重试。","status":"RESOURCE_EXHAUSTED"}}`, rec.Body.String())
 				return
 			}
 			require.Equal(t, 200, rec.Code, rec.Body.String())
@@ -226,7 +226,7 @@ func TestGeminiNativeModelsUsesDeclaredMappings(t *testing.T) {
 		if status == http.StatusOK {
 			require.JSONEq(t, `{"name":"models/`+model+`","supportedGenerationMethods":["generateContent","streamGenerateContent"]}`, rec.Body.String())
 		} else {
-			require.Contains(t, rec.Body.String(), "models/"+model+" is not found")
+			require.Contains(t, rec.Body.String(), "找不到请求的资源或接口，请检查路径和资源 ID。")
 		}
 	}
 	require.Zero(t, f.upstream.calls)
@@ -347,7 +347,7 @@ func TestGeminiV1BetaListModels_PaginationQueryForwarding(t *testing.T) {
 		require.JSONEq(t, `{"models":[],"nextPageToken":"tok-2"}`, rec.Body.String())
 	})
 
-	t.Run("upstream error passes through untouched when allowlist is enabled", func(t *testing.T) {
+	t.Run("invalid pagination remains a client error with a safe localized message", func(t *testing.T) {
 		upstream := &geminiMixedModelsUpstream{
 			status: http.StatusBadRequest,
 			body:   `{"error":{"code":400,"message":"Invalid page token","status":"INVALID_ARGUMENT"}}`,
@@ -360,6 +360,6 @@ func TestGeminiV1BetaListModels_PaginationQueryForwarding(t *testing.T) {
 
 		h.GeminiV1BetaListModels(c)
 		require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-		require.JSONEq(t, upstream.body, rec.Body.String())
+		require.JSONEq(t, `{"error":{"code":400,"message":"pageToken 无效，请使用前一页提供的分页标记。","status":"INVALID_ARGUMENT"}}`, rec.Body.String())
 	})
 }

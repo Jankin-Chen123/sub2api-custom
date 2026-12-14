@@ -107,6 +107,6 @@ func TestSeedancePreservesUpstreamErrorsWithoutRetry(t *testing.T) {
 	_, err := svc.ForwardSeedance(context.Background(), c, seedanceTestAccount(), SeedanceEndpointCreate, "", []byte(`{"model":"video","content":[{"type":"text","text":"waves"}]}`))
 	require.Error(t, err)
 	require.Equal(t, 429, w.Code)
-	require.Contains(t, w.Body.String(), "QuotaExceeded")
+	require.Contains(t, w.Body.String(), "请求暂时受限，请稍后重试。")
 	require.Len(t, upstream.requests, 1)
 }

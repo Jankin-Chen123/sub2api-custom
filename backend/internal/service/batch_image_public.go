@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"go.uber.org/zap"
 )
 
@@ -1208,30 +1210,12 @@ func BatchImageItemToPublic(item *BatchImageItem) BatchImagePublicItem {
 		out.Status = "succeeded"
 		return out
 	}
-	out.Error = &BatchImagePublicError{
-		Code:    batchImageDerefString(item.ErrorCode),
-		Message: sanitizeBatchImagePublicMessage(batchImageDerefString(item.ErrorMessage)),
-		Source:  batchImageItemErrorSource(item),
+	public := publicerror.Local(http.StatusBadGateway, "", batchImageDerefString(item.ErrorCode), "")
+	if public.Code == "" {
+		public.Code = "image_generation_failed"
 	}
+	out.Error = &BatchImagePublicError{Code: public.Code, Message: public.Message}
 	return out
-}
-
-func batchImageItemErrorSource(item *BatchImageItem) string {
-	if item == nil || item.ErrorCode == nil {
-		return ""
-	}
-	code := strings.TrimSpace(*item.ErrorCode)
-	if batchImageDerefString(item.ProviderSourceObject) != "" {
-		return "provider"
-	}
-	switch code {
-	case "EMPTY_IMAGE_OUTPUT", "PROVIDER_ITEM_FAILED":
-		return "provider"
-	case "INDEX_OUTPUT_MISSING", "INDEX_PARSE_FAILED", "DUPLICATE_CUSTOM_ID_IN_OUTPUT":
-		return "system"
-	default:
-		return ""
-	}
 }
 
 func PublicBatchImageStatus(status string) string {

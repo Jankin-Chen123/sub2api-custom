@@ -77,13 +77,13 @@ func TestGatewayMessagesClassifiesRequestBodyReadFailures(t *testing.T) {
 		wantStatus  int
 		wantMessage string
 	}{
-		{"h2 read timeout", deadlineErr, false, http.StatusRequestTimeout, "Timed out reading request body"},
+		{"h2 read timeout", deadlineErr, false, http.StatusRequestTimeout, "读取请求体超时，请检查网络连接后重试。"},
 		// net/http cancels the request context when an HTTP/1 read deadline
 		// fires; this is still a timeout, not a client that went away.
-		{"http1 read timeout", deadlineErr, true, http.StatusRequestTimeout, "Timed out reading request body"},
+		{"http1 read timeout", deadlineErr, true, http.StatusRequestTimeout, "读取请求体超时，请检查网络连接后重试。"},
 		// A client that went away gets no body, matching the failover path.
 		{"client disconnect", io.ErrUnexpectedEOF, true, 499, ""},
-		{"truncated body", io.ErrUnexpectedEOF, false, http.StatusBadRequest, "Failed to read request body"},
+		{"truncated body", io.ErrUnexpectedEOF, false, http.StatusBadRequest, "无法读取请求体，请检查请求数据是否完整。"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

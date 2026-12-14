@@ -51,7 +51,7 @@ func TestGrokVoiceRequestBodyMemoryOverload(t *testing.T) {
 
 			require.Equal(t, http.StatusServiceUnavailable, rec.Code, rec.Body.String())
 			require.Equal(t, "1", rec.Header().Get("Retry-After"))
-			require.Contains(t, rec.Body.String(), "Request body buffering capacity is exhausted")
+			require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
 		})
 	}
 }
@@ -77,9 +77,9 @@ func TestGrokVoiceRequestBodyReadFailures(t *testing.T) {
 		wantStatus int
 		wantText   string
 	}{
-		{"timeout", iotest.ErrReader(timeoutErr), http.StatusRequestTimeout, "Timed out reading request body"},
-		{"truncated", iotest.ErrReader(io.ErrUnexpectedEOF), http.StatusBadRequest, "Failed to read request body"},
-		{"missing", nil, http.StatusBadRequest, "request body is required"},
+		{"timeout", iotest.ErrReader(timeoutErr), http.StatusRequestTimeout, "读取请求体超时，请检查网络连接后重试。"},
+		{"truncated", iotest.ErrReader(io.ErrUnexpectedEOF), http.StatusBadRequest, "无法读取请求体，请检查请求数据是否完整。"},
+		{"missing", nil, http.StatusBadRequest, "请求参数无效，请检查接口要求后重试。"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router := gin.New()

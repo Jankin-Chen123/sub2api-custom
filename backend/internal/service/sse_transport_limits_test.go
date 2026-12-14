@@ -126,7 +126,8 @@ func TestGatewayStreamingUndelimitedEventFailsWithoutSuccessfulTerminal(t *testi
 	require.ErrorIs(t, err, errSSETransportLimit)
 	require.NotNil(t, result)
 	require.Equal(t, 3, result.usage.InputTokens)
-	require.Contains(t, rec.Body.String(), "response_too_large")
+	require.Contains(t, rec.Body.String(), "响应内容过大，请减少预期输出后重试。")
+	require.Contains(t, rec.Body.String(), `"code":"response_too_large"`)
 	require.NotContains(t, rec.Body.String(), "message_stop")
 }
 

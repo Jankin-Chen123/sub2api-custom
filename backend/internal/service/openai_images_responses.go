@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -1098,11 +1099,10 @@ func openAIImagesStreamPrefix(parsed *OpenAIImagesRequest) string {
 }
 
 func buildOpenAIImagesStreamErrorBody(message string) []byte {
-	body := []byte(`{"type":"error","error":{"type":"upstream_error","message":""}}`)
-	if strings.TrimSpace(message) == "" {
-		message = "upstream request failed"
-	}
-	body, _ = sjson.SetBytes(body, "error.message", message)
+	e := publicerror.Local(http.StatusBadGateway, "api_error", "", message)
+	payload := e.Envelope(publicerror.OpenAI)
+	payload["type"] = "error"
+	body, _ := json.Marshal(payload)
 	return body
 }
 
@@ -1110,14 +1110,10 @@ func buildOpenAIImagesStreamErrorBodyFromUpstream(err *OpenAIImagesUpstreamError
 	if err == nil {
 		return buildOpenAIImagesStreamErrorBody("")
 	}
-	body := buildOpenAIImagesStreamErrorBody(err.clientMessage())
-	body, _ = sjson.SetBytes(body, "error.type", err.clientErrorType())
-	if code := strings.TrimSpace(err.Code); code != "" {
-		body, _ = sjson.SetBytes(body, "error.code", code)
-	}
-	if param := strings.TrimSpace(err.Param); param != "" {
-		body, _ = sjson.SetBytes(body, "error.param", param)
-	}
+	e := publicerror.Upstream(err.clientStatusCode(), openAIImagesUpstreamErrorResponseBody(err))
+	payload := e.Envelope(publicerror.OpenAI)
+	payload["type"] = "error"
+	body, _ := json.Marshal(payload)
 	return body
 }
 
@@ -1129,19 +1125,7 @@ func writeOpenAIImagesUpstreamErrorResponse(c *gin.Context, err *OpenAIImagesUps
 		return false
 	}
 	StopOpenAIImagesJSONKeepaliveCommitted(c)
-	errorObj := gin.H{
-		"type":    err.clientErrorType(),
-		"message": err.clientMessage(),
-	}
-	if code := strings.TrimSpace(err.Code); code != "" {
-		errorObj["code"] = code
-	}
-	if param := strings.TrimSpace(err.Param); param != "" {
-		errorObj["param"] = param
-	}
-	c.JSON(err.clientStatusCode(), gin.H{
-		"error": errorObj,
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Upstream(err.clientStatusCode(), openAIImagesUpstreamErrorResponseBody(err)))
 	return true
 }
 

@@ -30,8 +30,9 @@ func requireSafetyReviewStripped(t *testing.T, frame []byte) {
 	if gjson.GetBytes(frame, "type").String() == "response.failed" {
 		errPath = "response.error"
 	}
-	require.Equal(t, "workspace_suspended", gjson.GetBytes(frame, errPath+".code").String())
-	require.Equal(t, "blocked", gjson.GetBytes(frame, errPath+".message").String())
+	require.Equal(t, "server_error", gjson.GetBytes(frame, errPath+".code").String())
+	require.Equal(t, "服务暂时不可用，请稍后重试。", gjson.GetBytes(frame, errPath+".message").String())
+	require.NotContains(t, string(frame), "workspace_suspended")
 }
 
 func TestProxyResponsesWebSocketFromClient_StripsSafetyReviewDetailsForClient(t *testing.T) {
@@ -53,10 +54,12 @@ func TestProxyResponsesWebSocketFromClient_StripsSafetyReviewDetailsForClient(t 
 			},
 		},
 		{
-			name:     "clean_frame_unchanged",
+			name:     "clean_failure_normalized",
 			upstream: []string{cleanFailedFrame},
 			check: func(t *testing.T, frames []string) {
-				require.Equal(t, []string{cleanFailedFrame}, frames)
+				require.Len(t, frames, 1)
+				requireSafetyReviewStripped(t, []byte(frames[0]))
+				require.NotContains(t, frames[0], "resp_clean")
 			},
 		},
 	}
@@ -158,7 +161,7 @@ func TestProxyOpenAIWSHTTPBridgeTurnStripsSafetyReviewDetailsForClient(t *testin
 	}{
 		{name: "error_frame", frame: safetyReviewErrorFrame},
 		{name: "response_failed_frame", frame: safetyReviewFailedFrame},
-		{name: "clean_frame_unchanged", frame: cleanFailedFrame, clean: true},
+		{name: "clean_failure_normalized", frame: cleanFailedFrame, clean: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,7 +187,8 @@ func TestProxyOpenAIWSHTTPBridgeTurnStripsSafetyReviewDetailsForClient(t *testin
 			)
 			require.Len(t, writes, 1)
 			if tt.clean {
-				require.Equal(t, tt.frame, string(writes[0]))
+				requireSafetyReviewStripped(t, writes[0])
+				require.NotContains(t, string(writes[0]), "resp_clean")
 				return
 			}
 			requireSafetyReviewStripped(t, writes[0])
@@ -229,7 +233,8 @@ func TestOpenAIWSClientFrameConnWriteFrameStripsSafetyReviewDetails(t *testing.T
 			require.NoError(t, err)
 			require.NoError(t, <-serverErr)
 			if tt.clean {
-				require.Equal(t, tt.frame, string(got))
+				requireSafetyReviewStripped(t, got)
+				require.NotContains(t, string(got), "resp_clean")
 				return
 			}
 			requireSafetyReviewStripped(t, got)
@@ -293,7 +298,8 @@ func TestOpenAIGatewayService_Forward_WSv2_StripsSafetyReviewDetailsForHTTPClien
 				out = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "data:"))
 			}
 			if tt.clean {
-				require.Equal(t, tt.frame, out)
+				requireSafetyReviewStripped(t, []byte(out))
+				require.NotContains(t, out, "resp_clean")
 				return
 			}
 			require.NotContains(t, out, "misalignment\"", out)
@@ -302,8 +308,8 @@ func TestOpenAIGatewayService_Forward_WSv2_StripsSafetyReviewDetailsForHTTPClien
 				requireSafetyReviewStripped(t, []byte(out))
 				return
 			}
-			require.Equal(t, "workspace_suspended", gjson.Get(out, "error.code").String(), out)
-			require.Equal(t, "blocked", gjson.Get(out, "error.message").String(), out)
+			require.Equal(t, "server_error", gjson.Get(out, "error.code").String(), out)
+			require.Equal(t, "服务暂时不可用，请稍后重试。", gjson.Get(out, "error.message").String(), out)
 		})
 	}
 }

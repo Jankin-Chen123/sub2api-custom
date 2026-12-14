@@ -39,12 +39,18 @@ type compositePoolUpstreamCall struct {
 
 // compositePoolFakeUpstream 实现 service.HTTPUpstream，按调用序回放构造的响应。
 type compositePoolFakeUpstream struct {
-	mu      sync.Mutex
-	calls   []compositePoolUpstreamCall
-	respond func(call compositePoolUpstreamCall, index int) *http.Response
+	mu                   sync.Mutex
+	calls                []compositePoolUpstreamCall
+	respond              func(call compositePoolUpstreamCall, index int) *http.Response
+	countGatewayAttempts bool
 }
 
 func (u *compositePoolFakeUpstream) Do(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
+	if u.countGatewayAttempts {
+		if err := service.StartGatewayUpstreamAttempt(req.Context()); err != nil {
+			return nil, err
+		}
+	}
 	body, _ := io.ReadAll(req.Body)
 	u.mu.Lock()
 	call := compositePoolUpstreamCall{
@@ -58,7 +64,11 @@ func (u *compositePoolFakeUpstream) Do(req *http.Request, _ string, accountID in
 	respond := u.respond
 	u.mu.Unlock()
 	if respond != nil {
-		return respond(call, len(u.calls)-1), nil
+		resp := respond(call, len(u.calls)-1)
+		if u.countGatewayAttempts && resp.StatusCode >= http.StatusBadRequest {
+			service.NoteGatewayUpstreamAttemptFailed(req.Context())
+		}
+		return resp, nil
 	}
 	return &http.Response{
 		StatusCode: http.StatusInternalServerError,
@@ -170,6 +180,7 @@ func newCompositePoolMessagesHarness(t *testing.T, accounts []*service.Account) 
 	schedulerCache := &platformScopedSchedulerCache{fakeSchedulerCache{accounts: accounts}}
 	schedulerSnapshot := service.NewSchedulerSnapshotService(schedulerCache, nil, nil, nil, nil)
 	billingService := service.NewBillingService(cfg, nil)
+	rateLimitService := service.NewRateLimitService(nil, nil, cfg, nil, nil)
 
 	gatewayService := service.NewGatewayService(
 		nil, // accountRepo：调度走 scheduler snapshot
@@ -181,7 +192,7 @@ func newCompositePoolMessagesHarness(t *testing.T, accounts []*service.Account) 
 		schedulerSnapshot,
 		nil, // concurrencyService：负载感知降级
 		billingService,
-		nil, nil, nil, // rateLimitService / billingCacheService / identityService
+		rateLimitService, nil, nil, // billingCacheService / identityService
 		gwUpstream, // httpUpstream：generic Forward / CountTokens 假上游
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 	)

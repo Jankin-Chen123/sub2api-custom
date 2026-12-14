@@ -113,6 +113,9 @@ func FilterHeaders(src http.Header, filter *CompiledHeaderFilter) http.Header {
 func WriteFilteredHeaders(dst http.Header, src http.Header, filter *CompiledHeaderFilter) {
 	filtered := FilterHeaders(src, filter)
 	for key, values := range filtered {
+		if dst.Get("X-Client-Request-ID") != "" && (strings.EqualFold(key, "X-Request-ID") || strings.EqualFold(key, "X-Client-Request-ID")) {
+			continue
+		}
 		for _, value := range values {
 			dst.Add(key, value)
 		}

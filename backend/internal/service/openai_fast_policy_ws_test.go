@@ -280,7 +280,8 @@ func TestBuildOpenAIFastPolicyBlockedWSEvent_HasEventIDAndCode(t *testing.T) {
 	require.Equal(t, "error", gjson.GetBytes(bytes, "type").String())
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(bytes, "error.type").String())
 	require.Equal(t, "policy_violation", gjson.GetBytes(bytes, "error.code").String())
-	require.Equal(t, "blocked because reasons", gjson.GetBytes(bytes, "error.message").String())
+	require.Equal(t, "当前分组不允许所选服务等级，请调整 service_tier 后重试。", gjson.GetBytes(bytes, "error.message").String())
+	require.NotContains(t, string(bytes), "blocked because reasons")
 
 	eventID := gjson.GetBytes(bytes, "event_id").String()
 	require.NotEmpty(t, eventID, "event_id must be present so clients can correlate the rejection in their logs")
@@ -698,7 +699,8 @@ func TestWSResponseCreate_IngressBlockSendsErrorEventAndSkipsUpstream(t *testing
 	// B1 regression: event_id + error.code must be populated.
 	require.Equal(t, "policy_violation", gjson.GetBytes(event, "error.code").String())
 	require.NotEmpty(t, gjson.GetBytes(event, "event_id").String(), "event_id must be present so clients can correlate")
-	require.Contains(t, gjson.GetBytes(event, "error.message").String(), "ws priority blocked for testing")
+	require.Equal(t, "当前分组不允许所选服务等级，请调整 service_tier 后重试。", gjson.GetBytes(event, "error.message").String())
+	require.NotContains(t, string(event), "ws priority blocked for testing")
 
 	// Next read must surface the close frame (as a CloseError). This
 	// asserts the [error event, close] ordering — i.e. the close did NOT

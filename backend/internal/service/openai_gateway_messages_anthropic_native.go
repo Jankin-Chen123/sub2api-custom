@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -360,7 +361,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 	}
 	c.Header("X-Accel-Buffering", "no")
 	if v := resp.Header.Get("x-request-id"); v != "" {
-		c.Header("x-request-id", v)
+		c.Header("x-request-id", publicerror.RequestID(c, v))
 	}
 
 	w := c.Writer
@@ -371,6 +372,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
+	adaptiveAttempt := adaptiveHTTPStreamAttempt(ctx)
 	clientDisconnected := false
 	sawTerminalEvent := false
 
@@ -500,6 +502,7 @@ func (s *OpenAIGatewayService) handleNativeAnthropicStreamingResponse(
 			line := ev.line
 			if data, ok := extractAnthropicSSEDataLine(line); ok {
 				trimmed := strings.TrimSpace(data)
+				markAdaptiveAnthropicEvent(adaptiveAttempt, trimmed, "")
 				observer.ObserveAnthropic([]byte(trimmed))
 				if anthropicStreamEventIsTerminal("", trimmed) {
 					sawTerminalEvent = true

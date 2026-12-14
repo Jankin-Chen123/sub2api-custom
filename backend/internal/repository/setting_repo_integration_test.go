@@ -161,3 +161,26 @@ func (s *SettingRepoSuite) TestSetMultiple_UpdateToEmpty() {
 	s.Require().NoError(err)
 	s.Require().Equal("", got, "value should be updated to empty string")
 }
+
+func (s *SettingRepoSuite) TestAdaptiveSchedulerConfigCompareAndSwap() {
+	written, err := s.repo.CompareAndSwapAdaptiveSchedulerConfig(s.ctx, nil, "shadow")
+	s.Require().NoError(err)
+	s.Require().True(written)
+
+	written, err = s.repo.CompareAndSwapAdaptiveSchedulerConfig(s.ctx, nil, "off")
+	s.Require().NoError(err)
+	s.Require().False(written)
+
+	stale := "off"
+	written, err = s.repo.CompareAndSwapAdaptiveSchedulerConfig(s.ctx, &stale, "enforce")
+	s.Require().NoError(err)
+	s.Require().False(written)
+
+	current := "shadow"
+	written, err = s.repo.CompareAndSwapAdaptiveSchedulerConfig(s.ctx, &current, "enforce")
+	s.Require().NoError(err)
+	s.Require().True(written)
+	value, err := s.repo.GetValue(s.ctx, service.SettingKeyAdaptiveScheduler)
+	s.Require().NoError(err)
+	s.Require().Equal("enforce", value)
+}

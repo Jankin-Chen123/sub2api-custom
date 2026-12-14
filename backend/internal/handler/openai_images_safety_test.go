@@ -100,7 +100,7 @@ func TestOpenAIGatewayHandlerImages_SafetySystemRejectionRecordedInRiskControl(t
 	rec, repo := runOpenAIImagesWithUpstream(t, http.StatusBadRequest, `{"error":{"message":"`+msg+`"}}`)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "safety system")
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "请求参数无效，请检查接口要求后重试。")
 
 	require.Eventually(t, func() bool { return len(repo.logSnapshot()) == 1 }, 2*time.Second, 10*time.Millisecond)
 	log := repo.logSnapshot()[0]

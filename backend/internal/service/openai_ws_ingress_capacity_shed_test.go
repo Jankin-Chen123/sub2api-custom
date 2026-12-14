@@ -37,7 +37,7 @@ func (r *openAIWSIngressCapacityShedRepo) UpdateExtra(context.Context, int64, ma
 // server_error：Codex 按闭集判定，server_is_overloaded / slow_down 属致命集，
 // 客户端会打印 "Selected model is at capacity" 并直接终止会话而不是退避重试。
 //
-// 第二个用例锁住改写范围：非容量类错误码必须原样下发，客户端依赖原码各自处理。
+// 第二个用例确认供应商账户状态也规范为服务错误，不泄露工作区信息。
 func TestProxyResponsesWebSocketFromClient_RewritesCapacityShedCodeForClient(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -55,21 +55,21 @@ func TestProxyResponsesWebSocketFromClient_RewritesCapacityShedCodeForClient(t *
 			},
 			wantContains: []string{
 				`"code":"server_error"`,
-				"Our servers are currently overloaded",
+				"服务暂时不可用，请稍后重试。",
 			},
-			wantAbsent: []string{"server_is_overloaded"},
+			wantAbsent: []string{"server_is_overloaded", "Our servers are currently overloaded", "resp_shed"},
 		},
 		{
-			name: "non_capacity_error_code_is_passed_through",
+			name: "provider_workspace_failure_does_not_disclose_private_state",
 			upstreamEvents: [][]byte{
 				[]byte(`{"type":"error","error":{"type":"invalid_request_error","code":"workspace_suspended","message":"workspace is suspended"}}`),
 				[]byte(`{"type":"response.failed","response":{"id":"resp_suspended","status":"failed","error":{"code":"workspace_suspended","message":"workspace is suspended"}}}`),
 			},
 			wantContains: []string{
-				`"code":"workspace_suspended"`,
-				"workspace is suspended",
+				`"code":"server_error"`,
+				"服务暂时不可用，请稍后重试。",
 			},
-			wantAbsent: []string{"server_error"},
+			wantAbsent: []string{"workspace_suspended", "workspace is suspended", "resp_suspended"},
 		},
 	}
 

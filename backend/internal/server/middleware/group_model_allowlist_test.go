@@ -142,7 +142,7 @@ func TestGroupModelAllowlistRequestBodyTooLargePassesThrough413(t *testing.T) {
 		t.Fatalf("expected 413, got %d: %s", w.Code, w.Body.String())
 	}
 	// 与 handler 读取失败时一致：Messages 入口用 Anthropic 格式，文案带上限。
-	if !strings.Contains(w.Body.String(), "Request body too large, limit is 64B") || !strings.Contains(w.Body.String(), `"type":"error"`) {
+	if !strings.Contains(w.Body.String(), "请求体过大，大小上限为 64 B。") || !strings.Contains(w.Body.String(), `"type":"error"`) {
 		t.Fatalf("expected Anthropic-shaped too-large message, got %s", w.Body.String())
 	}
 	if len(*calls) != 0 {
@@ -172,8 +172,8 @@ func TestGroupModelAllowlistJSONBodyDeniedOpenAIFormat(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"model_not_found"`) {
 		t.Fatalf("expected OpenAI error format, got %s", w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), `gpt-5.4\" is not available for this group`) {
-		t.Fatalf("expected model in message, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "所选模型当前不可用") {
+		t.Fatalf("expected safe model availability message, got %s", w.Body.String())
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("expected handler not to run, got %v", *calls)
@@ -357,8 +357,8 @@ func TestGroupModelAllowlistForgedUpgradeHeaderDoesNotBypass(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 despite forged upgrade headers, got %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "claude-opus-4.6") {
-		t.Fatalf("expected blocked model in message, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "所选模型当前不可用") {
+		t.Fatalf("expected safe model availability message, got %s", w.Body.String())
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("expected handler not to run, got %v", *calls)
@@ -433,8 +433,8 @@ func TestGroupModelAllowlistCaseVariantModelKeyRejected(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("case-variant model key must be validated, got %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "claude-opus-4.6") {
-		t.Fatalf("expected blocked model in message, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "所选模型当前不可用") {
+		t.Fatalf("expected safe model availability message, got %s", w.Body.String())
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("expected handler not to run, got %v", *calls)
@@ -449,8 +449,8 @@ func TestGroupModelAllowlistDuplicateModelKeysRejected(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("duplicate model keys must all be validated, got %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "claude-opus-4.6") {
-		t.Fatalf("expected the disallowed duplicate to be reported, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "所选模型当前不可用") {
+		t.Fatalf("expected model availability rejection, got %s", w.Body.String())
 	}
 }
 
@@ -473,8 +473,8 @@ func TestGroupModelAllowlistMultipartDuplicateModelFieldsRejected(t *testing.T) 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("duplicate multipart model fields must all be validated, got %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "gpt-image-1.5") {
-		t.Fatalf("expected the disallowed field value to be reported, got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), "所选模型当前不可用") {
+		t.Fatalf("expected model availability rejection, got %s", w.Body.String())
 	}
 }
 

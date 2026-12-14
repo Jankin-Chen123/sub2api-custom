@@ -7,10 +7,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"go.uber.org/zap"
 )
+
+func initGatewayUpstreamAttemptBudget(c *gin.Context, cfg *config.Config) {
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(service.WithGatewayUpstreamAttemptBudget(c.Request.Context(), cfg))
+	}
+}
 
 // TempUnscheduler 用于 HandleFailoverError 中同账号重试耗尽后的临时封禁。
 // GatewayService 隐式实现此接口。
@@ -210,6 +217,9 @@ type FailoverState struct {
 	// 请求开始冻结），被清空的账号会被立即重选并再次否决，形成没有任何上游请求、
 	// SwitchCount 也不前进的活锁。清空后必须把它们放回排除集。
 	profitVetoedAccountIDs map[int64]struct{}
+	// Confirmed balance, key and model rejections remain excluded even if a
+	// later 503 opens the single-account retry path.
+	deterministicRejectedAccountIDs map[int64]struct{}
 	// profitVetoCount 本次请求累计的利润否决次数，用于 maxProfitVetoAttempts 上限。
 	profitVetoCount int
 }
@@ -277,13 +287,15 @@ func (s *FailoverState) HandleFailoverError(
 		return FailoverCanceled
 	}
 	s.LastFailoverErr = failoverErr
-	if failoverErr == nil || !failoverErr.ShouldRetryNextAccount() {
+	if failoverErr == nil || !failoverErr.ShouldRetryNextAccount() || !service.GatewayUpstreamRetryAvailable(ctx) {
 		return FailoverExhausted
 	}
 
 	// 同账号重试不算切换账号，粘性会话仅在实际切换时强制缓存计费。
 	retryCount := s.SameAccountRetryCount[accountID]
-	sameAccountRetry := sameAccountRetryAllowed(failoverErr, retryCount, retryLimit)
+	retryDelay := sameAccountRetryDelayFor(failoverErr, retryCount+1)
+	retryAllowed := sameAccountRetryAllowed(failoverErr, retryCount, retryLimit)
+	sameAccountRetry := retryAllowed && service.GatewayUpstreamRetryFits(ctx, retryDelay)
 	if needForceCacheBilling(s.hasBoundSession, failoverErr, sameAccountRetry) {
 		s.ForceCacheBilling = true
 	}
@@ -292,7 +304,6 @@ func (s *FailoverState) HandleFailoverError(
 	// 重试次数上限 retryLimit 由调用方传入（账号级 pool_mode_retry_count 配置）。
 	if sameAccountRetry {
 		s.SameAccountRetryCount[accountID]++
-		retryDelay := sameAccountRetryDelayFor(failoverErr, s.SameAccountRetryCount[accountID])
 		retryFields := appendUpstreamRetryAfterField([]zap.Field{
 			zap.Int64("account_id", accountID),
 			zap.Int("upstream_status", failoverErr.StatusCode),
@@ -309,12 +320,18 @@ func (s *FailoverState) HandleFailoverError(
 	}
 
 	// 同账号重试用尽，执行临时封禁
-	if failoverErr.RetryableOnSameAccount {
+	if failoverErr.RetryableOnSameAccount && !retryAllowed {
 		gatewayService.TempUnscheduleRetryableError(ctx, accountID, failoverErr)
 	}
 
 	// 加入失败列表
 	s.FailedAccountIDs[accountID] = struct{}{}
+	if failoverErr.IsDeterministicGatewayRejection() {
+		if s.deterministicRejectedAccountIDs == nil {
+			s.deterministicRejectedAccountIDs = make(map[int64]struct{})
+		}
+		s.deterministicRejectedAccountIDs[accountID] = struct{}{}
+	}
 
 	// 检查是否耗尽
 	if s.SwitchCount >= s.MaxSwitches {
@@ -356,7 +373,7 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 		return FailoverCanceled
 	}
 
-	if s.LastFailoverErr != nil &&
+	if service.GatewayUpstreamRetryFits(ctx, singleAccountBackoffDelay) && s.LastFailoverErr != nil &&
 		s.LastFailoverErr.StatusCode == http.StatusServiceUnavailable &&
 		s.SwitchCount <= s.MaxSwitches {
 
@@ -387,6 +404,9 @@ func (s *FailoverState) HandleSelectionExhausted(ctx context.Context) FailoverAc
 		// 利润门否决的账号不参与退避重试的解除：判定依据（冻结的下游倍率）在
 		// 同一请求内不变，放它们回池只会被再次否决。
 		for id := range s.profitVetoedAccountIDs {
+			s.FailedAccountIDs[id] = struct{}{}
+		}
+		for id := range s.deterministicRejectedAccountIDs {
 			s.FailedAccountIDs[id] = struct{}{}
 		}
 		return FailoverContinue

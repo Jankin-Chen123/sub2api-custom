@@ -511,6 +511,10 @@ func (r *accountRepository) updateAccount(
 	}
 
 	account.UpdatedAt = updated.UpdatedAt
+	if settings.ClearGatewayCredentialCooldowns {
+		account.TempUnschedulableUntil = updated.TempUnschedulableUntil
+		account.TempUnschedulableReason = derefString(updated.TempUnschedulableReason)
+	}
 	// 普通账号编辑（如 model_mapping / credentials）也需要立即刷新单账号快照，
 	// 否则网关在 outbox worker 延迟或异常时仍可能读到旧配置。
 	if contextTx == nil {
@@ -528,6 +532,19 @@ func (r *accountRepository) updateLockedAccount(
 	extra, err := lockAndMergeAccountProbeExtra(ctx, client, account, settings)
 	if err != nil {
 		return nil, err
+	}
+	if settings.ClearGatewayCredentialCooldowns {
+		// Use the current model cooldowns from the locked row; the snapshot
+		// loaded before the admin edit may miss throttles set concurrently.
+		limits, err := clearGatewayCredentialCooldowns(ctx, client, account.ID)
+		if err != nil {
+			return nil, err
+		}
+		if limits != nil {
+			extra["model_rate_limits"] = limits
+		} else {
+			delete(extra, "model_rate_limits")
+		}
 	}
 	account.Extra = extra
 

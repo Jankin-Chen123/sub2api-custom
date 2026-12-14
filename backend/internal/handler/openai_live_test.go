@@ -102,7 +102,7 @@ func TestLiveAttestationErrorIsExplicit(t *testing.T) {
 	})
 
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
-	require.Contains(t, recorder.Body.String(), "Sub2API runs on macOS")
+	require.Contains(t, recorder.Body.String(), "服务暂时不可用，请稍后重试。")
 }
 
 func jsonPathString(t *testing.T, raw json.RawMessage, keys ...string) string {

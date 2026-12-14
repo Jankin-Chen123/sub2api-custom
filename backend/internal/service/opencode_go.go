@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 )
 
@@ -85,13 +86,7 @@ func writeOpenCodeUnsupportedModelError(c *gin.Context, isAnthropic bool, model 
 			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", msg)
 		} else {
 			MarkResponseCommitted(c)
-			c.JSON(http.StatusBadRequest, gin.H{
-				"error": gin.H{
-					"type":    "invalid_request_error",
-					"code":    "model_not_supported",
-					"message": msg,
-				},
-			})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusBadRequest, "invalid_request_error", "model_not_supported", msg))
 		}
 	}
 	return fmt.Errorf("opencode unsupported model: %s", model)

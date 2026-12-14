@@ -333,7 +333,8 @@ func TestWriteServiceLocalInvalidRequestResponse_StreamAlreadyStartedEmitsSSE(t 
 
 			require.True(t, IsResponseCommitted(c))
 			require.Contains(t, rec.Body.String(), tc.wantSubstr)
-			require.Contains(t, rec.Body.String(), "unpriced model blocked")
+			require.Contains(t, rec.Body.String(), "请求参数无效")
+			require.NotContains(t, rec.Body.String(), "unpriced model blocked")
 		})
 	}
 }

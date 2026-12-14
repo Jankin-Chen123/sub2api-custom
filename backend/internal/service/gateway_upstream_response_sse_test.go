@@ -30,22 +30,22 @@ func TestGatewayUpstreamErrorAfterKeepalive(t *testing.T) {
 		wantType   string
 		wantMsg    string
 	}{
-		{"bad request", 400, rejected, false, false, 400, "invalid_request_error", "Invalid schema for field messages"},
-		{"upstream error type", 400, `{"error":{"type":"request_too_large","message":"Request is too large"}}`, false, false, 400, "request_too_large", "Request is too large"},
-		{"detail bad request", 400, `{"detail":"Request rejected"}`, false, false, 400, "invalid_request_error", "Request rejected"},
-		{"empty bad request", 400, "", false, false, 400, "invalid_request_error", "Upstream rejected the request"},
-		{"HTML bad request", 400, "<html>upstream error</html>", false, false, 400, "invalid_request_error", "Upstream rejected the request"},
-		{"sanitized bad request", 400, `{"error":{"message":"invalid endpoint https://example.test/?key=synthetic&access_token=synthetic"}}`, false, false, 400, "invalid_request_error", "invalid endpoint https://example.test/?key=***&access_token=***"},
-		{"authentication", 401, rejected, false, false, 502, "upstream_error", "Upstream authentication failed, please contact administrator"},
-		{"forbidden", 403, rejected, false, false, 502, "upstream_error", "Upstream access forbidden, please contact administrator"},
-		{"rate limit", 429, rejected, false, false, 429, "rate_limit_error", "Upstream rate limit exceeded, please retry later"},
-		{"overloaded", 529, rejected, false, false, 503, "overloaded_error", "Upstream service overloaded, please retry later"},
-		{"server error", 500, rejected, false, false, 502, "upstream_error", "Upstream service temporarily unavailable"},
-		{"default mapping", 422, rejected, false, false, 502, "upstream_error", "Upstream request failed"},
-		{"passthrough rule", 422, rejected, false, true, 418, "upstream_error", "Mapped error\nwith a quoted \"message\""},
-		{"bad request rule", 400, rejected, false, true, 418, "upstream_error", "Mapped error\nwith a quoted \"message\""},
-		{"retries exhausted", 422, rejected, true, false, 502, "upstream_error", "Upstream request failed after retries"},
-		{"retries exhausted rule", 422, rejected, true, true, 418, "upstream_error", "Mapped error\nwith a quoted \"message\""},
+		{"bad request", 400, rejected, false, false, 400, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"upstream error type", 400, `{"error":{"type":"request_too_large","message":"Request is too large"}}`, false, false, 400, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"detail bad request", 400, `{"detail":"Request rejected"}`, false, false, 400, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"empty bad request", 400, "", false, false, 400, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"HTML bad request", 400, "<html>upstream error</html>", false, false, 400, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"sanitized bad request", 400, `{"error":{"message":"invalid endpoint https://example.test/?key=synthetic&access_token=synthetic"}}`, false, false, 400, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"authentication", 401, rejected, false, false, 502, "api_error", "服务暂时不可用，请稍后重试。"},
+		{"forbidden", 403, rejected, false, false, 502, "api_error", "服务暂时不可用，请稍后重试。"},
+		{"rate limit", 429, rejected, false, false, 429, "rate_limit_error", "请求暂时受限，请稍后重试。"},
+		{"overloaded", 529, rejected, false, false, 503, "overloaded_error", "服务暂时不可用，请稍后重试。"},
+		{"server error", 500, rejected, false, false, 502, "api_error", "服务暂时不可用，请稍后重试。"},
+		{"default mapping", 422, rejected, false, false, 502, "api_error", "服务暂时不可用，请稍后重试。"},
+		{"passthrough rule", 422, rejected, false, true, 418, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"bad request rule", 400, rejected, false, true, 418, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
+		{"retries exhausted", 422, rejected, true, false, 502, "api_error", "服务暂时不可用，请稍后重试。"},
+		{"retries exhausted rule", 422, rejected, true, true, 418, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
 	}
 	states := []struct {
 		name        string
@@ -74,7 +74,7 @@ func TestGatewayUpstreamErrorAfterKeepalive(t *testing.T) {
 					c.Writer.Flush()
 				}
 				if tt.rule {
-					rule := newNonFailoverPassthroughRule(tt.status, "Invalid schema", tt.wantStatus, tt.wantMsg)
+					rule := newNonFailoverPassthroughRule(tt.status, "Invalid schema", tt.wantStatus, "Private configured diagnostic")
 					rule.SkipMonitoring = true
 					rules := &ErrorPassthroughService{}
 					rules.setLocalCache([]*model.ErrorPassthroughRule{rule})
@@ -112,21 +112,36 @@ func TestGatewayUpstreamErrorAfterKeepalive(t *testing.T) {
 					streamErr, ok := GetOpsStreamError(c)
 					require.True(t, ok, "HTTP 200 stream failures must remain visible to Ops")
 					require.Equal(t, tt.wantStatus, streamErr.IntendedStatus)
-					require.Equal(t, tt.wantType, streamErr.ErrType)
-					require.Equal(t, tt.wantMsg, streamErr.Message)
+					opsType, opsMessage := tt.wantType, tt.wantMsg
+					switch tt.name {
+					case "authentication":
+						opsType, opsMessage = "upstream_error", "Upstream authentication failed, please contact administrator"
+					case "forbidden":
+						opsType, opsMessage = "upstream_error", "Upstream access forbidden, please contact administrator"
+					case "rate limit":
+						opsMessage = "Upstream rate limit exceeded, please retry later"
+					case "overloaded":
+						opsMessage = "Upstream service overloaded, please retry later"
+					case "server error":
+						opsType, opsMessage = "upstream_error", "Upstream service temporarily unavailable"
+					case "default mapping":
+						opsType, opsMessage = "upstream_error", "Upstream request failed"
+					case "retries exhausted":
+						opsType, opsMessage = "upstream_error", "Upstream request failed after retries"
+					}
+					require.Equal(t, opsType, streamErr.ErrType)
+					require.Equal(t, opsMessage, streamErr.Message)
 				} else {
 					require.NotContains(t, rec.Body.String(), "event: error")
 					require.Empty(t, GetOpsStreamErrors(c))
-					if tt.status == 400 && !tt.rule && !tt.exhausted {
-						require.Equal(t, state.prefix+tt.body, rec.Body.String(), "unstarted responses retain raw HTTP 400 passthrough")
-					} else {
-						var payload gatewayKeepaliveErrorPayload
-						require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
-						require.Equal(t, "error", payload.Type)
-						require.Equal(t, tt.wantType, payload.Error.Type)
-						require.Equal(t, tt.wantMsg, payload.Error.Message)
-					}
+					var payload gatewayKeepaliveErrorPayload
+					require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+					require.Equal(t, "error", payload.Type)
+					require.Equal(t, tt.wantType, payload.Error.Type)
+					require.Equal(t, tt.wantMsg, payload.Error.Message)
 				}
+				require.NotContains(t, rec.Body.String(), "example.test")
+				require.NotContains(t, rec.Body.String(), "Private configured diagnostic")
 			})
 		}
 	}
@@ -210,10 +225,14 @@ func TestGatewayForwardErrorAfterKeepalive(t *testing.T) {
 					require.Equal(t, http.StatusOK, rec.Code)
 					payload := requireGatewayKeepaliveErrorEvent(t, rec.Body.String(), ping)
 					require.Equal(t, "invalid_request_error", payload.Error.Type)
-					require.Equal(t, "Invalid schema for field messages", payload.Error.Message)
+					require.Equal(t, "请求参数无效，请检查接口要求后重试。", payload.Error.Message)
 				} else {
 					require.Equal(t, http.StatusBadRequest, rec.Code)
-					require.Equal(t, upstreamBody, rec.Body.String())
+					var payload gatewayKeepaliveErrorPayload
+					require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+					require.Equal(t, "error", payload.Type)
+					require.Equal(t, "invalid_request_error", payload.Error.Type)
+					require.Equal(t, "请求参数无效，请检查接口要求后重试。", payload.Error.Message)
 				}
 			})
 		}

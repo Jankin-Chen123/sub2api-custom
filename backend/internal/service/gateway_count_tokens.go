@@ -10,6 +10,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/tidwall/gjson"
 
 	"github.com/gin-gonic/gin"
@@ -271,14 +272,11 @@ func (s *GatewayService) ForwardCountTokens(ctx context.Context, c *gin.Context,
 		}
 
 		// 返回简化的错误响应
-		errMsg := "Upstream request failed"
-		switch resp.StatusCode {
-		case 429:
-			errMsg = "Rate limit exceeded"
-		case 529:
-			errMsg = "Service overloaded"
+		public := publicerror.Upstream(resp.StatusCode, respBody)
+		if public.Status == http.StatusBadGateway && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusInternalServerError) {
+			public.Status = resp.StatusCode
 		}
-		s.countTokensError(c, resp.StatusCode, "upstream_error", errMsg)
+		publicerror.Write(c, publicerror.Anthropic, public)
 		if upstreamMsg == "" {
 			return fmt.Errorf("upstream error: %d", resp.StatusCode)
 		}
@@ -388,14 +386,11 @@ func (s *GatewayService) forwardCountTokensAnthropicAPIKeyPassthrough(ctx contex
 			Detail:             upstreamDetail,
 		})
 
-		errMsg := "Upstream request failed"
-		switch resp.StatusCode {
-		case 429:
-			errMsg = "Rate limit exceeded"
-		case 529:
-			errMsg = "Service overloaded"
+		public := publicerror.Upstream(resp.StatusCode, respBody)
+		if public.Status == http.StatusBadGateway && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusInternalServerError) {
+			public.Status = resp.StatusCode
 		}
-		s.countTokensError(c, resp.StatusCode, "upstream_error", errMsg)
+		publicerror.Write(c, publicerror.Anthropic, public)
 		if upstreamMsg == "" {
 			return fmt.Errorf("upstream error: %d", resp.StatusCode)
 		}
@@ -677,11 +672,5 @@ func sanitizeCountTokensRequestBody(body []byte) []byte {
 
 // countTokensError 返回 count_tokens 错误响应
 func (s *GatewayService) countTokensError(c *gin.Context, status int, errType, message string) {
-	c.JSON(status, gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.Anthropic, publicerror.Local(status, errType, "", message))
 }

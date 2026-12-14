@@ -607,6 +607,12 @@ gateway:
   # Allow failover on selected 400 errors (default: off)
   # 允许在特定 400 错误时进行故障转移（默认：关闭）
   failover_on_400: false
+  # Total upstream HTTP attempts per Messages, Responses or Chat Completions request.
+  # 1 allows only the initial attempt. 0 uses the default of 4.
+  max_upstream_attempts: 4
+  # Start another attempt within this many seconds after the first upstream failure.
+  # Does not time out an already-running inference. 0 uses the default of 20.
+  upstream_retry_window_seconds: 20
   # Scheduling configuration
   # 调度配置
   scheduling:

@@ -78,7 +78,7 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingEmitsResponseFailed(t
 	id, _ := resp["id"].(string)
 	assert.True(t, strings.HasPrefix(id, "resp_"), "id should start with resp_, got %q", id)
 	assert.Equal(t, "rate_limit_exceeded", errObj["code"])
-	assert.Equal(t, "Concurrency limit exceeded for user, please retry later", errObj["message"])
+	assert.Equal(t, "请求暂时受限，请稍后重试。", errObj["message"])
 }
 
 func TestOpenAIAdmissionError_SynchronousNonResponsesIncludesGatewayCode(t *testing.T) {
@@ -158,12 +158,14 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingOmitsEmptyModel(t *te
 	assert.False(t, hasModel, "model field must be omitted when unknown")
 }
 
-// 当 request.Context 携带 ctxkey.RequestID 时，合成 id 应与之关联，便于和 server log 串起来。
+// The response ID follows the gateway's correlation ID and ignores the untrusted request ID.
 func TestOpenAIHandleStreamingAwareError_ResponsesStreamingReusesRequestID(t *testing.T) {
 	c, w := newGinContextForEndpoint(t, EndpointResponses)
 	c.Request = c.Request.WithContext(
-		context.WithValue(c.Request.Context(), ctxkey.RequestID, "fd277bc5-ff7e-45d1-8aa9-f54e1df318f1"),
+		context.WithValue(c.Request.Context(), ctxkey.ClientRequestID, "fd277bc5-ff7e-45d1-8aa9-f54e1df318f1"),
 	)
+
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.RequestID, "d1c59fb0-8e3a-4484-b5a1-563c98c14b65"))
 
 	h := &OpenAIGatewayHandler{}
 	h.handleStreamingAwareError(c, http.StatusTooManyRequests, "rate_limit_error", "x", true)
@@ -172,10 +174,8 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingReusesRequestID(t *te
 	assert.Equal(t, "resp_fd277bc5ff7e45d18aa9f54e1df318f1", resp["id"])
 }
 
-// 与旧分支的 TestOpenAIHandleStreamingAwareError_JSONEscaping 对齐：
-// 新的 response.failed payload 也必须正确转义 message 里的特殊字符，
-// 否则下游 SDK 解析 JSON 时会失败。
-func TestOpenAIHandleStreamingAwareError_ResponsesStreamingJSONEscaping(t *testing.T) {
+// Downstream SDKs must be able to parse the failed frame without seeing raw diagnostics.
+func TestOpenAIHandleStreamingAwareError_ResponsesStreamingRedactsDiagnostic(t *testing.T) {
 	cases := []struct {
 		name    string
 		errType string
@@ -195,7 +195,8 @@ func TestOpenAIHandleStreamingAwareError_ResponsesStreamingJSONEscaping(t *testi
 			h.handleStreamingAwareError(c, http.StatusBadGateway, tc.errType, tc.message, true)
 
 			_, errObj := parseResponsesFailedSSE(t, w.Body.String())
-			assert.Equal(t, tc.message, errObj["message"], "message 必须被原样还原")
+			assert.Equal(t, "服务暂时不可用，请稍后重试。", errObj["message"])
+			assert.NotContains(t, w.Body.String(), tc.message)
 		})
 	}
 }
@@ -218,8 +219,8 @@ func TestGatewayHandleStreamingAwareError_ResponsesStreamingEmitsResponseFailed(
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "upstream gone", true)
 
 	_, errObj := parseResponsesFailedSSE(t, w.Body.String())
-	assert.Equal(t, "upstream_error", errObj["code"])
-	assert.Equal(t, "upstream gone", errObj["message"])
+	assert.Equal(t, "server_error", errObj["code"])
+	assert.Equal(t, "服务暂时不可用，请稍后重试。", errObj["message"])
 }
 
 func TestGatewayAdmissionError_SynchronousIncludesGatewayCode(t *testing.T) {
@@ -241,7 +242,9 @@ func TestGatewayAdmissionError_MessagesStreamingIncludesGatewayCode(t *testing.T
 		gatewayConcurrencyLimitCode, "Concurrency limit exceeded for account, please retry later", true)
 
 	body := w.Body.String()
-	assert.True(t, strings.HasPrefix(body, `data: {"type":"error"`))
+	start := strings.Index(body, "data: ")
+	require.GreaterOrEqual(t, start, 0)
+	assert.Equal(t, "error", gjson.Get(body[start+len("data: "):], "type").String())
 	payload := body[strings.Index(body, "{"):]
 	assert.Equal(t, "rate_limit_error", gjson.Get(payload, "error.type").String())
 	assert.Equal(t, gatewayConcurrencyLimitCode, gjson.Get(payload, "error.code").String())
@@ -265,7 +268,9 @@ func TestGatewayHandleStreamingAwareError_MessagesStreamingKeepsLegacy(t *testin
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "boom", true)
 
 	body := w.Body.String()
-	assert.True(t, strings.HasPrefix(body, `data: {"type":"error"`), "got: %q", body)
+	require.True(t, strings.HasPrefix(body, "event: error\ndata: "), "got %q", body)
+	payload := strings.TrimPrefix(body, "event: error\ndata: ")
+	assert.Equal(t, "error", gjson.Get(payload, "type").String())
 }
 
 // 项目里 /responses 注册在多组路由：/v1/responses（gateway）、裸 /responses（top-level）、

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -48,7 +49,7 @@ func TestClientRequestIDBoundsExistingContextID(t *testing.T) {
 	require.Equal(t, w.Body.String(), w.Header().Get(clientRequestIDHeader))
 }
 
-func TestClientRequestIDPreservesExistingContextID(t *testing.T) {
+func TestClientRequestIDReplacesUntrustedIDs(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(ClientRequestID())
@@ -59,10 +60,19 @@ func TestClientRequestIDPreservesExistingContextID(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set(clientRequestIDHeader, "attacker-account-secret")
+	req.Header.Set(requestIDHeader, "attacker-account-secret")
 	req = req.WithContext(context.WithValue(req.Context(), ctxkey.ClientRequestID, "existing-client-request-id"))
 	router.ServeHTTP(w, req)
 
 	require.Equal(t, http.StatusOK, w.Code)
-	require.Equal(t, "existing-client-request-id", w.Body.String())
-	require.Equal(t, "existing-client-request-id", w.Header().Get(clientRequestIDHeader))
+	require.NotEqual(t, "existing-client-request-id", w.Body.String())
+	_, err := uuid.Parse(w.Body.String())
+	require.NoError(t, err)
+	require.Equal(t, w.Body.String(), w.Header().Get(clientRequestIDHeader))
+	require.Equal(t, w.Body.String(), w.Header().Get(requestIDHeader))
+	require.NotContains(t, w.Body.String(), "attacker")
+	second := httptest.NewRecorder()
+	router.ServeHTTP(second, req)
+	require.NotEqual(t, w.Body.String(), second.Body.String())
 }

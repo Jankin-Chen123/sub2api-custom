@@ -150,7 +150,7 @@ func TestOpenAIResponsesWebSocket_FirstFrameStickyMissFailsLoudlyWithPreviousRes
 	var closeErr coderws.CloseError
 	require.ErrorAs(t, closeReadErr, &closeErr)
 	require.Equal(t, coderws.StatusPolicyViolation, closeErr.Code)
-	require.Equal(t, "previous_response_not_found", closeErr.Reason)
+	require.Equal(t, "无法继续此对话，请重新连接并发送完整的对话历史。", closeErr.Reason)
 
 	select {
 	case <-handlerDone:

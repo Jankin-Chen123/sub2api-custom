@@ -354,6 +354,37 @@ func TestGrokAccessDeniedFallbackRecognizesChatEndpointPermissionDenied(t *testi
 	require.Equal(t, []string{grokCLIProxyHost, grokOfficialAPIHost}, hosts)
 }
 
+func TestGrokAccessDeniedFallbackReturnsOriginalResponseWhenBudgetExhaustedWithoutBody(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Gateway.MaxUpstreamAttempts = 1
+	ctx := service.WithGatewayUpstreamAttemptBudget(t.Context(), cfg)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://cli-chat-proxy.grok.com/v1/models", nil)
+	require.NoError(t, err)
+	req.GetBody = func() (io.ReadCloser, error) { return nil, nil }
+	req.Header.Set("Authorization", "Bearer mock-token")
+	req.Header.Set("X-XAI-Token-Auth", "xai-grok-cli")
+
+	var calls int
+	transport := gatewayBudgetTransport{base: &grokAccessDeniedFallbackTransport{
+		base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			require.Equal(t, grokCLIProxyHost, req.URL.Hostname())
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(strings.NewReader(`{"error":"Access denied"}`)),
+			}, nil
+		}),
+	}}
+	resp, err := transport.RoundTrip(req)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, resp.Body.Close()) }()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	require.Equal(t, 1, calls)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"error":"Access denied"}`, string(body))
+}
+
 func TestIsGrokCLICompatibilityAccessDenied(t *testing.T) {
 	tests := []struct {
 		name string

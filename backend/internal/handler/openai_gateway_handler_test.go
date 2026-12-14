@@ -29,7 +29,7 @@ import (
 	"github.com/tidwall/sjson"
 )
 
-func TestOpenAIHandleStreamingAwareError_JSONEscaping(t *testing.T) {
+func TestOpenAIHandleStreamingAwareError_RedactsDiagnostic(t *testing.T) {
 	tests := []struct {
 		name    string
 		errType string
@@ -93,8 +93,13 @@ func TestOpenAIHandleStreamingAwareError_JSONEscaping(t *testing.T) {
 			// 验证结构
 			errorObj, ok := parsed["error"].(map[string]any)
 			require.True(t, ok, "应包含 error 对象")
-			assert.Equal(t, tt.errType, errorObj["type"])
-			assert.Equal(t, tt.message, errorObj["message"])
+			wantType := tt.errType
+			if wantType == "upstream_error" {
+				wantType = "api_error"
+			}
+			assert.Equal(t, wantType, errorObj["type"])
+			assert.Equal(t, "服务暂时不可用，请稍后重试。", errorObj["message"])
+			assert.NotContains(t, body, tt.message)
 		})
 	}
 }
@@ -118,8 +123,8 @@ func TestOpenAIHandleStreamingAwareErrorWithCode_EmitsStableClassification(t *te
 
 	body := w.Body.String()
 	require.Contains(t, body, "event: error\n")
-	require.Equal(t, "upstream_error", gjson.Get(body[strings.Index(body, "{"):], "error.type").String())
-	require.Equal(t, service.OpenAIUpstreamHTTP2StreamErrorCode, gjson.Get(body[strings.Index(body, "{"):], "error.code").String())
+	require.Equal(t, "api_error", gjson.Get(body[strings.Index(body, "{"):], "error.type").String())
+	require.Equal(t, "stream_read_error", gjson.Get(body[strings.Index(body, "{"):], "error.code").String())
 	require.NotContains(t, body, "stream ID")
 
 	streamErr, ok := service.GetOpsStreamError(c)
@@ -255,8 +260,8 @@ func TestOpenAIHandleStreamingAwareError_NonStreaming(t *testing.T) {
 	require.NoError(t, err)
 	errorObj, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "upstream_error", errorObj["type"])
-	assert.Equal(t, "test error", errorObj["message"])
+	assert.Equal(t, "api_error", errorObj["type"])
+	assert.Equal(t, "服务暂时不可用，请稍后重试。", errorObj["message"])
 }
 
 func TestReadRequestBodyWithPrealloc(t *testing.T) {
@@ -297,8 +302,8 @@ func TestOpenAIEnsureForwardErrorResponse_WritesFallbackWhenNotWritten(t *testin
 	require.NoError(t, err)
 	errorObj, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "upstream_error", errorObj["type"])
-	assert.Equal(t, "Upstream request failed", errorObj["message"])
+	assert.Equal(t, "api_error", errorObj["type"])
+	assert.Equal(t, "服务暂时不可用，请稍后重试。", errorObj["message"])
 }
 
 // Writer 已写后 ensureForwardErrorResponse 必须仍然把错误信息以 SSE
@@ -341,8 +346,8 @@ func TestOpenAIEnsureForwardErrorResponse_ResponsesRouteAfterWrittenEmitsRespons
 	assert.Contains(t, body, ":\n\n", "earlier ping bytes preserved")
 	assert.Contains(t, body, "event: response.failed\n", "appended a Responses terminal event")
 	assert.Contains(t, body, `"type":"response.failed"`)
-	assert.Contains(t, body, `"code":"upstream_error"`)
-	assert.Contains(t, body, "Upstream request failed")
+	assert.Contains(t, body, `"code":"server_error"`)
+	assert.Contains(t, body, "服务暂时不可用，请稍后重试。")
 }
 
 func TestOpenAIEnsureForwardErrorResponse_AfterDeltaAppendsSingleValidResponseFailed(t *testing.T) {
@@ -442,8 +447,8 @@ func TestOpenAIEnsureForwardErrorResponse_ImageJSONKeepaliveWritesSingleJSONFall
 	var payload map[string]any
 	require.NoError(t, decoder.Decode(&payload))
 	require.ErrorIs(t, decoder.Decode(&payload), io.EOF)
-	require.Equal(t, "upstream_error", gjson.Get(w.Body.String(), "error.type").String())
-	require.Equal(t, "Upstream request failed", gjson.Get(w.Body.String(), "error.message").String())
+	require.Equal(t, "api_error", gjson.Get(w.Body.String(), "error.type").String())
+	require.Equal(t, "服务暂时不可用，请稍后重试。", gjson.Get(w.Body.String(), "error.message").String())
 }
 
 func TestOpenAIEnsureForwardErrorResponse_ImageJSONKeepalivePreservesCompletedJSON(t *testing.T) {
@@ -561,8 +566,8 @@ func TestOpenAIRecoverResponsesPanic_WritesFallbackResponse(t *testing.T) {
 
 	errorObj, ok := parsed["error"].(map[string]any)
 	require.True(t, ok)
-	assert.Equal(t, "upstream_error", errorObj["type"])
-	assert.Equal(t, "Upstream request failed", errorObj["message"])
+	assert.Equal(t, "api_error", errorObj["type"])
+	assert.Equal(t, "服务暂时不可用，请稍后重试。", errorObj["message"])
 }
 
 func TestOpenAIRecoverResponsesPanic_NoPanicNoWrite(t *testing.T) {
@@ -773,7 +778,7 @@ func TestOpenAIGatewayMessagesDispatchGateAllowsGrokGroups(t *testing.T) {
 
 		require.Equal(t, http.StatusForbidden, rec.Code)
 		require.Equal(t, "permission_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-		require.Contains(t, rec.Body.String(), "This group does not allow /v1/messages dispatch")
+		require.Contains(t, rec.Body.String(), "当前分组未开放 Messages 接口。")
 	})
 
 	t.Run("grok_group_without_dispatch_flag_reaches_gateway_dependencies", func(t *testing.T) {
@@ -913,7 +918,7 @@ func TestOpenAIResponses_RejectsMessageIDAsPreviousResponseID(t *testing.T) {
 	h.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "previous_response_id must be a response.id")
+	require.Contains(t, w.Body.String(), "previous_response_id 须填写以 resp_ 开头的响应 ID。")
 }
 
 func TestOpenAIResponses_AcceptsHTTPContinuationPreviousResponseIDBeforeRouting(t *testing.T) {
@@ -969,7 +974,7 @@ func TestOpenAIResponses_RejectsHTTPContinuationOwnedByAnotherUser(t *testing.T)
 	h.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "previous_response_id is not available for this user")
+	require.Contains(t, w.Body.String(), "无法继续此对话，请重新连接并发送完整的对话历史。")
 }
 
 func TestOpenAIResponses_RejectsUnownedHTTPContinuation(t *testing.T) {
@@ -990,7 +995,7 @@ func TestOpenAIResponses_RejectsUnownedHTTPContinuation(t *testing.T) {
 	h.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "previous_response_id is not available for this user")
+	require.Contains(t, w.Body.String(), "无法继续此对话，请重新连接并发送完整的对话历史。")
 }
 
 func TestOpenAIResponses_FunctionCallOutputHTTPGuidanceDoesNotSuggestPreviousResponseReuse(t *testing.T) {
@@ -1018,7 +1023,7 @@ func TestOpenAIResponses_FunctionCallOutputHTTPGuidanceDoesNotSuggestPreviousRes
 	h.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "Responses WebSocket v2")
+	require.Contains(t, w.Body.String(), "请使用 Responses WebSocket。")
 	require.NotContains(t, w.Body.String(), "reuse previous_response_id")
 }
 
@@ -1280,7 +1285,7 @@ func TestOpenAIResponsesWebSocket_PreviousResponseIDKindLoggedBeforeAcquireFailu
 	var closeErr coderws.CloseError
 	require.ErrorAs(t, err, &closeErr)
 	require.Equal(t, coderws.StatusInternalError, closeErr.Code)
-	require.Contains(t, strings.ToLower(closeErr.Reason), "failed to acquire user concurrency slot")
+	require.Contains(t, strings.ToLower(closeErr.Reason), "服务暂时不可用，请稍后重试。")
 }
 
 type contentModerationHandlerSettingRepo struct {
@@ -1475,7 +1480,7 @@ func TestOpenAIResponsesWebSocket_ContentModerationBlocksFirstFrame(t *testing.T
 	cancelRead()
 	if readErr == nil {
 		require.Contains(t, string(payload), "content_policy_violation")
-		require.Contains(t, string(payload), "内容审计测试阻断")
+		require.Contains(t, string(payload), "请求内容触发安全策略，请调整输入后重试。")
 	} else {
 		var closeErr coderws.CloseError
 		require.ErrorAs(t, readErr, &closeErr)
@@ -2031,14 +2036,23 @@ type openAIWSFailoverHandlerAccountRepoStub struct {
 
 type openAIHTTPPassthroughFailoverUpstream struct {
 	service.HTTPUpstream
-	mu         sync.Mutex
-	accountIDs []int64
+	mu           sync.Mutex
+	accountIDs   []int64
+	seedResponse bool
 }
 
 func (u *openAIHTTPPassthroughFailoverUpstream) Do(_ *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 	u.mu.Lock()
 	u.accountIDs = append(u.accountIDs, accountID)
+	seed := u.seedResponse && len(u.accountIDs) == 1
 	u.mu.Unlock()
+	if seed {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"id":"resp_previous","object":"response","model":"gpt-5.2","status":"completed","usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}}`)),
+		}, nil
+	}
 	return &http.Response{
 		StatusCode: http.StatusBadGateway,
 		Header:     http.Header{"Content-Type": []string{"application/json"}},
@@ -2224,63 +2238,103 @@ func TestOpenAIResponses_APIKeyPassthroughPool5xxRetriesThenExhaustsMaxSwitches(
 	cfg.Security.URLAllowlist.Enabled = false
 	cfg.Gateway.MaxAccountSwitches = 1
 
-	accountRepo := &openAIWSFailoverHandlerAccountRepoStub{accounts: accounts}
-	upstream := &openAIHTTPPassthroughFailoverUpstream{}
-	billingCacheSvc := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
-	t.Cleanup(billingCacheSvc.Stop)
-	gatewaySvc := service.NewOpenAIGatewayService(
-		accountRepo,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		cfg,
-		nil,
-		nil,
-		service.NewBillingService(cfg, nil),
-		nil,
-		billingCacheSvc,
-		upstream,
-		&service.DeferredService{},
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-		nil,
-	)
-	h := NewOpenAIGatewayHandler(
-		gatewaySvc,
-		service.NewConcurrencyService(nil),
-		billingCacheSvc,
-		service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg),
-		nil,
-		nil,
-		nil,
-		nil,
-		cfg,
-	)
+	tests := []struct {
+		name             string
+		continueResponse bool
+		seedResponse     bool
+		coolOwner        bool
+		wantAccounts     []int64
+		wantStatus       int
+	}{
+		{name: "fresh request can switch", wantAccounts: []int64{9910, 9910, 9911}, wantStatus: http.StatusBadGateway},
+		{name: "legacy continuation stays on the selected account", continueResponse: true, wantAccounts: []int64{9910, 9910}, wantStatus: http.StatusBadGateway},
+		{name: "bound continuation stays on the owner", continueResponse: true, seedResponse: true, wantAccounts: []int64{9910, 9910, 9910}, wantStatus: http.StatusBadGateway},
+		{name: "cooled owner retains its binding", continueResponse: true, seedResponse: true, coolOwner: true, wantAccounts: []int64{9910}, wantStatus: http.StatusServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			accountRepo := &openAIWSFailoverHandlerAccountRepoStub{accounts: append([]service.Account(nil), accounts...)}
+			upstream := &openAIHTTPPassthroughFailoverUpstream{seedResponse: tt.seedResponse}
+			billingCacheSvc := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
+			t.Cleanup(billingCacheSvc.Stop)
+			gatewaySvc := service.NewOpenAIGatewayService(
+				accountRepo,
+				nil,
+				nil,
+				nil,
+				nil,
+				nil,
+				nil,
+				cfg,
+				nil,
+				nil,
+				service.NewBillingService(cfg, nil),
+				nil,
+				billingCacheSvc,
+				upstream,
+				&service.DeferredService{},
+				nil,
+				nil,
+				nil,
+				nil,
+				nil,
+				nil,
+				nil,
+			)
+			h := NewOpenAIGatewayHandler(
+				gatewaySvc,
+				service.NewConcurrencyService(nil),
+				billingCacheSvc,
+				service.NewAPIKeyService(nil, nil, nil, nil, nil, nil, cfg),
+				nil,
+				nil,
+				nil,
+				nil,
+				cfg,
+			)
 
-	rec := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(`{"model":"gpt-5.2","input":"hello","stream":false}`))
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
-		ID: 1803, GroupID: &groupID,
-		User:  &service.User{ID: 1703, Status: service.StatusActive},
-		Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive},
-	})
-	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1703, Concurrency: 0})
-
-	h.Responses(c)
-
-	require.Equal(t, []int64{9910, 9910, 9911}, upstream.calls())
-	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.Equal(t, "upstream_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-	require.Equal(t, "Upstream service temporarily unavailable", gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
+			request := func(body string) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, "/openai/v1/responses", strings.NewReader(body))
+				c.Request.Header.Set("Content-Type", "application/json")
+				c.Set(string(middleware.ContextKeyAPIKey), &service.APIKey{
+					ID: 1803, GroupID: &groupID,
+					User:  &service.User{ID: 1703, Status: service.StatusActive},
+					Group: &service.Group{ID: groupID, Platform: service.PlatformOpenAI, Status: service.StatusActive},
+				})
+				c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: 1703, Concurrency: 0})
+				h.Responses(c)
+				return rec
+			}
+			const newResponse = `{"model":"gpt-5.2","input":"hello","stream":false}`
+			const continuation = `{"model":"gpt-5.2","input":"follow up","stream":false,"previous_response_id":"resp_previous"}`
+			if tt.seedResponse {
+				seed := request(newResponse)
+				require.Equal(t, http.StatusOK, seed.Code)
+				require.True(t, gatewaySvc.HasPreviousResponseBinding(t.Context(), &groupID, "resp_previous"))
+			} else if tt.continueResponse {
+				require.NoError(t, gatewaySvc.BindOpenAIHTTPResponseOwner(t.Context(), groupID, "resp_previous", 1703, 1803))
+			}
+			if tt.coolOwner {
+				blockedUntil := time.Now().Add(time.Minute)
+				accountRepo.accounts[0].TempUnschedulableUntil = &blockedUntil
+			}
+			body := newResponse
+			if tt.continueResponse {
+				body = continuation
+			}
+			rec := request(body)
+			require.Equal(t, tt.wantAccounts, upstream.calls())
+			require.Equal(t, tt.wantStatus, rec.Code)
+			require.Equal(t, "api_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
+			if tt.coolOwner {
+				require.True(t, gatewaySvc.HasPreviousResponseBinding(t.Context(), &groupID, "resp_previous"))
+			} else {
+				require.Equal(t, "服务暂时不可用，请稍后重试。", gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
+			}
+		})
+	}
 }
 
 func TestOpenAIResponses_APIKeyPassthroughPoolAuthFailureRetriesThenSwitchesToHealthyAccount(t *testing.T) {
@@ -2638,7 +2692,7 @@ func runOpenAIResponsesWebSocketUsageLimitCase(t *testing.T, mode string, follow
 	cancelRead()
 	if len(followups) > 0 {
 		require.Equal(t, coderws.StatusTryAgainLater, coderws.CloseStatus(err), "a later-turn limit must not turn into a successful replay: %s", event)
-		require.ErrorContains(t, err, "rate limit")
+		require.ErrorContains(t, err, "服务暂时不可用，请稍后重试。")
 	} else {
 		require.NoError(t, err)
 		require.Equal(t, "response.completed", gjson.GetBytes(event, "type").String())
@@ -3108,7 +3162,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	require.NoError(t, err)
 
 	if tc.closeReason == "" {
-		tc.closeReason = "not available for this group"
+		tc.closeReason = "所选模型未在当前分组开放，请查看可用模型列表。"
 	}
 	if tc.closeStatus == 0 {
 		tc.closeStatus = coderws.StatusPolicyViolation
@@ -3127,7 +3181,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		require.Equal(t, status, closeErr.Code)
 		reason := tc.closeReason
 		if reason == "" {
-			reason = "not available for this group"
+			reason = "所选模型未在当前分组开放，请查看可用模型列表。"
 		}
 		require.Contains(t, closeErr.Reason, reason)
 		require.Empty(t, upstreamPayloadCh, "rejected first frame must not reach upstream")
@@ -3184,7 +3238,7 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 			require.Equal(t, status, closeErr.Code)
 			reason := tc.closeReason
 			if reason == "" {
-				reason = "not available for this group"
+				reason = "所选模型未在当前分组开放，请查看可用模型列表。"
 			}
 			require.Contains(t, closeErr.Reason, reason)
 			require.Len(t, upstreamPayloadCh, turnCount-1, "rejected turn must not reach upstream")
@@ -3325,14 +3379,14 @@ func TestOpenAIResponsesWebSocketSimpleModeRechecksKeyWindows(t *testing.T) {
 		t.Run(mode+"/after-account-selection", func(t *testing.T) {
 			runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 				firstPayload: `{"type":"response.create","model":"gpt-5.1"}`,
-				ingressMode:  mode, simpleModeRejectAtRead: 2, firstFrameCloseExpected: true, closeReason: "billing check failed",
+				ingressMode:  mode, simpleModeRejectAtRead: 2, firstFrameCloseExpected: true, closeReason: "计费校验未通过，请在控制台检查余额、订阅和额度。",
 			})
 		})
 		t.Run(mode+"/followup-turn", func(t *testing.T) {
 			runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
 				firstPayload:  `{"type":"response.create","model":"gpt-5.1"}`,
 				secondPayload: `{"type":"response.create","model":"gpt-5.1"}`,
-				ingressMode:   mode, simpleModeRejectAtRead: 3, secondTurnCloseExpected: true, closeReason: "billing check failed",
+				ingressMode:   mode, simpleModeRejectAtRead: 3, secondTurnCloseExpected: true, closeReason: "计费校验未通过，请在控制台检查余额、订阅和额度。",
 			})
 		})
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	coderws "github.com/coder/websocket"
@@ -28,7 +28,7 @@ func writeGenericSecurityAuditSSEError(c *gin.Context, status int, errType, code
 	}
 	service.MarkOpsStreamError(c, errType, message, status)
 	if inboundIsResponses(c) {
-		if writeResponsesFailedSSE(c, errType, code, message) {
+		if writeResponsesFailedSSE(c, status, errType, code, message) {
 			return
 		}
 	}
@@ -36,14 +36,8 @@ func writeGenericSecurityAuditSSEError(c *gin.Context, status int, errType, code
 	if !ok {
 		return
 	}
-	errObj := gin.H{"type": errType, "message": message}
-	if code != "" {
-		errObj["code"] = code
-	}
-	payload, err := json.Marshal(gin.H{"error": errObj})
-	if err != nil {
-		payload = []byte(`{"error":{"type":"content_policy_violation","message":"Request blocked by content policy"}}`)
-	}
+	public := publicerror.Local(status, errType, code, message)
+	payload, _ := json.Marshal(public.Envelope(publicerror.ForRequest(c)))
 	_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", payload)
 	flusher.Flush()
 }
@@ -78,9 +72,7 @@ func (h *OpenAIGatewayHandler) openAISecurityAuditError(c *gin.Context, decision
 	if decision.Kind == securityaudit.DecisionBlock {
 		errType = "permission_error"
 	}
-	c.JSON(status, gin.H{"error": gin.H{
-		"type": errType, "code": code, "message": msg,
-	}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errType, code, msg))
 }
 
 func (h *GatewayHandler) openAISecurityAuditError(c *gin.Context, decision *securityaudit.Decision) {
@@ -113,9 +105,7 @@ func (h *GatewayHandler) openAISecurityAuditError(c *gin.Context, decision *secu
 	if decision.Kind == securityaudit.DecisionBlock {
 		errType = "permission_error"
 	}
-	c.JSON(status, gin.H{"error": gin.H{
-		"type": errType, "code": code, "message": msg,
-	}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errType, code, msg))
 }
 
 func (h *GatewayHandler) responsesSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) {
@@ -131,7 +121,7 @@ func (h *GatewayHandler) responsesSecurityAuditError(c *gin.Context, decision *s
 			errType = "api_error"
 		}
 		service.MarkOpsStreamError(c, errType, msg, status)
-		if !writeResponsesFailedSSE(c, errType, code, msg) {
+		if !writeResponsesFailedSSE(c, status, errType, code, msg) {
 			writeGenericSecurityAuditSSEError(c, status, errType, code, msg)
 		}
 		return
@@ -140,9 +130,7 @@ func (h *GatewayHandler) responsesSecurityAuditError(c *gin.Context, decision *s
 		h.responsesErrorResponse(c, status, code, msg)
 		return
 	}
-	c.JSON(status, gin.H{"error": gin.H{
-		"type": "api_error", "code": code, "message": msg,
-	}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, "", code, msg))
 }
 
 func (h *GatewayHandler) anthropicSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) {
@@ -175,9 +163,7 @@ func (h *GatewayHandler) anthropicSecurityAuditError(c *gin.Context, decision *s
 	if decision.Kind == securityaudit.DecisionBlock {
 		errType = "permission_error"
 	}
-	c.JSON(status, gin.H{"type": "error", "error": gin.H{
-		"type": errType, "code": code, "message": msg,
-	}})
+	publicerror.Write(c, publicerror.Anthropic, publicerror.Local(status, errType, code, msg))
 }
 
 func (h *OpenAIGatewayHandler) anthropicSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) {
@@ -206,9 +192,7 @@ func (h *OpenAIGatewayHandler) anthropicSecurityAuditError(c *gin.Context, decis
 	if decision.Kind == securityaudit.DecisionBlock {
 		errType = "permission_error"
 	}
-	c.JSON(status, gin.H{"type": "error", "error": gin.H{
-		"type": errType, "code": code, "message": msg,
-	}})
+	publicerror.Write(c, publicerror.Anthropic, publicerror.Local(status, errType, code, msg))
 }
 
 func googleSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) {
@@ -221,14 +205,7 @@ func googleSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) 
 	if securityAuditStreamCommitted(c) {
 		service.MarkOpsStreamError(c, code, msg, status)
 		if flusher, ok := c.Writer.(http.Flusher); ok {
-			googleStatus := googleapi.HTTPStatusToGoogleStatus(status)
-			payload, err := json.Marshal(gin.H{
-				"error": gin.H{
-					"code":    status,
-					"message": msg,
-					"status":  googleStatus,
-				},
-			})
+			payload, err := json.Marshal(publicerror.Local(status, "", code, msg).Envelope(publicerror.Gemini))
 			if err == nil {
 				_, _ = fmt.Fprintf(c.Writer, "data: %s\n\n", payload)
 				flusher.Flush()
@@ -245,23 +222,19 @@ func googleSecurityAuditError(c *gin.Context, decision *securityaudit.Decision) 
 		errType = "permission_error"
 	}
 	service.SetOpsLocalErrorType(c, errType, code)
-	googleStatus := googleapi.HTTPStatusToGoogleStatus(status)
-	if status == http.StatusServiceUnavailable {
-		googleStatus = "UNAVAILABLE"
+	public := publicerror.Local(status, errType, code, msg)
+	body := public.Envelope(publicerror.Gemini)
+	if object, ok := body["error"].(gin.H); ok && public.Code != "" {
+		object["details"] = []gin.H{{
+			"@type":  "type.googleapis.com/google.rpc.ErrorInfo",
+			"reason": public.Code,
+			"domain": "sub2api.securityaudit",
+			"metadata": gin.H{
+				"request_id": publicerror.RequestID(c, ""),
+			},
+		}}
 	}
-	requestID := ""
-	if c != nil && c.Request != nil {
-		requestID = contentModerationRequestID(c.Request.Context())
-	}
-	c.JSON(status, gin.H{"error": gin.H{
-		"code": status, "message": msg, "status": googleStatus,
-		"details": []gin.H{{
-			"@type":    "type.googleapis.com/google.rpc.ErrorInfo",
-			"reason":   code,
-			"domain":   "sub2api.securityaudit",
-			"metadata": gin.H{"request_id": requestID},
-		}},
-	}})
+	c.JSON(status, body)
 }
 
 func writeSecurityAuditWSError(ctx context.Context, conn *coderws.Conn, decision *securityaudit.Decision) {
@@ -278,7 +251,7 @@ func writeSecurityAuditWSError(ctx context.Context, conn *coderws.Conn, decision
 	}
 	payload, err := json.Marshal(gin.H{
 		"event_id": "evt_prompt_guard_rejected", "type": "error",
-		"error": gin.H{"type": "invalid_request_error", "code": securityAuditErrorCode(decision), "message": securityAuditMessage(decision)},
+		"error": publicerror.Local(securityAuditStatus(decision), "", securityAuditErrorCode(decision), "").Object(),
 	})
 	if err != nil {
 		return

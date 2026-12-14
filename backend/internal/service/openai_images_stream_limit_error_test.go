@@ -235,7 +235,7 @@ func requireImageTransportLimitError(t *testing.T, wire string) {
 		}
 		require.NoError(t, json.Unmarshal([]byte(strings.Join(data, "\n")), &payload), "the error must be a standalone, parseable SSE event")
 		require.Equal(t, "error", payload.Type)
-		require.Equal(t, "upstream_error", payload.Error.Type)
+		require.Equal(t, "api_error", payload.Error.Type)
 		require.Equal(t, "response_too_large", payload.Error.Code)
 		require.NotEmpty(t, payload.Error.Message)
 	}

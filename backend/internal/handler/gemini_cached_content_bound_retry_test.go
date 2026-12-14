@@ -104,10 +104,10 @@ func TestGeminiV1BetaModels_BoundCacheRetryExhaustedPassesThroughUpstream429(t *
 
 	require.Len(t, upstream.requestBodies(), 3, "首发 + pool_mode_retry_count 次同账号重试")
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
-	require.JSONEq(t, boundRetryUpstream429, rec.Body.String(), "重试用尽后原样回写上游网关的响应")
+	require.JSONEq(t, `{"error":{"code":429,"message":"请求暂时受限，请稍后重试。","status":"RESOURCE_EXHAUSTED"}}`, rec.Body.String(), "重试用尽后保留 429 并规范下游错误")
 }
 
-// 502 在池模式重试状态码内时同样同账号重试；用尽后原样回写，不按空响应临时封禁本账号。
+// 502 在池模式重试状态码内时同样同账号重试；用尽后保留状态并返回安全中文错误。
 func TestGeminiV1BetaModels_BoundCacheRetryExhaustedOn502KeepsAccountSchedulable(t *testing.T) {
 	upstream := &boundRetryUpstream{failures: 10, failStatus: http.StatusBadGateway}
 	env := newBoundRetryEnv(t, upstream, 429, 502)
@@ -116,5 +116,5 @@ func TestGeminiV1BetaModels_BoundCacheRetryExhaustedOn502KeepsAccountSchedulable
 
 	require.Len(t, upstream.requestBodies(), 3)
 	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.JSONEq(t, boundRetryUpstream502, rec.Body.String())
+	require.JSONEq(t, `{"error":{"code":502,"message":"服务暂时不可用，请稍后重试。","status":"UNAVAILABLE"}}`, rec.Body.String())
 }

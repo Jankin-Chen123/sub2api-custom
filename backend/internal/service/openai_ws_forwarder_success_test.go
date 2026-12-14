@@ -1307,7 +1307,7 @@ func TestOpenAIGatewayService_Forward_WSv1_Unsupported(t *testing.T) {
 	require.Nil(t, result)
 	require.Contains(t, err.Error(), "ws v1")
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Contains(t, rec.Body.String(), "WSv1")
+	require.Contains(t, rec.Body.String(), "Responses WebSocket v1 暂不可用，请使用 WebSocket v2。")
 	require.Nil(t, upstream.lastReq, "WSv1 不支持时不应触发 HTTP 上游请求")
 }
 

@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"net/http"
 	"strings"
 	"unicode"
@@ -2774,15 +2776,10 @@ func writeOpenAIFastPolicyBlockedResponse(c *gin.Context, err *OpenAIFastBlocked
 	// Forward），此时以 response.failed 终止事件回传；未提交时先停拍再写
 	// JSON，保持原状态码语义（#3887）。
 	if StopOpenAICompactSSEKeepaliveCommitted(c) {
-		writeOpenAICompactSSEFailureMessage(c, http.StatusForbidden, "permission_error", err.Message)
+		writeOpenAICompactSSEFailureWithCode(c, http.StatusForbidden, "service_tier_not_allowed", err.Message)
 		return
 	}
-	c.JSON(http.StatusForbidden, gin.H{
-		"error": gin.H{
-			"type":    "permission_error",
-			"message": err.Message,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusForbidden, "permission_error", "service_tier_not_allowed", err.Message))
 }
 
 // writeOpenAIReasoningEffortPolicyDeniedResponse writes a 403 JSON response
@@ -2797,18 +2794,13 @@ func writeOpenAIReasoningEffortPolicyDeniedResponse(c *gin.Context, err error) {
 	MarkResponseCommitted(c)
 	if StopOpenAICompactSSEKeepaliveCommitted(c) ||
 		(c.Writer != nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream")) {
-		writeOpenAICompactSSEFailureMessage(c, http.StatusForbidden, "permission_error", err.Error())
+		writeOpenAICompactSSEFailureWithCode(c, http.StatusForbidden, "reasoning_effort_not_allowed", err.Error())
 		return
 	}
 	if c.Writer == nil {
 		return
 	}
-	c.JSON(http.StatusForbidden, gin.H{
-		"error": gin.H{
-			"type":    "permission_error",
-			"message": err.Error(),
-		},
-	})
+	publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(http.StatusForbidden, "permission_error", "reasoning_effort_not_allowed", err.Error()))
 }
 
 // applyOpenAIFastPolicyToWSResponseCreate evaluates the OpenAI fast policy
@@ -2962,13 +2954,13 @@ func buildOpenAIFastPolicyBlockedWSEvent(err *OpenAIFastBlockedError) []byte {
 		"error": map[string]any{
 			"type":    "invalid_request_error",
 			"code":    "policy_violation",
-			"message": err.Message,
+			"message": publicerror.Local(http.StatusForbidden, "", "service_tier_not_allowed", "").Message,
 		},
 	})
 	if mErr != nil {
 		// Fallback to a minimal hand-rolled payload; Marshal of the literal
 		// shape above should never fail in practice.
-		return []byte(`{"event_id":"` + eventID + `","type":"error","error":{"type":"invalid_request_error","code":"policy_violation","message":"openai fast policy blocked this request"}}`)
+		return []byte(`{"event_id":"` + eventID + `","type":"error","error":{"type":"invalid_request_error","code":"policy_violation","message":"当前分组不允许所选服务等级，请调整 service_tier 后重试。"}}`)
 	}
 	return payload
 }

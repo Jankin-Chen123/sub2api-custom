@@ -5,7 +5,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -682,11 +681,11 @@ func TestAnthropicCacheOnlyBufferedSSEUsage(t *testing.T) {
 					if terminal == "eof" {
 						require.EqualError(t, err, "stream usage incomplete: missing terminal event")
 						require.Equal(t, http.StatusBadGateway, recorder.Code)
-						errorField := "code"
+						wantError := `{"error":{"type":"api_error","code":"server_error","message":"服务暂时不可用，请稍后重试。"}}`
 						if strings.HasSuffix(adapter, "chat") {
-							errorField = "type"
+							wantError = `{"error":{"type":"server_error","message":"服务暂时不可用，请稍后重试。"}}`
 						}
-						require.JSONEq(t, fmt.Sprintf(`{"error":{%q:"server_error","message":"upstream stream ended without a terminal event"}}`, errorField), recorder.Body.String())
+						require.JSONEq(t, wantError, recorder.Body.String())
 						return
 					}
 					require.NoError(t, err)

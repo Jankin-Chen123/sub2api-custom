@@ -1131,6 +1131,11 @@ const (
 	ImageConcurrencyOverflowModeWait   = "wait"
 )
 
+const (
+	DefaultGatewayMaxUpstreamAttempts        = 4
+	DefaultGatewayUpstreamRetryWindowSeconds = 20
+)
+
 // GatewayConfig API网关相关配置
 type GatewayConfig struct {
 	// MinOutputTokens is the minimum max_output_tokens used when
@@ -1275,6 +1280,10 @@ type GatewayConfig struct {
 
 	// 账户切换最大次数（遇到上游错误时切换到其他账户的次数上限）
 	MaxAccountSwitches int `mapstructure:"max_account_switches"`
+	// MaxUpstreamAttempts limits all HTTP dispatches for one generation request.
+	MaxUpstreamAttempts int `mapstructure:"max_upstream_attempts"`
+	// UpstreamRetryWindowSeconds limits when a fresh attempt may start after the first failure.
+	UpstreamRetryWindowSeconds int `mapstructure:"upstream_retry_window_seconds"`
 	// Gemini 账户切换最大次数（Gemini 平台单独配置，因 API 限制更严格）
 	MaxAccountSwitchesGemini int `mapstructure:"max_account_switches_gemini"`
 	// Gemini 同账号重试次数（429/5xx 等可重试错误在换号前对同一账号的重发次数，不含首次请求）
@@ -2661,6 +2670,8 @@ func setDefaults() {
 	viper.SetDefault("gateway.inject_beta_for_apikey", false)
 	viper.SetDefault("gateway.failover_on_400", false)
 	viper.SetDefault("gateway.max_account_switches", 10)
+	viper.SetDefault("gateway.max_upstream_attempts", DefaultGatewayMaxUpstreamAttempts)
+	viper.SetDefault("gateway.upstream_retry_window_seconds", DefaultGatewayUpstreamRetryWindowSeconds)
 	viper.SetDefault("gateway.max_account_switches_gemini", 3)
 	viper.SetDefault("gateway.max_same_account_retries_gemini", 4)
 	viper.SetDefault("gateway.force_codex_cli", false)
@@ -3640,6 +3651,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.GrokResponseHeaderTimeout < 0 || c.Gateway.GrokResponseHeaderTimeout > 1800 {
 		return fmt.Errorf("gateway.grok_response_header_timeout must be between 0-1800 seconds")
+	}
+	if c.Gateway.MaxUpstreamAttempts < 0 || c.Gateway.MaxUpstreamAttempts > 100 {
+		return fmt.Errorf("gateway.max_upstream_attempts must be between 0-100")
+	}
+	if c.Gateway.UpstreamRetryWindowSeconds < 0 || c.Gateway.UpstreamRetryWindowSeconds > 600 {
+		return fmt.Errorf("gateway.upstream_retry_window_seconds must be between 0-600")
 	}
 	if c.Gateway.MaxSameAccountRetriesGemini < 0 || c.Gateway.MaxSameAccountRetriesGemini > 10 {
 		return fmt.Errorf("gateway.max_same_account_retries_gemini must be between 0-10")

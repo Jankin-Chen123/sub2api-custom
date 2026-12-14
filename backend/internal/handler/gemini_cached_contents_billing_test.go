@@ -767,7 +767,7 @@ func TestGeminiCachedContentsPatch_UpstreamNotFoundForgetsAndReturnsStandardForb
 
 			rec := env.patch()
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Equal(t, service.GeminiCachedContentNotFoundResponse, rec.Body.String())
+			require.JSONEq(t, `{"error":{"code":403,"message":"缓存不存在、已过期或当前密钥无权访问，请检查缓存引用。","status":"PERMISSION_DENIED"}}`, rec.Body.String())
 			require.NotContains(t, rec.Body.String(), "8079767076522164224", "不应暴露上游缓存 ID")
 			require.Equal(t, []int64{100}, env.repo.deleted, "上游已不存在的缓存应从本地移除")
 			require.Empty(t, env.usage.totals(), "上游未延长不收费")

@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 )
 
@@ -58,7 +59,9 @@ func (a *antigravityChatStreamAdapter) Finalize(writer *antigravityClientWriter)
 }
 
 func (a *antigravityChatStreamAdapter) WriteError(writer *antigravityClientWriter, reason string) {
-	writer.Fprintf("data: {\"error\":{\"message\":%q,\"type\":\"upstream_error\"}}\n\n", reason)
+	e := publicerror.Local(http.StatusBadGateway, "api_error", reason, reason)
+	payload, _ := json.Marshal(e.Envelope(publicerror.OpenAI))
+	writer.Fprintf("data: %s\n\n", payload)
 }
 
 func (a *antigravityChatStreamAdapter) emitResponseEvent(event *apicompat.ResponsesStreamEvent, writer *antigravityClientWriter) {
@@ -92,7 +95,7 @@ func (a *antigravityResponsesStreamAdapter) Finalize(writer *antigravityClientWr
 }
 
 func (a *antigravityResponsesStreamAdapter) WriteError(writer *antigravityClientWriter, reason string) {
-	writer.Fprintf("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"upstream_error\",\"message\":%q}}\n\n", reason)
+	writer.Write([]byte(buildOpenAIResponseFailedSSE(a.anthropicState.ResponseID, a.anthropicState.Model, a.anthropicState.Created, nil, reason)))
 }
 
 func (a *antigravityResponsesStreamAdapter) emitResponseEvent(event apicompat.ResponsesStreamEvent, writer *antigravityClientWriter) {

@@ -164,7 +164,7 @@ func TestGatewayOpenAICompatibleHandlersClaudeCodeOnlyFallback(t *testing.T) {
 				selected, reachedSelection := c.Get(opsAccountIDKey)
 				if !tc.hasFallback {
 					require.Equal(t, http.StatusForbidden, recorder.Code)
-					require.Contains(t, recorder.Body.String(), "This group is restricted to Claude Code clients")
+					require.Contains(t, recorder.Body.String(), "当前分组仅开放给 Claude Code 客户端使用 /v1/messages。")
 					require.False(t, reachedSelection, "a Claude Code only group without fallback must be rejected before account selection")
 					require.Empty(t, schedulerCache.queriedGroupIDs())
 					return

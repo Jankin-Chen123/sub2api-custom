@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	openaiwsv2 "github.com/Wei-Shaw/sub2api/internal/service/openai_ws_v2"
 	coderws "github.com/coder/websocket"
@@ -33,6 +34,7 @@ type openAIWSClientFrameConn struct {
 	// Upstream reports its own catalog ETag; clients compare it with the ETag
 	// of the manifest the gateway served them.
 	rewriteModelsETag func([]byte) []byte
+	publicResponseID  string
 }
 
 // openAIWSPolicyEnforcingFrameConn wraps a client-side FrameConn and runs
@@ -648,9 +650,6 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 		if normalized, changed := normalizeCompletedImageGenerationStatus(payload); changed {
 			payload = normalized
 		}
-		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(payload); ok {
-			payload = stripped
-		}
 		if c.restoreResponseModel != nil {
 			payload = c.restoreResponseModel(payload)
 		}
@@ -660,8 +659,9 @@ func (c *openAIWSClientFrameConn) WriteFrame(ctx context.Context, msgType coderw
 		if c.rewriteModelsETag != nil {
 			payload = c.rewriteModelsETag(payload)
 		}
-		if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(payload); changed {
-			payload = rewritten
+		c.publicResponseID = publicerror.ObserveResponseID(payload, "", c.publicResponseID)
+		if normalized, changed := publicerror.RewriteEventWithResponse(payload, "", publicerror.OpenAI, "", c.publicResponseID); changed {
+			payload = normalized
 		}
 	}
 	return c.conn.Write(ctx, msgType, payload)
@@ -1222,15 +1222,31 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 		firstTurnStartedAt = hooks.InitialTurnStartedAt
 	}
 	failureAccountSideEffectsApplied := false
+	var adaptiveSemanticEvent func(string, []byte) bool
+	var adaptiveTerminalAttribution func(string, []byte) openaiwsv2.RelayErrorAttribution
+	if adaptiveWSStreamEnabled(ctx) {
+		adaptiveSemanticEvent = func(eventType string, message []byte) bool {
+			return openAIStreamDataStartsVisibleOutput(string(message), eventType)
+		}
+		adaptiveTerminalAttribution = func(eventType string, message []byte) openaiwsv2.RelayErrorAttribution {
+			if eventType == "response.completed" || eventType == "response.done" {
+				return openaiwsv2.RelayErrorAttribution{}
+			}
+			requestScoped, deterministic := classifyAdaptiveUpstreamRejection(string(message))
+			return openaiwsv2.RelayErrorAttribution{RequestScoped: requestScoped, Deterministic: deterministic}
+		}
+	}
 	relayResult, relayExit := openaiwsv2.RunEntry(openaiwsv2.EntryInput{
 		Ctx:                ctx,
 		ClientConn:         policyClientConn,
 		UpstreamConn:       relayUpstreamFrameConn,
 		FirstClientMessage: firstClientMessage,
 		Options: openaiwsv2.RelayOptions{
-			WriteTimeout:       s.openAIWSWriteTimeout(),
-			FirstTurnStartedAt: firstTurnStartedAt,
-			IsFirstTokenEvent:  openAIWSFirstTokenEventFunc(s.openAITTFTMode(ctx)),
+			WriteTimeout:           s.openAIWSWriteTimeout(),
+			FirstTurnStartedAt:     firstTurnStartedAt,
+			IsFirstTokenEvent:      openAIWSFirstTokenEventFunc(s.openAITTFTMode(ctx)),
+			IsSemanticEvent:        adaptiveSemanticEvent,
+			AttributeTerminalError: adaptiveTerminalAttribution,
 			TakeNextTurnStartedAt: func() time.Time {
 				startedAt := acceptedTurnStartedAt.Swap(nil)
 				if startedAt == nil {
@@ -1284,6 +1300,18 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 					Duration:                      turn.Duration,
 					FirstTokenMs:                  turn.FirstTokenMs,
 				}
+				if adaptiveSemanticEvent != nil {
+					attempt := &adaptiveSchedulerAttempt{start: turn.StartedAt}
+					attempt.requestRejected.Store(turn.TerminalAttribution.RequestScoped)
+					attempt.deterministicFailure.Store(turn.TerminalAttribution.Deterministic)
+					if turn.FirstEventMs != nil {
+						attempt.firstEvent.Store(int64(*turn.FirstEventMs))
+					}
+					if turn.FirstSemanticMs != nil {
+						attempt.semantic.Store(int64(*turn.FirstSemanticMs))
+					}
+					turnResult.adaptiveStreamTiming = attempt
+				}
 				logOpenAIWSV2Passthrough(
 					"relay_turn_completed account_id=%d turn=%d request_id=%s terminal_event=%s turn_requested_model=%s turn_upstream_model=%s duration_ms=%d first_token_ms=%d input_tokens=%d output_tokens=%d cache_read_tokens=%d",
 					account.ID,
@@ -1324,11 +1352,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				if !ok {
 					return
 				}
-				// Match the handler close path and stay within the WebSocket control
-				// frame limit; an oversized reason makes coder/websocket skip the
-				// close frame, leaving the client with EOF instead of the status code.
-				reason = truncateString(reason, 120)
-				_ = clientConn.Close(status, reason)
+				_ = clientConn.Close(status, publicerror.WebSocketCloseReason(status, reason))
 				_ = clientConn.CloseNow()
 			},
 			BeforeWriteClient: func(msgType coderws.MessageType, payload []byte, wroteDownstream bool) error {
@@ -1395,7 +1419,7 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			status = coderws.StatusTryAgainLater
 			reason = "websocket ingress capacity lease lost; please reconnect"
 		}
-		_ = clientConn.Close(status, reason)
+		_ = clientConn.Close(status, publicerror.WebSocketCloseReason(status, reason))
 		_ = clientConn.CloseNow()
 		return NewOpenAIWSClientCloseError(status, reason, cause)
 	}

@@ -25,11 +25,10 @@ func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 		wantError    int
 		wantTemp     int
 		wantFailover bool
-		// Non-failover client-facing expectations. Zero values default to
-		// tc.status and the sanitized upstream message ("Service moved").
+		// Non-failover client-facing expectations. An unset status retains
+		// the upstream HTTP status.
 		wantClientStatus int
 		wantClientBody   string
-		rejectClientBody string
 	}{
 		{
 			name: "custom gone", status: http.StatusGone,
@@ -67,8 +66,7 @@ func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 		{
 			name: "unconfigured gone", status: http.StatusGone,
 			wantClientStatus: http.StatusBadGateway,
-			wantClientBody:   "Upstream request failed",
-			rejectClientBody: "Service moved",
+			wantClientBody:   "服务暂时不可用，请稍后重试。",
 		},
 		{
 			name: "excluded custom code", status: http.StatusGone,
@@ -77,13 +75,12 @@ func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 				"custom_error_codes":         []any{float64(http.StatusNotFound)},
 			},
 			wantClientStatus: http.StatusBadGateway,
-			wantClientBody:   "Upstream request failed",
-			rejectClientBody: "Service moved",
+			wantClientBody:   "服务暂时不可用，请稍后重试。",
 		},
-		{name: "request error", status: http.StatusBadRequest},
-		{name: "not found keeps request-level status", status: http.StatusNotFound},
-		{name: "payload too large keeps request-level status", status: http.StatusRequestEntityTooLarge},
-		{name: "unprocessable keeps request-level status", status: http.StatusUnprocessableEntity},
+		{name: "request error", status: http.StatusBadRequest, wantClientBody: "请求参数无效，请检查接口要求后重试。"},
+		{name: "not found keeps request-level status", status: http.StatusNotFound, wantClientBody: "找不到请求的资源或接口，请检查路径和资源 ID。"},
+		{name: "payload too large keeps request-level status", status: http.StatusRequestEntityTooLarge, wantClientBody: "请求体过大，请缩小请求体后重试。"},
+		{name: "unprocessable keeps request-level status", status: http.StatusUnprocessableEntity, wantClientBody: "请求参数无效，请检查接口要求后重试。"},
 		{name: "default server failover", status: http.StatusInternalServerError, wantFailover: true},
 	} {
 		for _, chat := range []bool{false, true} {
@@ -135,15 +132,9 @@ func TestAnthropicCompatAccountErrorPolicy(t *testing.T) {
 						if wantStatus == 0 {
 							wantStatus = tc.status
 						}
-						wantBody := tc.wantClientBody
-						if wantBody == "" {
-							wantBody = "Service moved"
-						}
 						require.Equal(t, wantStatus, rec.Code)
-						require.Contains(t, rec.Body.String(), wantBody)
-						if tc.rejectClientBody != "" {
-							require.NotContains(t, rec.Body.String(), tc.rejectClientBody)
-						}
+						require.Contains(t, rec.Body.String(), tc.wantClientBody)
+						require.NotContains(t, rec.Body.String(), "Service moved")
 						require.Equal(t, tc.status, c.GetInt(OpsUpstreamStatusCodeKey),
 							"ops must keep the original upstream status")
 						events, ok := c.Get(OpsUpstreamErrorsKey)
@@ -199,7 +190,7 @@ func TestAnthropicCompatNonFailoverErrorAppliesPassthroughRule(t *testing.T) {
 			}
 			require.Error(t, err)
 			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
-			require.Contains(t, rec.Body.String(), "Upstream account retired")
+			require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
 			require.NotContains(t, rec.Body.String(), "migrated.example")
 		})
 	}

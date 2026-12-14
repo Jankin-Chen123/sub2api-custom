@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -58,12 +59,13 @@ type responsesFailedEvent struct {
 // 返回 false 表示 writer 不支持 Flusher，无法以 SSE 形式回报错误；
 // 此时 caller 也无法回退到 JSON（HTTP 200 已固化），通常意味着连接已经损坏，
 // 应当让请求处理函数 return，由上层关闭连接。
-func writeResponsesFailedSSE(c *gin.Context, errType, code, message string) bool {
+func writeResponsesFailedSSE(c *gin.Context, status int, errType, code, message string) bool {
 	flusher, ok := c.Writer.(http.Flusher)
 	if !ok {
 		return false
 	}
 
+	public := publicerror.Local(status, errType, code, message)
 	payload, err := json.Marshal(responsesFailedEvent{
 		Type: "response.failed",
 		Response: responsesFailedBody{
@@ -74,8 +76,8 @@ func writeResponsesFailedSSE(c *gin.Context, errType, code, message string) bool
 			Status:    "failed",
 			Output:    []any{},
 			Error: responsesFailedError{
-				Code:    mapResponsesErrorCode(errType, code),
-				Message: message,
+				Code:    mapResponsesErrorCode(public.Type, public.Code),
+				Message: public.Message,
 			},
 		},
 	})
@@ -128,15 +130,24 @@ func inboundIsResponses(c *gin.Context) bool {
 }
 
 // synthesizeResponseID 为合成的 response.failed 事件生成一个稳定的 id。
-// 优先复用 server 端生成的 request_id（存在 request.Context 里，由 request_logger 写入），
+// 优先复用网关生成的 client_request_id，
 // 以便客户端报错能与 server 日志关联；缺失时回退 uuid。
 func synthesizeResponseID(c *gin.Context) string {
-	if c != nil && c.Request != nil {
-		if rid, ok := c.Request.Context().Value(ctxkey.RequestID).(string); ok {
-			if rid = strings.TrimSpace(rid); rid != "" {
-				return "resp_" + strings.ReplaceAll(rid, "-", "")
+	if c != nil {
+		const responseIDKey = "public_error_response_id"
+		if id := c.GetString(responseIDKey); id != "" {
+			return id
+		}
+		if c.Request != nil {
+			if rid, _ := c.Request.Context().Value(ctxkey.ClientRequestID).(string); rid != "" {
+				if parsed, err := uuid.Parse(rid); err == nil {
+					return "resp_" + strings.ReplaceAll(parsed.String(), "-", "")
+				}
 			}
 		}
+		id := "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		c.Set(responseIDKey, id)
+		return id
 	}
 	return "resp_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 }

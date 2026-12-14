@@ -256,8 +256,20 @@ func TestCCBufferedFromNativeAnthropic_HangTimesOut(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("handler did not respect interval bound: %v", elapsed)
 	}
-	if !strings.Contains(rec.Body.String(), "Upstream stream data interval timeout") {
-		t.Fatalf("expected 502 error body, got %q", rec.Body.String())
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected HTTP 502, got %d with body %q", rec.Code, rec.Body.String())
+	}
+	var response struct {
+		Error struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatalf("decode timeout error: %v", err)
+	}
+	if response.Error.Type != "server_error" || response.Error.Message != "服务暂时不可用，请稍后重试。" {
+		t.Fatalf("unexpected public timeout error: %+v", response.Error)
 	}
 }
 

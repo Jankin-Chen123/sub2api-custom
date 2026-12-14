@@ -139,7 +139,7 @@ func TestOpenAIResponsesWebSocket_GroupRateChangeReachesProfitGateOnNextTurn(t *
 		},
 		secondTurnCloseExpected: true,
 		closeStatus:             coderws.StatusTryAgainLater,
-		closeReason:             "no longer eligible for this connection",
+		closeReason:             "当前连接暂不可用，请重新建立 WebSocket 连接。",
 	})
 }
 

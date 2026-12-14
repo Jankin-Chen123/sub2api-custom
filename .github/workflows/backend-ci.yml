@@ -50,6 +50,17 @@ jobs:
         working-directory: backend
         run: make test-integration
 
+  nginx-ingress:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Nginx
+        run: sudo apt-get update && sudo apt-get install -y nginx
+      - name: Verify model ingress with a local mock application
+        env:
+          NGINX_BINARY: /usr/sbin/nginx
+        run: python3 deploy/tests/test_model_inference_nginx.py
+
   frontend:
     runs-on: ubuntu-latest
     steps:

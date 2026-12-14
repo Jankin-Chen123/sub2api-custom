@@ -1702,7 +1702,7 @@ func TestOpenAIStreamingReadErrorAfterOutputUsesResponsesErrorSchema(t *testing.
 				}
 			}
 			require.Len(t, events, 1)
-			require.Equal(t, tc.code, events[0].Get("code").String())
+			require.Equal(t, "stream_read_error", events[0].Get("code").String())
 			require.NotEmpty(t, events[0].Get("message").String())
 			require.False(t, events[0].Get("error").Exists(), "Responses errors have top-level fields")
 			require.True(t, events[0].Get("param").Exists())
@@ -2103,10 +2103,10 @@ func TestOpenAIStreamingResponseFailedAfterOutputSanitizesVerboseResponseForClie
 	require.Contains(t, body, "event: response.failed")
 	require.Contains(t, body, "context_length_exceeded")
 	require.Contains(t, body, `"type":"invalid_request_error"`)
-	require.Contains(t, body, "Your input exceeds the context window")
+	require.Contains(t, body, "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。")
 	require.NotContains(t, body, "You are GPT-5.1 running in the Codex CLI")
 	require.NotContains(t, body, `"instructions"`)
-	require.NotContains(t, body, `"output"`)
+	require.Contains(t, body, `"output":[]`)
 	require.NotContains(t, body, `"usage"`)
 }
 
@@ -2144,8 +2144,8 @@ func TestOpenAIStreamingContextWindowResponseFailedBeforeOutputPassesThrough(t *
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
 	require.Contains(t, rec.Body.String(), "response.failed")
-	require.Contains(t, rec.Body.String(), `"type":"upstream_error"`)
-	require.Contains(t, rec.Body.String(), "Your input exceeds the context window")
+	require.Contains(t, rec.Body.String(), `"type":"invalid_request_error"`)
+	require.Contains(t, rec.Body.String(), "输入超过模型的上下文长度限制")
 }
 
 func TestOpenAIStreamingContextWindowResponseFailedBeforeOutputAppliesPassthroughRule(t *testing.T) {
@@ -2191,8 +2191,9 @@ func TestOpenAIStreamingContextWindowResponseFailedBeforeOutputAppliesPassthroug
 	require.True(t, IsResponseCommitted(c))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := rec.Body.String()
-	require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String())
-	require.Equal(t, upstreamMessage, gjson.Get(body, "error.message").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
+	require.Contains(t, gjson.Get(body, "error.message").String(), "输入超过模型的上下文长度限制")
+	require.NotContains(t, body, upstreamMessage)
 	require.NotContains(t, body, "response.failed")
 	require.NotContains(t, body, "Upstream request failed")
 	// 命中透传规则也应记录 ops 上游错误事件（对齐 CC/Messages 与 antigravity 先例）。
@@ -2391,7 +2392,7 @@ func TestOpenAIStreamingPolicyResponseFailedBeforeOutputPassesThrough(t *testing
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
 	require.Contains(t, rec.Body.String(), "response.failed")
-	require.Contains(t, rec.Body.String(), "high-risk cyber activity")
+	require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
 }
 
 func TestOpenAIStreamingClientDisconnectDrainsUpstreamUsage(t *testing.T) {
@@ -2619,8 +2620,9 @@ func TestOpenAIStreamingPassthroughContextWindowResponseFailedBeforeOutputApplie
 	require.True(t, IsResponseCommitted(c))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := rec.Body.String()
-	require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String())
-	require.Equal(t, upstreamMessage, gjson.Get(body, "error.message").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
+	require.Contains(t, gjson.Get(body, "error.message").String(), "输入超过模型的上下文长度限制")
+	require.NotContains(t, body, upstreamMessage)
 	require.NotContains(t, body, "response.failed")
 	require.NotContains(t, body, "Upstream request failed")
 	// 命中透传规则也应记录 ops 上游错误事件（对齐 CC/Messages 与 antigravity 先例）。
@@ -2663,7 +2665,7 @@ func TestOpenAIStreamingPassthroughContextWindowResponseFailedBeforeOutputWithou
 	body := rec.Body.String()
 	require.Contains(t, body, "event: response.failed")
 	require.Contains(t, body, "context_length_exceeded")
-	require.Contains(t, body, "Your input exceeds the context window")
+	require.Contains(t, body, "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。")
 }
 
 func TestOpenAIStreamingPassthroughResponseFailedAfterOutputSanitizesVerboseResponseForClient(t *testing.T) {
@@ -2707,10 +2709,10 @@ func TestOpenAIStreamingPassthroughResponseFailedAfterOutputSanitizesVerboseResp
 	require.Contains(t, body, "event: response.failed")
 	require.Contains(t, body, "context_length_exceeded")
 	require.Contains(t, body, `"type":"invalid_request_error"`)
-	require.Contains(t, body, "Your input exceeds the context window")
+	require.Contains(t, body, "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。")
 	require.NotContains(t, body, "You are GPT-5.1 running in the Codex CLI")
 	require.NotContains(t, body, `"instructions"`)
-	require.NotContains(t, body, `"output"`)
+	require.Contains(t, body, `"output":[]`)
 	require.NotContains(t, body, `"usage"`)
 }
 
@@ -3943,7 +3945,7 @@ func TestHandleSSEToJSON_ResponseFailedWithoutAccountReturnsProtocolError(t *tes
 	require.Nil(t, usage)
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.Contains(t, rec.Body.String(), "upstream rejected request")
+	require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 }
 
@@ -3998,7 +4000,7 @@ func TestStreamingPassthroughCyberPolicyMarksAndPassesThrough(t *testing.T) {
 	require.Error(t, err)
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr), "cyber must NOT failover")
-	require.Contains(t, rec.Body.String(), "cyber_policy", "response.failed passed through to client")
+	require.Contains(t, rec.Body.String(), "请求内容触发安全策略，请调整输入后重试。", "response.failed passed through to client")
 	mark := GetOpsCyberPolicy(c)
 	require.NotNil(t, mark)
 	require.Equal(t, "flagged for cyber policy", mark.Message)
@@ -4074,7 +4076,7 @@ func TestHandleCompatErrorResponseCyberPolicyEarlyReturn(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadRequest, gotStatus)
 	require.Equal(t, "invalid_request_error", gotType)
-	require.Contains(t, gotMsg, "flagged for cyber policy")
+	require.Equal(t, "Request blocked by upstream cyber-security policy", gotMsg)
 	require.NotContains(t, gotMsg, "Upstream request failed")
 	require.NotNil(t, GetOpsCyberPolicy(c))
 }

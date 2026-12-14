@@ -7,7 +7,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/gin-gonic/gin"
 )
@@ -29,6 +31,12 @@ func Recovery() gin.HandlerFunc {
 		}
 
 		if c.Writer.Written() {
+			c.Abort()
+			return
+		}
+
+		if c.Request != nil && c.Request.Context().Value(ctxkey.ClientRequestID) != nil {
+			publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(http.StatusInternalServerError, "", "", ""))
 			c.Abort()
 			return
 		}

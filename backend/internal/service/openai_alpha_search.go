@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -150,6 +151,14 @@ func (s *OpenAIGatewayService) ForwardAlphaSearch(ctx context.Context, c *gin.Co
 
 // WriteAlphaSearchResponse forwards the selected standalone search response, including an exhausted upstream 400.
 func (s *OpenAIGatewayService) WriteAlphaSearchResponse(c *gin.Context, status int, headers http.Header, body []byte) {
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		public := publicerror.Upstream(status, body)
+		if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+			public = publicerror.Local(status, "not_found_error", "", "搜索接口暂不可用。")
+		}
+		publicerror.Write(c, publicerror.OpenAI, public)
+		return
+	}
 	writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), headers, s.responseHeaderFilter)
 	contentType := headers.Get("Content-Type")
 	if contentType == "" {
@@ -215,12 +224,7 @@ func (s *OpenAIGatewayService) forwardAlphaSearchViaResponsesWebSearch(
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		writeOpenAIPassthroughResponseHeaders(c.Writer.Header(), resp.Header, s.responseHeaderFilter)
-		contentType := resp.Header.Get("Content-Type")
-		if contentType == "" {
-			contentType = "application/json"
-		}
-		c.Data(resp.StatusCode, contentType, respBody)
+		s.WriteAlphaSearchResponse(c, resp.StatusCode, resp.Header, respBody)
 		return nil, nil
 	}
 

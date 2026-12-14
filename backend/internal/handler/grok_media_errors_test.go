@@ -79,11 +79,11 @@ func TestGrokImageEditLocalValidationSyncAndAsync(t *testing.T) {
 						require.Equal(t, "invalid_request_error", gjson.GetBytes(responseBody, "error.type").String())
 						metrics := h.gatewayService.SnapshotOpenAIAccountSchedulerMetrics()
 						if count > 5 {
-							require.Equal(t, "a maximum of 5 source images is supported for image edits", gjson.GetBytes(responseBody, "error.message").String())
+							require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.GetBytes(responseBody, "error.message").String())
 							require.Zero(t, upstream.calls)
 							require.Zero(t, metrics.RuntimeStatsAccountCount, "local rejection must report neither success nor failure")
 						} else {
-							require.Equal(t, "upstream image rejection", gjson.GetBytes(responseBody, "error.message").String())
+							require.Equal(t, "无法读取图片，请检查图片文件后重试。", gjson.GetBytes(responseBody, "error.message").String())
 							require.Equal(t, 1, upstream.calls)
 							require.Equal(t, 1, metrics.RuntimeStatsAccountCount, "real upstream failures still report failure")
 						}
@@ -242,7 +242,7 @@ func TestGrokImagesPreservesUpstreamErrorOnSyncAndAsyncRoutes(t *testing.T) {
 					require.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
 					responseBody = recorder.Body.Bytes()
 				}
-				require.Equal(t, "Image could not be decoded: https://example.test/image?access_token=***&size=1", gjson.GetBytes(responseBody, "error.message").String())
+				require.Equal(t, "无法读取图片，请检查图片文件后重试。", gjson.GetBytes(responseBody, "error.message").String())
 				require.Equal(t, "invalid_image", gjson.GetBytes(responseBody, "error.code").String())
 				require.Equal(t, "invalid_request_error", gjson.GetBytes(responseBody, "error.type").String())
 				require.NotContains(t, string(responseBody), "secret")

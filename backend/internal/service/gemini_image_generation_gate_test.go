@@ -86,7 +86,7 @@ func requireGeminiImagePermissionError(t *testing.T, rec *httptest.ResponseRecor
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
 	errObj, ok := payload["error"].(map[string]any)
 	require.True(t, ok, "error object: %s", rec.Body.String())
-	require.Equal(t, ImageGenerationPermissionMessage(), errObj["message"])
+	require.Equal(t, "当前分组未开放图像生成，请选择支持图像生成的分组。", errObj["message"])
 	if wantGoogleStatus != "" {
 		require.Equal(t, wantGoogleStatus, errObj["status"])
 	} else {

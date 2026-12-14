@@ -291,7 +291,7 @@ func TestGrokContentPolicySSEErrorDoesNotMutateOrFailover(t *testing.T) {
 	var failoverErr *UpstreamFailoverError
 	require.False(t, errors.As(err, &failoverErr))
 	require.Len(t, writes, 1)
-	require.Contains(t, string(writes[0]), "new_sensitive")
+	require.Contains(t, string(writes[0]), "请求内容触发安全策略，请调整输入后重试。")
 	require.Zero(t, repo.tempUnschedCalls)
 	require.Zero(t, repo.rateLimitedCalls)
 	require.Zero(t, repo.updateCalls)

@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"strings"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -22,26 +21,12 @@ func ClientRequestID() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-
-		if v, _ := c.Request.Context().Value(ctxkey.ClientRequestID).(string); strings.TrimSpace(v) != "" {
-			var valid bool
-			v, valid = normalizeCorrelationID(v)
-			if !valid {
-				v = uuid.New().String()
-			}
-			c.Header(clientRequestIDHeader, v)
-			ctx := context.WithValue(c.Request.Context(), ctxkey.ClientRequestID, v)
-			c.Request = c.Request.WithContext(ctx)
-			c.Next()
-			return
-		}
-
-		id := uuid.New().String()
+		id := uuid.NewString()
 		c.Header(clientRequestIDHeader, id)
+		c.Header(requestIDHeader, id)
 		ctx := context.WithValue(c.Request.Context(), ctxkey.ClientRequestID, id)
-		requestLogger := logger.FromContext(ctx).With(zap.String("client_request_id", strings.TrimSpace(id)))
-		ctx = logger.IntoContext(ctx, requestLogger)
-		c.Request = c.Request.WithContext(ctx)
+		requestLogger := logger.FromContext(ctx).With(zap.String("client_request_id", id))
+		c.Request = c.Request.WithContext(logger.IntoContext(ctx, requestLogger))
 		c.Next()
 	}
 }

@@ -1422,13 +1422,15 @@ export default {
 
     // Error Passthrough Rules
     errorPassthrough: {
-      title: '错误透传规则',
-      description: '配置上游错误如何返回给客户端',
+      title: '错误响应规则',
+      description: '匹配服务错误并调整响应状态，客户端始终使用统一的中文错误说明。',
+      normalizedBody: '统一中文说明',
+      normalizedBodyHint: '原始错误和历史自定义文案不会直接返回客户端。状态码还会按错误含义和协议要求规范化，避免把服务故障提示为用户密钥或余额问题。',
       createRule: '创建规则',
       editRule: '编辑规则',
       deleteRule: '删除规则',
       noRules: '暂无规则',
-      createFirstRule: '创建第一条错误透传规则',
+      createFirstRule: '创建第一条错误响应规则',
       allPlatforms: '所有平台',
       passthrough: '透传',
       custom: '自定义',

@@ -62,7 +62,7 @@ func TestOpenAIGatewayHandlerResponses_ImagePermissionHardSignalsStillRejected(t
 			rec := runOpenAIResponsesImagePermissionGateTest(t, tt.platform, tt.body)
 
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Contains(t, rec.Body.String(), service.ImageGenerationPermissionMessage())
+			require.Contains(t, rec.Body.String(), "当前分组未开放图像生成，请选择支持图像生成的分组。")
 		})
 	}
 }

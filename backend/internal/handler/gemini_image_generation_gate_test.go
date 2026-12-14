@@ -115,7 +115,7 @@ func TestGatewayHandlers_GeminiImageGenerationDisabledGroupRejectsBeforeSelectio
 				recorder, c, schedulerCache := runGeminiImageGateEndpoint(t, ep, group, platform)
 
 				require.Equal(t, http.StatusBadRequest, recorder.Code)
-				require.Contains(t, recorder.Body.String(), service.ImageGenerationPermissionMessage())
+				require.Contains(t, recorder.Body.String(), "当前分组未开放图像生成，请选择支持图像生成的分组。")
 				_, reachedSelection := c.Get(opsAccountIDKey)
 				require.False(t, reachedSelection)
 				require.Empty(t, schedulerCache.queriedGroupIDs())

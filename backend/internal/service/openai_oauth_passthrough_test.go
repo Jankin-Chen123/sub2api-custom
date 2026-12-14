@@ -779,7 +779,7 @@ func TestOpenAIGatewayService_OAuthPassthrough_FlattenEnabledNamespaceCollisionR
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 	require.Equal(t, "tools", gjson.Get(rec.Body.String(), "error.param").String())
-	require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "conflicts with a top-level tool")
+	require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "请检查请求字段 tools 的格式和值。")
 }
 
 func TestOpenAIGatewayService_OAuthPassthrough_CompactUsesJSONAndKeepsNonStreaming(t *testing.T) {
@@ -1306,7 +1306,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			responseBody:   `<!DOCTYPE html><title>secret-upstream.example denied the request</title>`,
 			retryAfter:     "17",
 			wantStatus:     http.StatusBadGateway,
-			wantMessage:    "Upstream access denied",
+			wantMessage:    "服务暂时不可用，请稍后重试。",
 			wantRetryAfter: "17",
 		},
 		{
@@ -1314,8 +1314,8 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			statusCode:   http.StatusUnauthorized,
 			contentType:  "application/json",
 			responseBody: `{"error":{"message":"invalid secret-upstream.example token","type":"authentication_error","code":"invalid_api_key","param":"api_key"},"rate_limit":{"remaining":0}}`,
-			wantStatus:   http.StatusBadGateway,
-			wantMessage:  "Upstream authentication failed",
+			wantStatus:   http.StatusServiceUnavailable,
+			wantMessage:  "服务暂时不可用，请稍后重试。",
 		},
 		// 瞬时 5xx（500/502/503/504/520-524）对 API-key 账号已改走多账号
 		// failover（见 APIKeyPassthrough_Transient5xxTriggersFailover），此处
@@ -1325,16 +1325,16 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			statusCode:   530,
 			contentType:  "text/html; charset=UTF-8",
 			responseBody: `<!DOCTYPE html><title>secret-upstream.example | 530: Origin DNS error</title>`,
-			wantStatus:   530,
-			wantMessage:  "Upstream service temporarily unavailable",
+			wantStatus:   http.StatusBadGateway,
+			wantMessage:  "服务暂时不可用，请稍后重试。",
 		},
 		{
 			name:         "structured 5xx",
 			statusCode:   http.StatusNotImplemented,
 			contentType:  "application/json",
 			responseBody: `{"error":{"message":"secret-upstream.example internal failure"}}`,
-			wantStatus:   http.StatusNotImplemented,
-			wantMessage:  "Upstream service temporarily unavailable",
+			wantStatus:   http.StatusBadGateway,
+			wantMessage:  "服务暂时不可用，请稍后重试。",
 		},
 		{
 			name:         "unstructured 4xx",
@@ -1342,7 +1342,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			contentType:  "text/plain",
 			responseBody: `proxy secret-upstream.example rejected the request`,
 			wantStatus:   http.StatusBadRequest,
-			wantMessage:  "Upstream request failed",
+			wantMessage:  "请求参数无效，请检查接口要求后重试。",
 		},
 		{
 			name:         "malicious valid json 4xx",
@@ -1351,7 +1351,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			responseBody: `{"error":{"message":"secret-upstream.example invalid parameter","type":"invalid_request_error","code":"upstream_secret_code","param":"private_field","internal_token":"sk-upstream-secret"},"rate_limit":{"remaining":0,"reset":"internal-window"},"debug":{"admin":"root"},"redirect":"https://secret-upstream.example/admin"}`,
 			retryAfter:   "not-a-valid-delay",
 			wantStatus:   http.StatusBadRequest,
-			wantMessage:  "Upstream request failed",
+			wantMessage:  "请求参数无效，请检查接口要求后重试。",
 		},
 	}
 
@@ -1400,6 +1400,13 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			_, err := svc.Forward(context.Background(), c, account, requestBody)
 
 			require.Error(t, err)
+			if tt.statusCode == http.StatusUnauthorized {
+				var failover *UpstreamFailoverError
+				require.ErrorAs(t, err, &failover)
+				require.False(t, c.Writer.Written())
+				require.NotContains(t, rec.Body.String(), "secret-upstream.example")
+				return
+			}
 			require.Equal(t, tt.wantStatus, rec.Code)
 			opsValue, ok := c.Get(OpsUpstreamErrorsKey)
 			require.True(t, ok)
@@ -1420,9 +1427,13 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RebuildsUpstreamErrors(t *testin
 			} {
 				require.Empty(t, rec.Header().Values(key), "sensitive upstream header %s must be dropped", key)
 			}
-			require.Equal(t, "upstream_error", gjson.Get(rec.Body.String(), "error.type").String())
+			wantType := "api_error"
+			if tt.wantStatus == http.StatusBadRequest {
+				wantType = "invalid_request_error"
+			}
+			require.Equal(t, wantType, gjson.Get(rec.Body.String(), "error.type").String())
 			require.Equal(t, tt.wantMessage, gjson.Get(rec.Body.String(), "error.message").String())
-			require.False(t, gjson.Get(rec.Body.String(), "error.code").Exists())
+			require.NotContains(t, rec.Body.String(), "upstream_secret_code")
 			require.False(t, gjson.Get(rec.Body.String(), "error.param").Exists())
 			require.False(t, gjson.Get(rec.Body.String(), "rate_limit").Exists())
 			require.NotContains(t, rec.Body.String(), "secret-upstream.example")
@@ -1491,7 +1502,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_CompactErrorBeforeKeepaliveIsSin
 	require.Error(t, err)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.True(t, gjson.Valid(rec.Body.String()))
-	require.Equal(t, "upstream_error", gjson.Get(rec.Body.String(), "error.type").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 	require.NotContains(t, rec.Body.String(), "event:")
 	require.NotContains(t, rec.Body.String(), ": keepalive")
 	require.NotContains(t, rec.Body.String(), "secret-upstream.example")
@@ -1530,8 +1541,8 @@ func TestOpenAIGatewayService_APIKeyPassthrough_CompactErrorAfterKeepaliveIsFail
 	require.Len(t, events, 1)
 	require.Equal(t, "response.failed", events[0][0])
 	require.Equal(t, "failed", gjson.Get(events[0][1], "response.status").String())
-	require.Equal(t, "upstream_error", gjson.Get(events[0][1], "response.error.code").String())
-	require.Equal(t, "Upstream request failed", gjson.Get(events[0][1], "response.error.message").String())
+	require.Equal(t, "invalid_request", gjson.Get(events[0][1], "response.error.code").String())
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.Get(events[0][1], "response.error.message").String())
 	require.NotContains(t, rec.Body.String(), "secret-upstream.example")
 }
 
@@ -1820,7 +1831,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_ContextWindow502DoesNotFailover(
 	require.False(t, errors.As(err, &failoverErr), "context-window errors are deterministic request failures")
 	require.True(t, c.Writer.Written())
 	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.Contains(t, rec.Body.String(), "exceeds the context window")
+	require.Contains(t, rec.Body.String(), "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。")
 	require.True(t, body.closed)
 }
 
@@ -2360,7 +2371,7 @@ func TestOpenAIGatewayService_CodexCLIOnly_RejectsNonCodexClient(t *testing.T) {
 	_, err := svc.Forward(context.Background(), c, account, inputBody)
 	require.Error(t, err)
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.Contains(t, rec.Body.String(), "Codex official clients")
+	require.Contains(t, rec.Body.String(), "此接口仅兼容官方 Codex 客户端。")
 }
 
 func TestOpenAIGatewayService_CodexCLIOnly_AllowOfficialClientFamilies(t *testing.T) {

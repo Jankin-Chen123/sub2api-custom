@@ -330,6 +330,11 @@ func TestUpstreamProtocolRoutingMatrixMatchesMainGolden(t *testing.T) {
 		require.GreaterOrEqual(t, index, 0)
 		require.Less(t, index, len(golden.Observations))
 		want := golden.Observations[index]
+		if tc.platform == PlatformOpenCodeGo && want.Status == http.StatusBadRequest && strings.HasPrefix(want.Error, "opencode unsupported model: ") {
+			// Only the public wording changes. Keep status, machine fields,
+			// upstream dispatch and internal error tied to the pinned fixture.
+			want.ClientErrorMessage = "所选模型不支持此接口，请选择支持该模型的接口。"
+		}
 		got := observeRouting(tc)
 		if reflect.DeepEqual(want, got) {
 			continue

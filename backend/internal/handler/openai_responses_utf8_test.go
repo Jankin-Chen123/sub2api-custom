@@ -29,7 +29,7 @@ func TestOpenAIResponses_RejectsInvalidUTF8BeforeRouting(t *testing.T) {
 				h := newOpenAIHandlerForPreviousResponseIDValidation(t, nil)
 				h.Responses(c)
 				require.Equal(t, http.StatusBadRequest, w.Code)
-				require.Contains(t, w.Body.String(), "valid UTF-8 JSON")
+				require.Contains(t, w.Body.String(), "请求体须使用 UTF-8 编码的有效 JSON。")
 				require.Contains(t, w.Body.String(), "invalid_request_error")
 			})
 		}
@@ -47,6 +47,6 @@ func TestOpenAIResponses_ValidUnicodeReachesFieldValidation(t *testing.T) {
 	h := newOpenAIHandlerForPreviousResponseIDValidation(t, nil)
 	h.Responses(c)
 	require.Equal(t, http.StatusBadRequest, w.Code)
-	require.Contains(t, w.Body.String(), "model is required")
+	require.Contains(t, w.Body.String(), "请求缺少 model 字段，请指定模型。")
 	require.NotContains(t, w.Body.String(), "UTF-8")
 }

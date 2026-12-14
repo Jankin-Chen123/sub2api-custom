@@ -199,6 +199,6 @@ func TestWebSearch_RejectsWhenInflightExceedsBalance(t *testing.T) {
 	h.WebSearch(c)
 
 	require.NotEqual(t, http.StatusOK, w.Code)
-	require.Contains(t, w.Body.String(), "balance")
+	require.Contains(t, w.Body.String(), "当前站点余额不足，请在控制台检查余额。")
 	require.Equal(t, 1, cache.count(), "rejected request must not leave a reservation behind")
 }

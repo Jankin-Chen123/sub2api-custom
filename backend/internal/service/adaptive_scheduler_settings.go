@@ -1,0 +1,290 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+)
+
+const (
+	SettingKeyAdaptiveScheduler          = "gateway_adaptive_scheduler"
+	adaptiveSchedulerSettingsTTL         = 5 * time.Second
+	adaptiveSchedulerSettingsErrorTTL    = time.Second
+	adaptiveSchedulerSettingsReadTimeout = 2 * time.Second
+	adaptiveSchedulerMaxGroupOverrides   = 128
+	adaptiveSchedulerSettingsWriteTrials = 6
+)
+
+type AdaptiveSchedulerMode string
+
+const (
+	AdaptiveSchedulerOff     AdaptiveSchedulerMode = "off"
+	AdaptiveSchedulerShadow  AdaptiveSchedulerMode = "shadow"
+	AdaptiveSchedulerEnforce AdaptiveSchedulerMode = "enforce"
+)
+
+type AdaptiveSchedulerProfile string
+
+const (
+	AdaptiveSchedulerEconomy  AdaptiveSchedulerProfile = "economy"
+	AdaptiveSchedulerBalanced AdaptiveSchedulerProfile = "balanced"
+	AdaptiveSchedulerSpeed    AdaptiveSchedulerProfile = "speed"
+)
+
+type AdaptiveSchedulerPolicy struct {
+	Mode                  AdaptiveSchedulerMode    `json:"mode"`
+	Profile               AdaptiveSchedulerProfile `json:"profile"`
+	RolloutPercent        int                      `json:"rollout_percent"`
+	MaxCostPremiumPercent int                      `json:"max_cost_premium_percent"`
+}
+
+type AdaptiveSchedulerConfig struct {
+	AdaptiveSchedulerPolicy
+	GroupOverrides map[string]AdaptiveSchedulerPolicy `json:"group_overrides,omitempty"`
+}
+
+type AdaptiveSchedulerPolicyUpdate struct {
+	Mode                  *AdaptiveSchedulerMode              `json:"mode"`
+	Profile               *AdaptiveSchedulerProfile           `json:"profile"`
+	RolloutPercent        *int                                `json:"rollout_percent"`
+	MaxCostPremiumPercent *int                                `json:"max_cost_premium_percent"`
+	GroupOverrides        *map[string]AdaptiveSchedulerPolicy `json:"group_overrides"`
+}
+
+type AdaptiveSchedulerStatus struct {
+	Policy      AdaptiveSchedulerConfig    `json:"policy"`
+	Telemetry   AdaptiveSchedulerTelemetry `json:"telemetry"`
+	ConfigError string                     `json:"config_error,omitempty"`
+}
+
+type cachedAdaptiveSchedulerConfig struct {
+	config    AdaptiveSchedulerConfig
+	active    bool
+	loadError string
+	expiresAt time.Time
+}
+
+type gatewayAdaptiveScheduler struct {
+	config     atomic.Pointer[cachedAdaptiveSchedulerConfig]
+	refreshing atomic.Bool
+	mu         sync.Mutex
+	stats      adaptiveSchedulerStats
+}
+
+type adaptiveSchedulerSettingsStore interface {
+	CompareAndSwapAdaptiveSchedulerConfig(ctx context.Context, previous *string, next string) (bool, error)
+}
+
+func defaultAdaptiveSchedulerConfig() AdaptiveSchedulerConfig {
+	return AdaptiveSchedulerConfig{AdaptiveSchedulerPolicy: AdaptiveSchedulerPolicy{
+		Mode: AdaptiveSchedulerOff, Profile: AdaptiveSchedulerBalanced,
+	}}
+}
+
+func (c AdaptiveSchedulerConfig) forGroup(groupID int64) AdaptiveSchedulerPolicy {
+	if policy, ok := c.GroupOverrides[strconv.FormatInt(groupID, 10)]; ok {
+		return policy
+	}
+	return c.AdaptiveSchedulerPolicy
+}
+
+func (c AdaptiveSchedulerConfig) active() bool {
+	if c.Mode != AdaptiveSchedulerOff {
+		return true
+	}
+	for _, override := range c.GroupOverrides {
+		if override.Mode != AdaptiveSchedulerOff {
+			return true
+		}
+	}
+	return false
+}
+
+func (p AdaptiveSchedulerPolicy) validate() error {
+	switch p.Mode {
+	case AdaptiveSchedulerOff, AdaptiveSchedulerShadow, AdaptiveSchedulerEnforce:
+	default:
+		return fmt.Errorf("mode must be off, shadow or enforce")
+	}
+	switch p.Profile {
+	case AdaptiveSchedulerEconomy, AdaptiveSchedulerBalanced, AdaptiveSchedulerSpeed:
+	default:
+		return fmt.Errorf("profile must be economy, balanced or speed")
+	}
+	if p.RolloutPercent < 0 || p.RolloutPercent > 100 {
+		return fmt.Errorf("rollout_percent must be between 0 and 100")
+	}
+	if p.MaxCostPremiumPercent < 0 || p.MaxCostPremiumPercent > 100 {
+		return fmt.Errorf("max_cost_premium_percent must be between 0 and 100")
+	}
+	return nil
+}
+
+func (c AdaptiveSchedulerConfig) validate() error {
+	if err := c.AdaptiveSchedulerPolicy.validate(); err != nil {
+		return err
+	}
+	if len(c.GroupOverrides) > adaptiveSchedulerMaxGroupOverrides {
+		return fmt.Errorf("group_overrides can have at most %d entries", adaptiveSchedulerMaxGroupOverrides)
+	}
+	for key, policy := range c.GroupOverrides {
+		id, err := strconv.ParseInt(key, 10, 64)
+		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != key {
+			return fmt.Errorf("group_overrides keys must be positive decimal group IDs")
+		}
+		if err := policy.validate(); err != nil {
+			return fmt.Errorf("group %d: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func decodeAdaptiveSchedulerConfig(value string) (AdaptiveSchedulerConfig, error) {
+	c := defaultAdaptiveSchedulerConfig()
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "{") {
+		return c, fmt.Errorf("adaptive scheduler policy must be a JSON object")
+	}
+	if err := json.Unmarshal([]byte(value), &c); err != nil {
+		return defaultAdaptiveSchedulerConfig(), err
+	}
+	if err := c.validate(); err != nil {
+		return defaultAdaptiveSchedulerConfig(), err
+	}
+	return c, nil
+}
+
+// adaptiveSchedulerConfig can run on an inference request. A single
+// background reader refreshes an expired snapshot; inference never waits
+// for a database or a concurrent administrator.
+func (s *SettingService) adaptiveSchedulerConfig() cachedAdaptiveSchedulerConfig {
+	if s == nil || s.settingRepo == nil {
+		return cachedAdaptiveSchedulerConfig{config: defaultAdaptiveSchedulerConfig()}
+	}
+	runtime := &s.adaptiveScheduler
+	cached := runtime.config.Load()
+	now := time.Now()
+	if cached != nil && now.Before(cached.expiresAt) {
+		return *cached
+	}
+	if runtime.refreshing.CompareAndSwap(false, true) {
+		go func() {
+			defer runtime.refreshing.Store(false)
+			fresh := s.readAdaptiveSchedulerConfig(context.Background())
+			runtime.config.CompareAndSwap(cached, &fresh)
+		}()
+	}
+	if cached != nil && now.Sub(cached.expiresAt) <= adaptiveSchedulerSettingsReadTimeout {
+		return *cached
+	}
+	return cachedAdaptiveSchedulerConfig{config: defaultAdaptiveSchedulerConfig()}
+}
+
+func (s *SettingService) readAdaptiveSchedulerConfig(ctx context.Context) cachedAdaptiveSchedulerConfig {
+	c := cachedAdaptiveSchedulerConfig{config: defaultAdaptiveSchedulerConfig()}
+	if s == nil || s.settingRepo == nil {
+		return c
+	}
+	readCtx, cancel := context.WithTimeout(ctx, adaptiveSchedulerSettingsReadTimeout)
+	defer cancel()
+
+	raw, err := s.settingRepo.GetValue(readCtx, SettingKeyAdaptiveScheduler)
+	ttl := adaptiveSchedulerSettingsTTL
+	switch {
+	case err == nil:
+		c.config, err = decodeAdaptiveSchedulerConfig(raw)
+		if err != nil {
+			c.loadError = "invalid_policy"
+		}
+	case !errors.Is(err, ErrSettingNotFound):
+		c.loadError = "unavailable"
+		ttl = adaptiveSchedulerSettingsErrorTTL
+	}
+	c.expiresAt = time.Now().Add(ttl)
+	c.active = c.config.active()
+	return c
+}
+
+func (s *SettingService) GetAdaptiveSchedulerStatus(ctx context.Context) AdaptiveSchedulerStatus {
+	runtime := &s.adaptiveScheduler
+	previous := runtime.config.Load()
+	cached := s.readAdaptiveSchedulerConfig(ctx)
+	// A late database read must never replace a newer PUT's value.
+	if !runtime.config.CompareAndSwap(previous, &cached) {
+		if latest := runtime.config.Load(); latest != nil {
+			cached = *latest
+		}
+	}
+	policy := cached.config
+	policy.GroupOverrides = maps.Clone(policy.GroupOverrides)
+	return AdaptiveSchedulerStatus{
+		Policy: policy, ConfigError: cached.loadError,
+		Telemetry: s.adaptiveScheduler.stats.snapshot(time.Now()),
+	}
+}
+
+func (s *SettingService) UpdateAdaptiveSchedulerPolicy(ctx context.Context, patch AdaptiveSchedulerPolicyUpdate) (AdaptiveSchedulerStatus, error) {
+	store, ok := s.settingRepo.(adaptiveSchedulerSettingsStore)
+	if !ok {
+		return AdaptiveSchedulerStatus{}, infraerrors.InternalServer("ADAPTIVE_SCHEDULER_STORE", "Adaptive scheduling settings storage is unavailable")
+	}
+	runtime := &s.adaptiveScheduler
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+
+	for range adaptiveSchedulerSettingsWriteTrials {
+		current, err := s.settingRepo.GetValue(ctx, SettingKeyAdaptiveScheduler)
+		var previous *string
+		config := defaultAdaptiveSchedulerConfig()
+		switch {
+		case err == nil:
+			previous = &current
+			config, _ = decodeAdaptiveSchedulerConfig(current)
+		case !errors.Is(err, ErrSettingNotFound):
+			return AdaptiveSchedulerStatus{}, err
+		}
+		if patch.Mode != nil {
+			config.Mode = *patch.Mode
+		}
+		if patch.Profile != nil {
+			config.Profile = *patch.Profile
+		}
+		if patch.RolloutPercent != nil {
+			config.RolloutPercent = *patch.RolloutPercent
+		}
+		if patch.MaxCostPremiumPercent != nil {
+			config.MaxCostPremiumPercent = *patch.MaxCostPremiumPercent
+		}
+		if patch.GroupOverrides != nil {
+			config.GroupOverrides = maps.Clone(*patch.GroupOverrides)
+		}
+		if err := config.validate(); err != nil {
+			return AdaptiveSchedulerStatus{}, infraerrors.BadRequest("INVALID_ADAPTIVE_SCHEDULER_POLICY", err.Error())
+		}
+		raw, err := json.Marshal(config)
+		if err != nil {
+			return AdaptiveSchedulerStatus{}, err
+		}
+		written, err := store.CompareAndSwapAdaptiveSchedulerConfig(ctx, previous, string(raw))
+		if err != nil {
+			return AdaptiveSchedulerStatus{}, err
+		}
+		if !written {
+			continue
+		}
+		now := time.Now()
+		runtime.config.Store(&cachedAdaptiveSchedulerConfig{config: config, active: config.active(), expiresAt: now.Add(adaptiveSchedulerSettingsTTL)})
+		config.GroupOverrides = maps.Clone(config.GroupOverrides)
+		return AdaptiveSchedulerStatus{Policy: config, Telemetry: runtime.stats.snapshot(now)}, nil
+	}
+	return AdaptiveSchedulerStatus{}, infraerrors.Conflict("ADAPTIVE_SCHEDULER_POLICY_CHANGED", "Adaptive scheduling settings changed concurrently")
+}

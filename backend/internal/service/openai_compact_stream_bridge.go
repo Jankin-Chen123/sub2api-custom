@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
@@ -70,6 +70,13 @@ func writeOpenAICompactSSEBridge(c *gin.Context, statusCode int, finalResponse [
 		}
 		return false
 	}
+	if gjson.GetBytes(finalResponse, "status").Str == "failed" {
+		if !committed {
+			setOpenAICompactSSEHeaders(c)
+		}
+		writeOpenAICompactSSEFailure(c, statusCode, finalResponse)
+		return true
+	}
 	payload, ok := buildOpenAICompactSSEPayload(finalResponse)
 	if !ok {
 		if committed {
@@ -79,11 +86,7 @@ func writeOpenAICompactSSEBridge(c *gin.Context, statusCode int, finalResponse [
 		return false
 	}
 	if !committed {
-		header := c.Writer.Header()
-		header.Set("Content-Type", "text/event-stream")
-		header.Set("Cache-Control", "no-cache")
-		header.Set("Connection", "keep-alive")
-		header.Set("X-Accel-Buffering", "no")
+		setOpenAICompactSSEHeaders(c)
 		c.Writer.WriteHeader(statusCode)
 	}
 	_, _ = c.Writer.Write(payload)
@@ -95,14 +98,19 @@ func writeOpenAICompactSSEBridge(c *gin.Context, statusCode int, finalResponse [
 // response.failed 终止事件回传。仅用于心跳已提交 200、无法再按 HTTP 状态码
 // 回传错误的场景。
 func writeOpenAICompactSSEFailure(c *gin.Context, statusCode int, errorBody []byte) {
-	message := ""
-	if len(errorBody) > 0 {
-		message = sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(errorBody)))
+	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
+		statusCode = 0
 	}
-	if message == "" {
-		message = "Upstream compact request failed with HTTP " + strconv.Itoa(statusCode)
-	}
-	writeOpenAICompactSSEFailureMessage(c, statusCode, "upstream_error", message)
+	public := publicerror.Upstream(statusCode, errorBody)
+	writeOpenAICompactSSEFailureWithCode(c, public.Status, public.Code, public.Message)
+}
+
+func setOpenAICompactSSEHeaders(c *gin.Context) {
+	header := c.Writer.Header()
+	header.Set("Content-Type", "text/event-stream")
+	header.Set("Cache-Control", "no-cache")
+	header.Set("Connection", "keep-alive")
+	header.Set("X-Accel-Buffering", "no")
 }
 
 // writeOpenAICompactSSEFailureMessage 写出 response.failed 终止事件。Codex 对
@@ -125,7 +133,10 @@ func writeOpenAICompactSSEFailureMessage(c *gin.Context, statusCode int, errType
 func writeOpenAICompactSSEFailureWithCode(c *gin.Context, statusCode int, code, message string) {
 	switch strings.ToLower(strings.TrimSpace(code)) {
 	case "":
-		code = "upstream_error"
+		code = "server_error"
+		if statusCode == http.StatusBadRequest || statusCode == http.StatusUnprocessableEntity {
+			code = "invalid_request"
+		}
 	case "server_is_overloaded", "slow_down":
 		code = openAICapacityShedRetryableClientCode
 	}
@@ -137,6 +148,10 @@ func writeOpenAICompactSSEFailureEvent(c *gin.Context, statusCode int, opsErrTyp
 		return
 	}
 	MarkOpsStreamError(c, opsErrType, message, statusCode)
+	public := publicerror.Local(statusCode, opsErrType, code, message)
+	if public.Code == "" {
+		public.Code = "server_error"
+	}
 	model := ""
 	if c.Request != nil {
 		ctx := c.Request.Context()
@@ -156,8 +171,8 @@ func writeOpenAICompactSSEFailureEvent(c *gin.Context, statusCode int, opsErrTyp
 			"status":     "failed",
 			"output":     []any{},
 			"error": map[string]any{
-				"code":    code,
-				"message": message,
+				"code":    public.Code,
+				"message": public.Message,
 			},
 		},
 	})

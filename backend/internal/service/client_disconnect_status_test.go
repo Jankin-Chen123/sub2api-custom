@@ -77,7 +77,8 @@ func TestAntigravityCompatTransportError_ClientDisconnectWrites499(t *testing.T)
 
 	require.Error(t, err)
 	require.Equal(t, antigravityStatusClientClosed, rec.Code)
-	require.Equal(t, "client_disconnected", gjson.Get(rec.Body.String(), "error.type").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+	require.Equal(t, "client_disconnected", gjson.Get(rec.Body.String(), "error.code").String())
 }
 
 func TestAntigravityWriteGoogleError_ClientClosedStatus(t *testing.T) {

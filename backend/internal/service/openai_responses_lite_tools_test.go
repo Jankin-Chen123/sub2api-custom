@@ -535,7 +535,7 @@ func TestOpenAIGatewayServiceForward_NormalizesResponsesLiteToolsForOAuth(t *tes
 			require.Equal(t, http.StatusBadRequest, badRec.Code)
 			require.Equal(t, "invalid_request_error", gjson.Get(badRec.Body.String(), "error.type").String())
 			require.Equal(t, "parallel_tool_calls", gjson.Get(badRec.Body.String(), "error.param").String())
-			require.Contains(t, gjson.Get(badRec.Body.String(), "error.message").String(), "parallel_tool_calls to be a boolean")
+			require.Contains(t, gjson.Get(badRec.Body.String(), "error.message").String(), "请检查请求字段 parallel_tool_calls 的格式和值。")
 			require.Nil(t, badUpstream.lastReq)
 
 			for _, malformed := range []struct {

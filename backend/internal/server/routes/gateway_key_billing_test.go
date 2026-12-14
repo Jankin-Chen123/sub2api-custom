@@ -242,10 +242,9 @@ func TestGatewayRoutesKeyBillingInfoEndToEnd(t *testing.T) {
 		require.Contains(t, w.Header().Get("Content-Type"), "application/json")
 		require.NotContains(t, strings.ToLower(w.Body.String()), "<!doctype html>")
 		require.JSONEq(t, `{
-			"type": "error",
 			"error": {
 				"type": "not_found_error",
-				"message": "Billing information is not supported in simple mode"
+				"message": "找不到请求的资源或接口，请检查路径和资源 ID。"
 			}
 		}`, w.Body.String())
 		require.Zero(t, rateRepo.lookupCalls)

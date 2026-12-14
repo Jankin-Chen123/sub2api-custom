@@ -1091,7 +1091,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuthUpstreamHTTPErrorSurfacesRealErr
 	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 	require.Equal(t, "unknown_parameter", gjson.Get(rec.Body.String(), "error.code").String())
 	require.Equal(t, "size", gjson.Get(rec.Body.String(), "error.param").String())
-	require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "Invalid value for 'size'")
+	require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "请检查请求字段 size 的格式和值。")
 }
 
 func TestOpenAIGatewayServiceForwardImages_OAuthNonStreamModerationBlockedReturnsClientError(t *testing.T) {
@@ -1142,9 +1142,9 @@ func TestOpenAIGatewayServiceForwardImages_OAuthNonStreamModerationBlockedReturn
 	require.Equal(t, "moderation_blocked", upstreamErr.Code)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Equal(t, "image_generation_user_error", gjson.Get(rec.Body.String(), "error.type").String())
+	require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
 	require.Equal(t, "moderation_blocked", gjson.Get(rec.Body.String(), "error.code").String())
-	require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "safety system")
+	require.Contains(t, gjson.Get(rec.Body.String(), "error.message").String(), "请求内容触发安全策略")
 }
 
 func TestOpenAIGatewayServiceForwardImages_OAuthNonStreamServerErrorReturnsFailoverBeforeFlush(t *testing.T) {
@@ -1385,7 +1385,7 @@ func TestOpenAIGatewayServiceForwardImages_OAuthStreamServerErrorAfterFlushDoesN
 	require.True(t, c.Writer.Written())
 	require.Contains(t, rec.Body.String(), "event: image_generation.partial_image")
 	require.Contains(t, rec.Body.String(), "event: error")
-	require.Contains(t, rec.Body.String(), "failed after partial output")
+	require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
 
 	rawEvents, ok := c.Get(OpsUpstreamErrorsKey)
 	require.True(t, ok)

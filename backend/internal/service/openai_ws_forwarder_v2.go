@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -367,7 +368,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	usage := &OpenAIUsage{}
 	imageCounter := newOpenAIImageOutputCounter()
 	var firstTokenMs *int
+	adaptiveAttempt := adaptiveHTTPStreamAttempt(ctx)
 	responseID := ""
+	publicResponseID := ""
 	var finalResponse []byte
 	wroteDownstream := false
 	needModelReplace := originalModel != mappedModel
@@ -476,8 +479,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		if clientDisconnected {
 			return
 		}
-		if stripped, ok := stripOpenAISafetyReviewDetailsForClient(message); ok {
-			message = stripped
+		publicResponseID = publicerror.ObserveResponseID(message, "", publicResponseID)
+		if normalized, changed := publicerror.RewriteEventWithResponse(message, "", publicerror.OpenAI, originalModel, publicResponseID); changed {
+			message = normalized
 		}
 		frame := make([]byte, 0, len(message)+8)
 		frame = append(frame, "data: "...)
@@ -617,6 +621,9 @@ readLoop:
 			continue
 		}
 		responseModelObserver.ObserveOpenAI(message, eventType)
+		if adaptiveAttempt != nil {
+			markAdaptiveResponsesEvent(adaptiveAttempt, string(message), eventType)
+		}
 		eventCount++
 		if firstEventType == "" {
 			firstEventType = eventType
@@ -817,7 +824,7 @@ readLoop:
 			responseID = strings.TrimSpace(gjson.GetBytes(finalResponse, "id").String())
 		}
 
-		c.Data(http.StatusOK, "application/json", stripOpenAISafetyReviewDetailsFromFailedResponseForClient(finalResponse))
+		c.Data(http.StatusOK, "application/json", publicerror.RewriteFailedResponse(finalResponse))
 	} else {
 		flushStreamWriter(true)
 	}

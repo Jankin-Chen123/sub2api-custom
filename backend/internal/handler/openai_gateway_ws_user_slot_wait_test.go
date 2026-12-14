@@ -185,6 +185,6 @@ func TestOpenAIResponsesWebSocket_ClosesWhenUserSlotWaitTimesOut(t *testing.T) {
 	writeOpenAIWSUserSlotTestMessage(t, conn, `{"type":"response.create","model":"gpt-5.1","input":[{"role":"user","content":"first"}]}`)
 	_, err := readOpenAIWSUserSlotTestEvent(conn)
 	require.Equal(t, coderws.StatusTryAgainLater, coderws.CloseStatus(err), "got %v", err)
-	require.ErrorContains(t, err, "too many concurrent requests")
+	require.ErrorContains(t, err, "并发请求数已达上限，请减少并发后重试。")
 	require.Zero(t, upstreamMessages.Load(), "a turn without a user slot must not reach the upstream")
 }

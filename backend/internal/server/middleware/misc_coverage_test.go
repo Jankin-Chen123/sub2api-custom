@@ -36,7 +36,7 @@ func TestClientRequestID_GeneratesWhenMissing(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 }
 
-func TestClientRequestID_PreservesExisting(t *testing.T) {
+func TestClientRequestID_ReplacesExisting(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	r := gin.New()
@@ -44,7 +44,8 @@ func TestClientRequestID_PreservesExisting(t *testing.T) {
 	r.GET("/t", func(c *gin.Context) {
 		id, ok := c.Request.Context().Value(ctxkey.ClientRequestID).(string)
 		require.True(t, ok)
-		require.Equal(t, "keep", id)
+		require.NotEqual(t, "keep", id)
+		require.Len(t, id, 36)
 		c.Status(http.StatusOK)
 	})
 

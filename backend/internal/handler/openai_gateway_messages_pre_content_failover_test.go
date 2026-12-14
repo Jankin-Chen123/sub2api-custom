@@ -268,8 +268,8 @@ func TestOpenAIMessagesFailoverExhaustedAppliesFailedFrameRule(t *testing.T) {
 	t.Logf("status=%d body=%q", rec.Code, body)
 	require.Equal(t, 1, upstream.calls(), "body: %q", body)
 	require.Equal(t, http.StatusTeapot, rec.Code, "body: %q", body)
-	require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String(), "body: %q", body)
-	require.Equal(t, "Rate limit reached for gpt-5.4", gjson.Get(body, "error.message").String(), "body: %q", body)
+	require.Equal(t, "rate_limit_error", gjson.Get(body, "error.type").String(), "body: %q", body)
+	require.Equal(t, "请求暂时受限，请稍后重试。", gjson.Get(body, "error.message").String(), "body: %q", body)
 }
 
 const preContentRateLimitFailed = `data: {"type":"response.failed","response":{"status":"failed","error":{"code":"rate_limit_exceeded","message":"Rate limit reached for gpt-5.4"}}}` + "\n\n"
@@ -280,8 +280,8 @@ func requireFailedFrameRuleJSON(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Logf("status=%d content-type=%q body=%q", rec.Code, rec.Header().Get("Content-Type"), body)
 	require.Equal(t, http.StatusTeapot, rec.Code, "body: %q", body)
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
-	require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String(), "body: %q", body)
-	require.Equal(t, "Rate limit reached for gpt-5.4", gjson.Get(body, "error.message").String(), "body: %q", body)
+	require.Equal(t, "rate_limit_error", gjson.Get(body, "error.type").String(), "body: %q", body)
+	require.Equal(t, "请求暂时受限，请稍后重试。", gjson.Get(body, "error.message").String(), "body: %q", body)
 }
 
 // The failed frame is the first event of the stream, so it triggers the
@@ -332,5 +332,5 @@ func TestOpenAIMessagesHTTPStatusFailoverExhaustedIgnoresPassthroughRule(t *test
 	t.Logf("status=%d body=%q", rec.Code, body)
 	require.Equal(t, 1, upstream.calls(), "body: %q", body)
 	require.NotEqual(t, http.StatusTeapot, rec.Code, "body: %q", body)
-	require.Equal(t, "Upstream service temporarily unavailable", gjson.Get(body, "error.message").String(), "body: %q", body)
+	require.Equal(t, "服务暂时不可用，请稍后重试。", gjson.Get(body, "error.message").String(), "body: %q", body)
 }

@@ -36,7 +36,8 @@ func securityAuditErrorTestContext(t *testing.T) (*gin.Context, *httptest.Respon
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	ctx := context.WithValue(context.Background(), ctxkey.RequestID, "request-error-golden")
+	ctx := context.WithValue(context.Background(), ctxkey.RequestID, "caller-supplied-request")
+	ctx = context.WithValue(ctx, ctxkey.ClientRequestID, "555be991-62e8-417c-b499-092181671ec8")
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/test", nil).WithContext(ctx)
 	return c, recorder
 }
@@ -88,7 +89,11 @@ func TestPromptGuardOpenAIAndClaudeErrorEnvelopesGolden(t *testing.T) {
 			require.Equal(t, decision.HTTPStatus, recorder.Code)
 			errorObject := requireObject(t, decodeErrorJSON(t, recorder)["error"])
 			require.Equal(t, decision.ErrorCode, errorObject["code"])
-			require.Equal(t, "api_error", errorObject["type"])
+			if kind == securityaudit.DecisionBlock {
+				require.Equal(t, "permission_error", errorObject["type"])
+			} else {
+				require.Equal(t, "api_error", errorObject["type"])
+			}
 		})
 
 		t.Run("claude_"+string(kind), func(t *testing.T) {
@@ -130,7 +135,7 @@ func TestPromptGuardGeminiErrorEnvelopeGolden(t *testing.T) {
 		require.Equal(t, decision.ErrorCode, errorInfo["reason"])
 		require.Equal(t, "sub2api.securityaudit", errorInfo["domain"])
 		metadata := requireObject(t, errorInfo["metadata"])
-		require.Equal(t, map[string]any{"request_id": "request-error-golden"}, metadata)
+		require.Equal(t, map[string]any{"request_id": "555be991-62e8-417c-b499-092181671ec8"}, metadata)
 	}
 }
 
@@ -153,7 +158,8 @@ func TestLegacyModerationErrorKeepsExistingClientPriority(t *testing.T) {
 	c, recorder := securityAuditErrorTestContext(t)
 	(&GatewayHandler{}).openAISecurityAuditError(c, legacy)
 	require.Equal(t, http.StatusForbidden, recorder.Code)
-	require.Contains(t, recorder.Body.String(), "legacy exact message")
+	require.Contains(t, recorder.Body.String(), "请求内容触发安全策略，请调整输入后重试。")
+	require.NotContains(t, recorder.Body.String(), "legacy exact message")
 	require.Contains(t, recorder.Body.String(), "content_policy_violation")
 	require.NotContains(t, recorder.Body.String(), securityaudit.ErrorCodeBlocked)
 }

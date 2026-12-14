@@ -85,8 +85,8 @@ func TestOpenAIBodyLimitFailoverExhausted_PassthroughRuleOverridesBuiltInMapping
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envelope))
 	errBody, ok := envelope["error"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, "upstream_error", errBody["type"])
-	require.Equal(t, "Request body exceeds the upstream limit", errBody["message"])
+	require.Equal(t, "invalid_request_error", errBody["type"])
+	require.Equal(t, "请求体过大，请缩小请求体后重试。", errBody["message"])
 	require.NotContains(t, rec.Body.String(), "must-not-leak")
 }
 
@@ -102,7 +102,7 @@ func TestOpenAIBodyLimitFailoverExhausted_PassthroughRuleAppliesToStartedStream(
 	h.handleFailoverExhausted(c, bodyLimitFailoverTestError(), true)
 
 	body := rec.Body.String()
-	require.Contains(t, body, `"message":"Request body exceeds the upstream limit"`)
+	require.Contains(t, body, `"code":"request_too_large"`)
 	require.NotContains(t, body, "must-not-leak")
 }
 
@@ -118,7 +118,7 @@ func TestOpenAIBodyLimitFailoverExhausted_NoRuleKeepsBuiltIn413(t *testing.T) {
 	h.handleFailoverExhausted(c, bodyLimitFailoverTestError(), false)
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
-	require.Contains(t, rec.Body.String(), service.OpenAIRequestBodyTooLargeClientMessage)
+	require.Contains(t, rec.Body.String(), "请求体过大，请缩小请求体后重试。")
 }
 
 // A rule scoped to a different upstream status must not affect the 413 path.
@@ -135,7 +135,7 @@ func TestOpenAIBodyLimitFailoverExhausted_NonMatchingRuleKeepsBuiltIn413(t *test
 	h.handleFailoverExhausted(c, bodyLimitFailoverTestError(), false)
 
 	require.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
-	require.Contains(t, rec.Body.String(), service.OpenAIRequestBodyTooLargeClientMessage)
+	require.Contains(t, rec.Body.String(), "请求体过大，请缩小请求体后重试。")
 }
 
 // skip_monitoring on a matching rule must still be honored on this path.

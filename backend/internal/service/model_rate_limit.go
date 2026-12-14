@@ -114,6 +114,7 @@ func (a *Account) activeModelRateLimitDiagnostic(ctx context.Context, requestedM
 // 诊断只透传这些受控值（必要时截掉后缀），避免把上游响应文案带进日志。
 var modelRateLimitDiagnosticReasonPrefixes = []string{
 	upstreamModelNotFoundReason,
+	string(GatewayFailureReasonUpstreamModel),
 	upstreamModelNotFound401Reason,
 	upstreamCodexPlanGatedModelReason,
 	openAICodexSparkRateLimitReason,

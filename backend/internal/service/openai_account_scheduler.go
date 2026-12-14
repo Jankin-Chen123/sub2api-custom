@@ -152,6 +152,7 @@ type openAIAccountLoadPlan struct {
 	candidates                []openAIAccountCandidateScore
 	staleSnapshotCompactRetry []openAIAccountCandidateScore
 	selectionOrder            []openAIAccountCandidateScore
+	adaptivePromotion         *openAIAccountCandidateScore
 	candidateCount            int
 	topK                      int
 	loadSkew                  float64
@@ -678,14 +679,15 @@ func (s *defaultOpenAIAccountScheduler) shouldEscapeStickyAccount(accountID int6
 }
 
 type openAIAccountCandidateScore struct {
-	account   *Account
-	loadInfo  *AccountLoadInfo
-	loadKnown bool
-	score     float64
-	priority  int
-	errorRate float64
-	ttft      float64
-	hasTTFT   bool
+	account           *Account
+	loadInfo          *AccountLoadInfo
+	loadKnown         bool
+	score             float64
+	priority          int
+	errorRate         float64
+	ttft              float64
+	hasTTFT           bool
+	adaptivePromotion bool
 }
 
 type openAIAccountCandidateHeap []openAIAccountCandidateScore
@@ -1073,6 +1075,10 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAIAccountLoadPlan(
 	}
 
 	plan.selectionOrder = s.buildOpenAISelectionOrder(req, plan)
+	if adaptive := adaptiveSelectionFromContext(ctx); adaptive != nil {
+		adaptive.legacyEligibility = nil
+		plan.adaptivePromotion = adaptiveOpenAIPromotion(ctx, adaptive, req, plan)
+	}
 	return plan
 }
 
@@ -1242,6 +1248,10 @@ func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAISelectionOrderWithBudget
 		}
 		if req.RequireCompact && openAICompactSupportTier(fresh) == 0 {
 			compactBlocked = true
+			release(result)
+			continue
+		}
+		if candidate.adaptivePromotion && !adaptiveSelectionFromContext(ctx).allowFresh(fresh) {
 			release(result)
 			continue
 		}
@@ -1633,6 +1643,10 @@ func (s *defaultOpenAIAccountScheduler) trySelectByLoadBalancePool(
 		return attempt
 	}
 
+	if result := s.tryAcquireOpenAIAdaptivePromotion(ctx, req, plan.adaptivePromotion); result != nil {
+		attempt.result = result
+		return attempt
+	}
 	result, compactBlocked, acquireErr := s.tryAcquireOpenAISelectionOrderWithBudget(ctx, req, attempt.selectionOrder, budget)
 	attempt.compactBlocked = compactBlocked
 	if acquireErr != nil {
@@ -1650,6 +1664,14 @@ func (s *defaultOpenAIAccountScheduler) trySelectByLoadBalancePool(
 			freshPlan := s.buildOpenAIAccountLoadPlan(ctx, req, filtered, freshLoadMap)
 			if openAICostOverflowExpanded(req, freshPlan) {
 				budget.enableLimit()
+			}
+			if result := s.tryAcquireOpenAIAdaptivePromotion(ctx, req, freshPlan.adaptivePromotion); result != nil {
+				attempt.result = result
+				attempt.selectionOrder = freshPlan.selectionOrder
+				attempt.candidateCount = freshPlan.candidateCount
+				attempt.topK = freshPlan.topK
+				attempt.loadSkew = freshPlan.loadSkew
+				return attempt
 			}
 			if len(freshPlan.selectionOrder) > 0 {
 				freshResult, freshCompactBlocked, freshAcquireErr := s.tryAcquireOpenAISelectionOrderWithBudget(ctx, req, freshPlan.selectionOrder, budget)
@@ -1675,6 +1697,19 @@ func (s *defaultOpenAIAccountScheduler) trySelectByLoadBalancePool(
 	}
 
 	return attempt
+}
+
+// A single adaptive probe must not consume any of the ordinary scheduler's
+// probes, candidates, or fallback wait order.
+func (s *defaultOpenAIAccountScheduler) tryAcquireOpenAIAdaptivePromotion(ctx context.Context, req OpenAIAccountScheduleRequest, candidate *openAIAccountCandidateScore) *AccountSelectionResult {
+	if candidate == nil {
+		return nil
+	}
+	result, _, _ := s.tryAcquireOpenAISelectionOrderWithBudget(ctx, req, []openAIAccountCandidateScore{*candidate}, newOpenAISelectionProbeBudget())
+	if result != nil && result.Account != nil {
+		adaptiveSelectionFromContext(ctx).markApplied(result.Account.ID)
+	}
+	return result
 }
 
 func openAICostOverflowExpanded(req OpenAIAccountScheduleRequest, plan openAIAccountLoadPlan) bool {
@@ -2416,7 +2451,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	platform string,
 	previousResponseCanMove bool,
 	useUpstreamTokenCost bool,
-) (*AccountSelectionResult, OpenAIAccountScheduleDecision, error) {
+) (selection *AccountSelectionResult, decision OpenAIAccountScheduleDecision, err error) {
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	ctx = s.withOpenAIGroupPrivacyRequirement(ctx, groupID)
 	// 分组利润控制：唯一文本调度入口的防御性装门。handler 文本
@@ -2431,7 +2466,20 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 		ctx = s.withOpenAIProfitControlGate(ctx, groupID)
 	}
 	platform = NormalizeOpenAICompatiblePlatform(platform)
-	decision := OpenAIAccountScheduleDecision{}
+	if platform == PlatformOpenAI && requestStage == OpenAIRequestStageText && useUpstreamTokenCost && !requireCompact {
+		var adaptive *adaptiveSchedulerSelection
+		ctx, adaptive = newAdaptiveSchedulerSelection(ctx, groupID, platform, requestedModel, sessionHash)
+		if adaptive != nil {
+			adaptive.pinned = strings.TrimSpace(previousResponseID) != ""
+			adaptive.legacyEligibility = func(account *Account) bool {
+				return s.isOpenAIAccountTransportCompatible(account, requiredTransport) &&
+					accountSupportsOpenAIRequest(account, requestedModel, requiredCapability, requiredImageCapability, requiredAccountPurpose)
+			}
+			defer func() {
+				adaptive.finish(selection, decision.StickyPreviousHit || decision.StickySessionHit)
+			}()
+		}
+	}
 	preserveStickyBinding := preserveOpenAIGuardianParentBinding(ctx, sessionHash) || openAIImageSizeSpilloverPass(ctx)
 	guardianParentAccountID := int64(0)
 	if strings.TrimSpace(previousResponseID) == "" {

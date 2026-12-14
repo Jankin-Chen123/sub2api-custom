@@ -15,7 +15,7 @@ function deferred() {
   const promise = new Promise((res, rej) => { resolve = res; reject = rej })
   return { promise, resolve, reject }
 }
-const detail = (model: string) => ({ model, status_code: 500, category: 'upstream', created_at: '2026-09-20' })
+const detail = (model: string) => ({ model, status_code: 500, category: 'service_error', created_at: '2026-09-20' })
 async function open() {
   const wrapper = mount(UserErrorDetailModal, {
     props: { show: false, errorId: 1 },
@@ -59,6 +59,20 @@ describe('user error detail requests', () => {
     old.reject(new Error('obsolete')); await flushPromises()
     expect(wrapper.text()).toContain('current-model')
     expect(wrapper.text()).not.toContain('usage.errors.detail.loadFailed')
+  })
+
+  it('shows the request ID and excludes legacy private diagnostics', async () => {
+    getDetail.mockResolvedValueOnce({
+      ...detail('public-model'),
+      request_id: '76029da5-40b7-4d12-aeee-5ceb36b55792',
+      platform: 'internal-provider',
+      upstream_status_code: 567,
+      error_body: 'private-host.example',
+    })
+    const wrapper = await open()
+    await flushPromises()
+    expect(wrapper.text()).toContain('76029da5-40b7-4d12-aeee-5ceb36b55792')
+    expect(wrapper.text()).not.toMatch(/internal-provider|567|private-host\.example/)
   })
 
   it('still reports a failure for the current record', async () => {

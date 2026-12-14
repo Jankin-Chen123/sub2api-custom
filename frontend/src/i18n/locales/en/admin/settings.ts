@@ -1428,8 +1428,10 @@ export default {
 
     // Error Passthrough Rules
     errorPassthrough: {
-      title: 'Error Passthrough Rules',
-      description: 'Configure how upstream errors are returned to clients',
+      title: 'Error Response Rules',
+      description: 'Match service errors and adjust response statuses. Clients always receive standardized Chinese error messages.',
+      normalizedBody: 'Standardized Chinese message',
+      normalizedBodyHint: 'Raw errors and legacy custom messages are not returned to clients. Status codes are also normalized by error meaning and protocol to keep service failures distinct from user key or balance issues.',
       createRule: 'Create Rule',
       editRule: 'Edit Rule',
       deleteRule: 'Delete Rule',

@@ -38,8 +38,8 @@ func TestAntigravityMalformedFunctionCallNonStreaming(t *testing.T) {
 				require.Equal(t, tc.status, recorder.Code)
 				if tc.status == http.StatusBadGateway {
 					require.Error(t, err)
-					require.Contains(t, recorder.Body.String(), `"type":"malformed_function_call"`)
-					require.Contains(t, recorder.Body.String(), "MALFORMED_FUNCTION_CALL")
+					require.JSONEq(t, `{"error":{"type":"api_error","code":"malformed_function_call","message":"服务暂时不可用，请稍后重试。"}}`, recorder.Body.String())
+					require.NotContains(t, recorder.Body.String(), "MALFORMED_FUNCTION_CALL")
 					require.NotContains(t, recorder.Body.String(), `"status":"completed"`)
 				} else {
 					require.NoError(t, err)

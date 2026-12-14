@@ -1,6 +1,7 @@
 package openai_ws_v2
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -766,6 +767,10 @@ func TestRelay_OnTurnComplete_ProvidesTurnMetrics(t *testing.T) {
 	upstreamConn := newPassthroughTestFrameConn([]passthroughTestFrame{
 		{
 			msgType: coderws.MessageText,
+			payload: []byte(`{"type":"response.created","response":{"id":"resp_metric"}}`),
+		},
+		{
+			msgType: coderws.MessageText,
 			payload: []byte(`{"type":"response.output_text.delta","response_id":"resp_metric","delta":"hi"}`),
 		},
 		{
@@ -788,6 +793,9 @@ func TestRelay_OnTurnComplete_ProvidesTurnMetrics(t *testing.T) {
 	var turn RelayTurnResult
 	result, relayExit := Relay(ctx, clientConn, upstreamConn, firstPayload, RelayOptions{
 		Now: nowFn,
+		IsSemanticEvent: func(eventType string, _ []byte) bool {
+			return eventType == "response.output_text.delta"
+		},
 		OnTurnComplete: func(current RelayTurnResult) {
 			turn = current
 		},
@@ -796,6 +804,10 @@ func TestRelay_OnTurnComplete_ProvidesTurnMetrics(t *testing.T) {
 	require.Equal(t, "resp_metric", turn.RequestID)
 	require.Equal(t, "response.completed", turn.TerminalEventType)
 	require.NotNil(t, turn.FirstTokenMs)
+	require.NotNil(t, turn.FirstEventMs)
+	require.NotNil(t, turn.FirstSemanticMs)
+	require.Greater(t, *turn.FirstSemanticMs, *turn.FirstEventMs)
+	require.Equal(t, *turn.FirstTokenMs, *turn.FirstSemanticMs)
 	require.GreaterOrEqual(t, *turn.FirstTokenMs, 0)
 	require.Greater(t, turn.Duration.Milliseconds(), int64(0))
 	require.NotNil(t, result.FirstTokenMs)
@@ -1636,4 +1648,32 @@ func TestRelay_IsFirstTokenEventDecidesEveryTurnFirstToken(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("relay did not stop after cancellation")
 	}
+}
+
+func TestRelay_OnTurnComplete_RecordsTerminalErrorAttribution(t *testing.T) {
+	t.Parallel()
+
+	client := newPassthroughTestFrameConn(nil, false)
+	upstream := newPassthroughTestFrameConn([]passthroughTestFrame{
+		{msgType: coderws.MessageText, payload: []byte(`{"type":"response.created","response":{"id":"resp_rejected"}}`)},
+		{msgType: coderws.MessageText, payload: []byte(`{"type":"response.failed","response":{"id":"resp_rejected","error":{"code":"content_policy_violation"}}}`)},
+	}, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var turns []RelayTurnResult
+	var attributedTypes []string
+	_, relayExit := Relay(ctx, client, upstream, []byte(`{"type":"response.create","model":"gpt-5.4"}`), RelayOptions{
+		AttributeTerminalError: func(eventType string, payload []byte) RelayErrorAttribution {
+			attributedTypes = append(attributedTypes, eventType)
+			return RelayErrorAttribution{RequestScoped: bytes.Contains(payload, []byte("content_policy_violation"))}
+		},
+		OnTurnComplete: func(turn RelayTurnResult) {
+			turns = append(turns, turn)
+		},
+	})
+	require.Nil(t, relayExit)
+	require.Equal(t, []string{"response.failed"}, attributedTypes)
+	require.Len(t, turns, 1)
+	require.True(t, turns[0].TerminalAttribution.RequestScoped)
+	require.False(t, turns[0].TerminalAttribution.Deterministic)
 }

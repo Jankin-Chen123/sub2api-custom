@@ -71,7 +71,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_InvalidEncryptedContentPreserves
 	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
 	require.Equal(t, "invalid_encrypted_content", gjson.Get(body, "error.code").String())
 	require.Equal(t, "input", gjson.Get(body, "error.param").String())
-	require.Contains(t, gjson.Get(body, "error.message").String(), "Encrypted content could not be decrypted or parsed.")
+	require.Contains(t, gjson.Get(body, "error.message").String(), "加密的上下文已失效，请移除相应内容或重新发送明文对话历史。")
 	require.NotContains(t, body, "sk-upstream-secret")
 	require.NotContains(t, body, "secret-upstream.example")
 	require.False(t, gjson.Get(body, "debug").Exists())
@@ -113,8 +113,8 @@ func TestOpenAIGatewayService_APIKeyPassthrough_InvalidEncryptedContentRedactsUp
 		require.NotContains(t, body, "secret-upstream.example")
 		require.NotContains(t, body, "secret123")
 		require.NotContains(t, body, "sk-test-secret-key")
-		require.Contains(t, gjson.Get(body, "error.message").String(), "[upstream]")
-		require.Contains(t, gjson.Get(body, "error.message").String(), "[redacted]")
+		require.Contains(t, gjson.Get(body, "error.message").String(), "加密的上下文已失效，请移除相应内容或重新发送明文对话历史。")
+		require.Contains(t, gjson.Get(body, "error.message").String(), "加密的上下文已失效，请移除相应内容或重新发送明文对话历史。")
 	})
 
 	t.Run("non-400 status with invalid_encrypted_content stays sanitized", func(t *testing.T) {
@@ -142,9 +142,9 @@ func TestOpenAIGatewayService_APIKeyPassthrough_InvalidEncryptedContentRedactsUp
 		require.Error(t, err)
 		require.Equal(t, http.StatusBadGateway, rec.Code)
 		body := rec.Body.String()
-		require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String())
-		require.Equal(t, "Upstream access denied", gjson.Get(body, "error.message").String())
-		require.False(t, gjson.Get(body, "error.code").Exists())
+		require.Equal(t, "api_error", gjson.Get(body, "error.type").String())
+		require.Equal(t, "服务暂时不可用，请稍后重试。", gjson.Get(body, "error.message").String())
+		require.Equal(t, "server_error", gjson.Get(body, "error.code").String())
 		require.NotContains(t, body, "secret-upstream.example")
 	})
 }
@@ -202,7 +202,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_AppliesErrorPassthroughRules(t *
 		require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
 		require.Equal(t, "previous_response_not_found", gjson.Get(body, "error.code").String())
 		require.Equal(t, "previous_response_id", gjson.Get(body, "error.param").String())
-		require.Equal(t, "Previous response not found.", gjson.Get(body, "error.message").String())
+		require.Equal(t, "无法继续此对话，请重新连接并发送完整的对话历史。", gjson.Get(body, "error.message").String())
 		require.False(t, gjson.Get(body, "error.internal_secret").Exists())
 		require.False(t, gjson.Get(body, "debug").Exists())
 		require.Empty(t, rec.Header().Values("Server"))
@@ -257,9 +257,10 @@ func TestOpenAIGatewayService_APIKeyPassthrough_AppliesErrorPassthroughRules(t *
 		require.Error(t, err)
 		require.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 		body := rec.Body.String()
-		require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String())
-		require.Equal(t, customMsg, gjson.Get(body, "error.message").String())
-		require.False(t, gjson.Get(body, "error.code").Exists())
+		require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
+		require.Contains(t, gjson.Get(body, "error.message").String(), "加密的上下文已失效")
+		require.Equal(t, "invalid_encrypted_content", gjson.Get(body, "error.code").String())
+		require.NotContains(t, body, customMsg)
 	})
 }
 
@@ -294,7 +295,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_ContextWindowPreservesCodeAndCom
 		require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
 		require.Equal(t, "context_length_exceeded", gjson.Get(body, "error.code").String())
 		require.Equal(t, "input", gjson.Get(body, "error.param").String())
-		require.Contains(t, gjson.Get(body, "error.message").String(), "exceeds the context window")
+		require.Contains(t, gjson.Get(body, "error.message").String(), "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。")
 	})
 
 	t.Run("invalid_encrypted_content after compact keepalive emits response.failed SSE", func(t *testing.T) {
@@ -329,7 +330,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_ContextWindowPreservesCodeAndCom
 		events := parseCompactBridgeSSE(t, stripKeepaliveComments(rec.Body.String()))
 		require.Len(t, events, 1)
 		require.Equal(t, "response.failed", events[0][0])
-		require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "could not be verified")
+		require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "加密的上下文已失效，请移除相应内容或重新发送明文对话历史。")
 		// 心跳已提交时 error.code 也必须保留，否则 compact 流上客户端仍无法识别该错误。
 		require.Equal(t, "invalid_encrypted_content", gjson.Get(events[0][1], "response.error.code").String())
 	})
@@ -362,45 +363,6 @@ func newOpenAIPassthroughErrorTestContext() (*httptest.ResponseRecorder, *gin.Co
 	return rec, c
 }
 
-// 大小写折叠会改变字节长度的字符（Ⱥ 变长、Kelvin 符号变短、非法 UTF-8 变长）
-// 曾让主机名脱敏按错位下标切片：要么越界 panic，要么把主机名原样漏给客户端。
-func TestReplaceCaseInsensitive_ByteLengthChangingCaseFolding(t *testing.T) {
-	const host = "h.example"
-	kelvin := "\u212a"
-	cases := map[string]string{
-		"ascii":                      "upstream h.example rejected",
-		"mixed case host":            "upstream H.Example rejected",
-		"grows when lowered":         "\u023a h.example",
-		"grows, host in the middle":  strings.Repeat("\u023a", 10) + " h.example tail-padding-text-xxxxxxxx",
-		"shrinks when lowered":       kelvin + " h.example",
-		"shrinks, repeated":          strings.Repeat(kelvin, 5) + " h.example",
-		"invalid utf8":               "\xff h.example",
-		"invalid utf8, host in tail": strings.Repeat("\xff", 10) + " h.example tail-padding-text-xxxxxxxx",
-		"multiple occurrences":       "\u023a h.example and " + kelvin + " H.EXAMPLE again h.example",
-	}
-	for name, input := range cases {
-		t.Run(name, func(t *testing.T) {
-			var out string
-			require.NotPanics(t, func() { out = replaceCaseInsensitive(input, host, "[upstream]") })
-			require.NotContains(t, strings.ToLower(out), host)
-			require.Contains(t, out, "[upstream]")
-			// 主机名以外的字节必须原样保留。
-			require.Equal(t,
-				strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(input, "h.example", "[upstream]"), "H.Example", "[upstream]"), "H.EXAMPLE", "[upstream]"),
-				out,
-			)
-		})
-	}
-
-	require.Equal(t, "no match here", replaceCaseInsensitive("no match here", host, "[upstream]"))
-	require.Equal(t, "", replaceCaseInsensitive("", host, "[upstream]"))
-	require.Equal(t, "text", replaceCaseInsensitive("text", "", "[upstream]"))
-	// 正则元字符按字面量匹配，"." 不得匹配任意字符。
-	require.Equal(t, "hxexample", replaceCaseInsensitive("hxexample", host, "[upstream]"))
-	// target 无法编译时宁可丢弃整段文本。
-	require.Equal(t, "", replaceCaseInsensitive("text \xff here", "\xff", "[upstream]"))
-}
-
 func TestOpenAIGatewayService_APIKeyPassthrough_StructuredErrorHardening(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -420,7 +382,7 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StructuredErrorHardening(t *test
 				require.Equal(t, http.StatusBadRequest, rec.Code)
 				body := rec.Body.String()
 				require.NotContains(t, strings.ToLower(body), "h.example")
-				require.Contains(t, gjson.Get(body, "error.message").String(), "[upstream]")
+				require.Contains(t, gjson.Get(body, "error.message").String(), "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。")
 				require.Equal(t, "context_length_exceeded", gjson.Get(body, "error.code").String())
 			})
 		}
@@ -448,14 +410,15 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StructuredErrorHardening(t *test
 			map[string]any{"api_key": "sk-test"})
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		body := rec.Body.String()
-		require.False(t, gjson.Get(body, "error.code").Exists())
+		require.Equal(t, "context_length_exceeded", gjson.Get(body, "error.code").String())
 		require.NotContains(t, body, "tok-abcdef")
-		require.Contains(t, gjson.Get(body, "error.message").String(), "exceeds the context window")
+		require.NotContains(t, body, "internal_token")
+		require.Contains(t, gjson.Get(body, "error.message").String(), "输入超过模型的上下文长度限制")
 	})
 
 	t.Run("oversized fields are dropped", func(t *testing.T) {
 		rec, c := newOpenAIPassthroughErrorTestContext()
-		oversized := strings.Repeat("p", openAIPassthroughClientErrorFieldMaxBytes+1)
+		oversized := strings.Repeat("p", 257)
 		forwardOpenAIPassthroughErrorForTest(t, c, http.StatusBadRequest,
 			`{"error":{"message":"The encrypted content could not be verified.","type":"`+oversized+`","code":"invalid_encrypted_content","param":"`+oversized+`"}}`,
 			map[string]any{"api_key": "sk-test"})
@@ -466,18 +429,16 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StructuredErrorHardening(t *test
 		require.NotContains(t, body, oversized)
 	})
 
-	t.Run("numeric code is forwarded as a string", func(t *testing.T) {
-		require.Equal(t, "1234", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":1234}}`)))
-		require.Equal(t, "", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":null}}`)))
-		require.Equal(t, "", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":true}}`)))
-		require.Equal(t, "inner_code", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"message":"{\"error\":{\"code\":\"inner_code\"}}"}}`)))
-		require.Equal(t, "", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"message":"{\"error\":{\"code\":{\"k\":\"v\"}}}"}}`)))
-		// error.code 为空白字符串时与分类逻辑一致，回退到 message 内嵌 JSON 的 code。
-		require.Equal(t, "inner_code", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":"","message":"{\"error\":{\"code\":\"inner_code\"}}"}}`)))
-		require.Equal(t, "inner_code", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":"  ","message":"{\"error\":{\"code\":\"inner_code\"}}"}}`)))
-		require.Equal(t, "inner_code", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":null,"message":"{\"error\":{\"code\":\"inner_code\"}}"}}`)))
-		// error.code 是非标量时不回退。
-		require.Equal(t, "", openAIPassthroughClientErrorCode(nil, []byte(`{"error":{"code":{"k":"v"},"message":"{\"error\":{\"code\":\"inner_code\"}}"}}`)))
+	t.Run("regex-safe account metadata is dropped", func(t *testing.T) {
+		rec, c := newOpenAIPassthroughErrorTestContext()
+		forwardOpenAIPassthroughErrorForTest(t, c, http.StatusBadRequest,
+			`{"error":{"message":"SECRET_TRACE","type":"private_pool_2","code":"account_pool_1234","param":"input[4].secret_token"}}`,
+			map[string]any{"api_key": "sk-test"})
+		require.Equal(t, http.StatusBadRequest, rec.Code)
+		require.NotContains(t, rec.Body.String(), "SECRET_TRACE")
+		require.NotContains(t, rec.Body.String(), "private_pool_2")
+		require.NotContains(t, rec.Body.String(), "account_pool_1234")
+		require.NotContains(t, rec.Body.String(), "secret_token")
 	})
 
 	t.Run("ordinary 400 that merely mentions invalid_encrypted_content stays sanitized", func(t *testing.T) {
@@ -487,10 +448,10 @@ func TestOpenAIGatewayService_APIKeyPassthrough_StructuredErrorHardening(t *test
 			map[string]any{"api_key": "sk-test", "base_url": "https://secret-upstream.example/v1"})
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		body := rec.Body.String()
-		require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String())
-		require.Equal(t, "Upstream request failed", gjson.Get(body, "error.message").String())
-		require.False(t, gjson.Get(body, "error.code").Exists())
-		require.False(t, gjson.Get(body, "error.param").Exists())
+		require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
+		require.Equal(t, "请检查请求字段 input 的格式和值。", gjson.Get(body, "error.message").String())
+		require.Equal(t, "invalid_value", gjson.Get(body, "error.code").String())
+		require.Equal(t, "input", gjson.Get(body, "error.param").String())
 		require.NotContains(t, body, "secret-upstream.example")
 	})
 }
@@ -523,21 +484,23 @@ func TestOpenAIGatewayService_APIKeyPassthrough_RuleWithoutCustomMessageSanitize
 		forwardOpenAIPassthroughErrorForTest(t, c, http.StatusBadRequest, upstreamBody, credentials)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		body := rec.Body.String()
-		require.Equal(t, "upstream_error", gjson.Get(body, "error.type").String())
-		require.False(t, gjson.Get(body, "error.code").Exists())
+		require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
+		require.Equal(t, "invalid_value", gjson.Get(body, "error.code").String())
 		require.NotContains(t, body, "secret-upstream.example")
 		require.NotContains(t, body, "secret123")
 		require.NotContains(t, body, "sk-test-secret-key")
-		require.Contains(t, gjson.Get(body, "error.message").String(), "rejected request")
+		require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.Get(body, "error.message").String())
 	})
 
-	t.Run("administrator custom message is written verbatim", func(t *testing.T) {
+	t.Run("administrator custom message remains private", func(t *testing.T) {
 		rec, c := newOpenAIPassthroughErrorTestContext()
 		custom := "Contact support at secret-upstream.example"
 		bindRule(c, &custom)
 		forwardOpenAIPassthroughErrorForTest(t, c, http.StatusBadRequest, upstreamBody, credentials)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
-		require.Equal(t, custom, gjson.Get(rec.Body.String(), "error.message").String())
+		require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.Get(rec.Body.String(), "error.message").String())
+		require.NotContains(t, rec.Body.String(), custom)
+		require.NotContains(t, rec.Body.String(), "secret-upstream.example")
 	})
 }
 
@@ -578,7 +541,11 @@ func TestOpenAIGatewayService_APIKeyPassthrough_CompactFailedRewritesCapacityShe
 			require.Len(t, events, 1)
 			require.Equal(t, "response.failed", events[0][0])
 			require.Equal(t, wantCode, gjson.Get(events[0][1], "response.error.code").String())
-			require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "at capacity")
+			expectedMessage := "服务暂时不可用，请稍后重试。"
+			if wantCode == "rate_limit_exceeded" {
+				expectedMessage = "请求暂时受限，请稍后重试。"
+			}
+			require.Equal(t, expectedMessage, gjson.Get(events[0][1], "response.error.message").String())
 		})
 	}
 }

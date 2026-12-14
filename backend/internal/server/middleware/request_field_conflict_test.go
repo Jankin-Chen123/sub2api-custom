@@ -54,7 +54,7 @@ func TestRejectConflictingRequestFieldsBlocksDisagreeingModelWithoutAllowlist(t 
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("conflicting model keys must be rejected, got %d: %s", w.Code, w.Body.String())
 		}
-		if !strings.Contains(w.Body.String(), `\"model\"`) || !strings.Contains(w.Body.String(), "invalid_request_error") {
+		if !strings.Contains(w.Body.String(), `"param":"model"`) || !strings.Contains(w.Body.String(), "invalid_request_error") {
 			t.Fatalf("expected the field name and invalid_request_error, got %s", w.Body.String())
 		}
 		if len(*handlerBodies) != 0 {
@@ -101,7 +101,7 @@ func TestRejectConflictingRequestFieldsErrorFormats(t *testing.T) {
 	body := `{"model":"a","contents":[],"model":"b"}`
 
 	openai := doJSON(t, router, http.MethodPost, "/v1/responses", body)
-	if !strings.Contains(openai.Body.String(), `"error":{"message"`) || strings.Contains(openai.Body.String(), "model_not_found") {
+	if !strings.Contains(openai.Body.String(), `"code":"duplicate_request_field"`) || !strings.Contains(openai.Body.String(), `"type":"invalid_request_error"`) || strings.Contains(openai.Body.String(), "model_not_found") {
 		t.Fatalf("unexpected OpenAI error format: %s", openai.Body.String())
 	}
 	anthropic := doJSON(t, router, http.MethodPost, "/v1/messages", body)
@@ -209,7 +209,7 @@ func TestRejectConflictingRequestFieldsRequestBodyTooLargePassesThrough413(t *te
 		t.Fatalf("expected 413, got %d: %s", w.Code, w.Body.String())
 	}
 	// 与 handler 读取失败时一致：Messages 入口用 Anthropic 格式，文案带上限。
-	if !strings.Contains(w.Body.String(), `"type":"error"`) || !strings.Contains(w.Body.String(), "Request body too large, limit is 64B") {
+	if !strings.Contains(w.Body.String(), `"type":"error"`) || !strings.Contains(w.Body.String(), "请求体过大，大小上限为 64 B。") {
 		t.Fatalf("expected an Anthropic-shaped 413 naming the limit, got %s", w.Body.String())
 	}
 	if len(*handlerBodies) != 0 {

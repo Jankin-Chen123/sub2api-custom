@@ -73,7 +73,7 @@ func TestOpenAIImagesJSONKeepalive_FastErrorPreservesStatus(t *testing.T) {
 	require.True(t, wrote)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.False(t, strings.HasPrefix(rec.Body.String(), " \n"))
-	require.Equal(t, "invalid size", gjson.Get(rec.Body.String(), "error.message").String())
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.Get(rec.Body.String(), "error.message").String())
 }
 
 func TestOpenAIImagesJSONKeepalive_CodexLateErrorPreservesStatus(t *testing.T) {
@@ -100,7 +100,7 @@ func TestOpenAIImagesJSONKeepalive_CodexLateErrorPreservesStatus(t *testing.T) {
 			require.Equal(t, http.StatusTooManyRequests, rec.Code)
 			require.False(t, rec.Flushed)
 			require.Equal(t, "image_rate_limit", gjson.Get(rec.Body.String(), "error.code").String())
-			require.Equal(t, "image quota exceeded", gjson.Get(rec.Body.String(), "error.message").String())
+			require.Equal(t, "图片生成请求暂时受限，请稍后重试。", gjson.Get(rec.Body.String(), "error.message").String())
 		})
 	}
 }
@@ -126,7 +126,7 @@ func TestOpenAIImagesJSONKeepalive_LateErrorRemainsJSON(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "heartbeat already committed the status")
 	require.True(t, json.Valid(rec.Body.Bytes()), rec.Body.String())
 	require.Equal(t, "moderation_blocked", gjson.Get(rec.Body.String(), "error.code").String())
-	require.Equal(t, "request rejected", gjson.Get(rec.Body.String(), "error.message").String())
+	require.Equal(t, "请求内容触发安全策略，请调整输入后重试。", gjson.Get(rec.Body.String(), "error.message").String())
 }
 
 func TestOpenAIImagesJSONKeepalive_DoesNotBlockFailoverDetection(t *testing.T) {

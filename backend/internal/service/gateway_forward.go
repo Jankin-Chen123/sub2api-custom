@@ -14,6 +14,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/tidwall/gjson"
 
 	"github.com/gin-gonic/gin"
@@ -39,6 +40,10 @@ func (s *GatewayService) shouldRetryUpstreamError(account *Account, statusCode i
 		return statusCode == 403
 	}
 
+	// 池模式显式关闭同账号重试时，转发层也不重放这些响应。
+	if account.IsPoolMode() && (account.GetPoolModeRetryCount() == 0 || !account.IsPoolModeRetryableStatus(statusCode)) {
+		return false
+	}
 	// API Key 账号：未配置的错误码重试
 	return !account.ShouldHandleErrorCode(statusCode)
 }
@@ -151,7 +156,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	}
 	if account != nil && account.Platform == PlatformAnthropic {
 		if err := validateClaude55Request(parsed.Body.Bytes(), validationModel); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": gin.H{"type": "invalid_request_error", "message": err.Error()}})
+			publicerror.Write(c, publicerror.Anthropic, publicerror.Local(http.StatusBadRequest, "invalid_request_error", "", err.Error()))
 			return nil, err
 		}
 	}
@@ -432,6 +437,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 	var resp *http.Response
 	lastWireBody := body
 	retryStart := time.Now()
+	var classifiedResponse *http.Response
 	retriedRotatedToken := false
 	for attempt := 1; attempt <= maxRetryAttempts; attempt++ {
 		// 构建上游请求（每次重试需要重新构建，因为请求体需要重新读取）
@@ -456,7 +462,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		}
 
 		if resp.StatusCode == http.StatusUnauthorized && !retriedRotatedToken &&
-			attempt < maxRetryAttempts && time.Since(retryStart) < maxRetryElapsed {
+			attempt < maxRetryAttempts && time.Since(retryStart) < maxRetryElapsed && GatewayUpstreamRetryAvailable(ctx) {
 			if rotatedToken := s.rotatedClaudeAccessToken(ctx, account, token); rotatedToken != "" {
 				_ = resp.Body.Close()
 				token = rotatedToken
@@ -465,8 +471,14 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 			}
 		}
 
+		classifiedResponse = resp
+		if classified := s.classifiedGatewayHTTPError(ctx, c, account, resp, reqModel, false); classified != nil {
+			return nil, classified
+		}
+
 		// 优先检测thinking block签名错误（400）并重试一次
-		if resp.StatusCode == 400 {
+		if resp.StatusCode == http.StatusBadRequest && GatewayUpstreamRetryAvailable(ctx) &&
+			(!account.IsPoolMode() || account.GetPoolModeRetryCount() > 0) {
 			respBody, readErr := s.readUpstreamErrorBody(resp)
 			if readErr == nil {
 				_ = resp.Body.Close()
@@ -554,7 +566,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 									}(),
 								})
 								msg2 := extractUpstreamErrorMessage(retryRespBody)
-								if looksLikeToolSignatureError(msg2) && time.Since(retryStart) < maxRetryElapsed {
+								if looksLikeToolSignatureError(msg2) && time.Since(retryStart) < maxRetryElapsed && GatewayUpstreamRetryAvailable(ctx) {
 									logger.LegacyPrintf("service.gateway", "Account %d: signature retry still failing and looks tool-related, retrying with tool blocks downgraded", account.ID)
 									filteredBody2 := FilterSignatureSensitiveBlocksForRetry(body, reqModel)
 									retryCtx2, releaseRetryCtx2 := detachStreamUpstreamContext(ctx, reqStream)
@@ -684,7 +696,7 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 				if delay > remaining {
 					delay = remaining
 				}
-				if delay <= 0 {
+				if delay <= 0 || !GatewayUpstreamRetryFits(ctx, delay) {
 					break
 				}
 
@@ -733,6 +745,14 @@ func (s *GatewayService) Forward(ctx context.Context, c *gin.Context, account *A
 		return nil, errors.New("upstream request failed: empty response")
 	}
 	defer func() { _ = resp.Body.Close() }()
+
+	// A request-body rectifier can replace the response after the main loop's
+	// classifier ran. Check that response before the legacy status policy.
+	if resp != classifiedResponse {
+		if classified := s.classifiedGatewayHTTPError(ctx, c, account, resp, reqModel, false); classified != nil {
+			return nil, classified
+		}
+	}
 
 	// 处理重试耗尽的情况
 	if resp.StatusCode >= 400 && s.shouldRetryUpstreamError(account, resp.StatusCode) {
@@ -1093,6 +1113,16 @@ func (s *GatewayService) isStickyAccountUpstreamRestricted(ctx context.Context, 
 func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin.Context, account *Account, resp *http.Response, rawData, model string, outputStarted bool) *UpstreamFailoverError {
 	body := []byte(rawData)
 	semanticStatus := http.StatusForbidden
+	reason := gatewayAccountRejection(account, semanticStatus, body)
+	switch reason {
+	case GatewayFailureReasonContentPolicy:
+		semanticStatus = http.StatusBadRequest
+	case GatewayFailureReasonUpstreamModel:
+		semanticStatus = http.StatusNotFound
+	}
+	if reason != "" && !outputStarted {
+		s.rateLimitService.handleGatewayProviderRejection(ctx, account, model, semanticStatus, body, reason)
+	}
 	if !outputStarted && gjson.GetBytes(body, "error.type").String() == "overloaded_error" {
 		semanticStatus = 529
 		syntheticResp := &http.Response{
@@ -1135,8 +1165,14 @@ func (s *GatewayService) sseStreamErrorEventFailover(ctx context.Context, c *gin
 		truncateString(rawData, 1000),
 	)
 
-	return &UpstreamFailoverError{
-		StatusCode:   semanticStatus,
-		ResponseBody: body,
+	failoverErr := &UpstreamFailoverError{
+		StatusCode:      semanticStatus,
+		ResponseBody:    body,
+		ResponseHeaders: resp.Header.Clone(),
 	}
+	applyGatewayRejectionToFailover(failoverErr, reason)
+	if outputStarted {
+		failoverErr.NextAccountAction = NextAccountStop
+	}
+	return failoverErr
 }

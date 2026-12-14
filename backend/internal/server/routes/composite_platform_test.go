@@ -237,7 +237,7 @@ func TestCompositeTargetPlatformMiddlewareRejectsOnlyOAuthAmbiguousOwnership(t *
 
 			require.Equal(t, tc.wantStatus, w.Code)
 			if tc.oauthClaimed {
-				require.Contains(t, w.Body.String(), "explicit composite route")
+				require.Contains(t, w.Body.String(), "模型名称存在歧义")
 			}
 		})
 	}

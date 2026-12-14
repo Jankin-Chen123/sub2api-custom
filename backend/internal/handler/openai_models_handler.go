@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -42,7 +43,7 @@ func (h *GatewayHandler) pinnedOpenAIModels(c *gin.Context, group *service.Group
 }
 
 func writeOpenAIModelsError(c *gin.Context, status int, errorType, message string) {
-	c.JSON(status, gin.H{"error": gin.H{"type": errorType, "message": message}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errorType, "", message))
 }
 
 func writeOpenAIModelsResponse(c *gin.Context, manifest *service.OpenAIModelsResponse) {

@@ -87,7 +87,7 @@ func TestOpenAIGatewayService_Forward_VersionGateMessage(t *testing.T) {
 		_, err := svc.Forward(context.Background(), c, account(), body)
 		require.Error(t, err)
 		require.Equal(t, http.StatusForbidden, rec.Code)
-		require.Contains(t, rec.Body.String(), "Your Codex version (0.39.0) is below the minimum required version (0.42.0)")
+		require.Contains(t, rec.Body.String(), "当前请求未获授权，请检查密钥权限和分组设置。")
 		require.NotContains(t, rec.Body.String(), "This account only allows Codex official clients")
 	})
 
@@ -102,7 +102,7 @@ func TestOpenAIGatewayService_Forward_VersionGateMessage(t *testing.T) {
 		_, err := svc.Forward(context.Background(), c, account(), body)
 		require.Error(t, err)
 		require.Equal(t, http.StatusForbidden, rec.Code)
-		require.Contains(t, rec.Body.String(), "This account only allows Codex official clients")
+		require.Contains(t, rec.Body.String(), "此接口仅兼容官方 Codex 客户端。")
 	})
 }
 

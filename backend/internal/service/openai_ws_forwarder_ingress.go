@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	coderws "github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
@@ -1225,6 +1226,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 			return nil, errors.New("upstream websocket lease is nil")
 		}
 		turnStart := time.Now()
+		adaptiveAttempt := adaptiveWSStreamAttempt(ctx, turnStart)
 		wroteDownstream := false
 		upstreamPayload := payload
 		if account.UsesOpenAICodexProtocol() {
@@ -1257,6 +1259,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		}
 
 		responseID := ""
+		publicResponseID := ""
 		usage := OpenAIUsage{}
 		imageCounter := newOpenAIImageOutputCounter()
 		var firstTokenMs *int
@@ -1426,6 +1429,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					terminateOnRelayedError = true
 				}
 			}
+			if adaptiveAttempt != nil {
+				markAdaptiveResponsesEvent(adaptiveAttempt, string(upstreamMessage), eventType)
+			}
 			isTokenEvent := isOpenAIWSTokenEvent(eventType)
 			if isTokenEvent {
 				tokenEventCount++
@@ -1462,13 +1468,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				// 仍要按未改写的原始 payload 判定账号状态，这正是
 				// sanitizeOpenAICapacityShedErrorCodeForClient 注释里写明的前提。
 				clientMessage := upstreamMessage
-				if eventType == "error" || eventType == "response.failed" {
-					if rewritten, changed := sanitizeOpenAICapacityShedErrorCodeForClient(clientMessage); changed {
-						clientMessage = rewritten
-					}
-					if stripped, ok := stripOpenAISafetyReviewDetailsForClient(clientMessage); ok {
-						clientMessage = stripped
-					}
+				publicResponseID = publicerror.ObserveResponseID(clientMessage, eventType, publicResponseID)
+				if normalized, changed := publicerror.RewriteEventWithResponse(clientMessage, eventType, publicerror.OpenAI, originalModel, publicResponseID); changed {
+					clientMessage = normalized
 				}
 				if err := writeClientMessage(clientMessage); err != nil {
 					if isOpenAIWSClientDisconnectError(err) {
@@ -1542,6 +1544,10 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 					ResponseHeaders:               lease.HandshakeHeaders(),
 					Duration:                      time.Since(turnStart),
 					FirstTokenMs:                  firstTokenMs,
+					adaptiveStreamTiming:          adaptiveAttempt,
+				}
+				if adaptiveAttempt != nil {
+					adaptiveAttempt.disconnected = clientDisconnected
 				}
 				if isTerminalEvent {
 					replayInput := replayCollector.Items()

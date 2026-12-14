@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -120,6 +121,10 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 			})
 		}
 
+		if classified := s.classifiedGatewayHTTPError(ctx, c, account, resp, input.RequestModel, true); classified != nil {
+			return nil, classified
+		}
+
 		// 透传分支禁止 400 请求体降级重试（该重试会改写请求体）
 		if resp.StatusCode >= 400 && resp.StatusCode != 400 && s.shouldRetryUpstreamError(account, resp.StatusCode) {
 			if attempt < maxRetryAttempts {
@@ -133,7 +138,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 				if delay > remaining {
 					delay = remaining
 				}
-				if delay <= 0 {
+				if delay <= 0 || !GatewayUpstreamRetryFits(ctx, delay) {
 					break
 				}
 
@@ -254,8 +259,27 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 	var firstTokenMs *int
 	var clientDisconnect bool
 	if input.RequestStream {
+		writerSizeBeforeStream := c.Writer.Size()
 		streamResult, err := s.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account, input.StartTime, input.RequestModel)
 		if err != nil {
+			var sseErr *sseStreamErrorEventError
+			if errors.As(err, &sseErr) {
+				outputStarted := c.Writer.Size() != writerSizeBeforeStream
+				failure := s.sseStreamErrorEventFailover(ctx, c, account, resp, sseErr.RawData, input.RequestModel, outputStarted)
+				if !outputStarted {
+					return nil, failure
+				}
+				// The attempt has already emitted a message. Finish its SSE
+				// response and retain any observed usage for the original account.
+				if ctx.Err() == nil && !streamResult.clientDisconnect {
+					status, errType, message := http.StatusBadGateway, "api_error", "Upstream request failed"
+					if failure.Reason == GatewayFailureReasonContentPolicy {
+						status, errType, message = failure.ClientStatusCode, "content_policy_violation", failure.ClientMessage
+					}
+					writeGatewayErrorResponse(c, status, errType, message)
+					MarkResponseCommitted(c)
+				}
+			}
 			// 流中断时保留已观测到的 usage 与错误一起返回，避免上游已计量的请求
 			// 完全漏记漏计费（issue #5148）。
 			if partial := partialStreamUsageResult(c, resp, streamResult, input.OriginalModel, input.RequestModel, input.StartTime, err); partial != nil {
@@ -267,7 +291,7 @@ func (s *GatewayService) forwardAnthropicAPIKeyPassthroughWithInput(
 		firstTokenMs = streamResult.firstTokenMs
 		clientDisconnect = streamResult.clientDisconnect
 	} else {
-		usage, err = s.handleNonStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account)
+		usage, err = s.handleNonStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, account, input.RequestModel)
 		if err != nil {
 			return nil, err
 		}
@@ -408,7 +432,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 	}
 	c.Header("X-Accel-Buffering", "no")
 	if v := resp.Header.Get("x-request-id"); v != "" {
-		c.Header("x-request-id", v)
+		c.Header("x-request-id", publicerror.RequestID(c, v))
 	}
 
 	w := c.Writer
@@ -419,6 +443,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 
 	usage := &ClaudeUsage{}
 	var firstTokenMs *int
+	adaptiveAttempt := adaptiveHTTPStreamAttempt(ctx)
 	clientDisconnected := false
 	sawTerminalEvent := false
 
@@ -508,6 +533,7 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 		keepaliveTimer.Reset(keepaliveInterval)
 	}
 	inPartialEvent := false
+	pendingErrorEvent := false
 	clientModel := compositeClientModel(ctx, "")
 
 	for {
@@ -550,8 +576,16 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 			}
 
 			line := ev.line
+			if strings.TrimSpace(line) == "event: error" {
+				pendingErrorEvent = true
+				continue
+			}
 			if data, ok := extractAnthropicSSEDataLine(line); ok {
 				trimmed := strings.TrimSpace(data)
+				markAdaptiveAnthropicEvent(adaptiveAttempt, trimmed, "")
+				if pendingErrorEvent || gjson.Get(trimmed, "type").String() == "error" {
+					return &streamingResult{usage: usage, firstTokenMs: firstTokenMs, clientDisconnect: clientDisconnected}, &sseStreamErrorEventError{RawData: trimmed}
+				}
 				observer.ObserveAnthropic([]byte(trimmed))
 				if anthropicStreamEventIsTerminal("", trimmed) {
 					sawTerminalEvent = true
@@ -563,6 +597,9 @@ func (s *GatewayService) handleStreamingResponseAnthropicAPIKeyPassthrough(
 				parseSSEUsagePassthrough(data, usage)
 			} else {
 				trimmed := strings.TrimSpace(line)
+				if trimmed == "" {
+					pendingErrorEvent = false
+				}
 				if strings.HasPrefix(trimmed, "event:") && anthropicStreamEventIsTerminal(strings.TrimSpace(strings.TrimPrefix(trimmed, "event:")), "") {
 					sawTerminalEvent = true
 				}
@@ -825,6 +862,7 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	resp *http.Response,
 	c *gin.Context,
 	account *Account,
+	model ...string,
 ) (*ClaudeUsage, error) {
 	if s.rateLimitService != nil {
 		s.rateLimitService.UpdateSessionWindow(ctx, account, resp.Header)
@@ -839,6 +877,9 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveAnthropic(body)
+	if gjson.GetBytes(body, "type").String() == "error" && gatewayAccountRejection(account, http.StatusForbidden, body) != "" {
+		return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, string(body), firstRequestedModel(model), false)
+	}
 
 	if resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices {
 		var raw json.RawMessage
@@ -862,7 +903,13 @@ func (s *GatewayService) handleNonStreamingResponseAnthropicAPIKeyPassthrough(
 	}
 	body = restoreCompositeClientModel(ctx, body)
 	body = reverseToolNamesIfPresent(c, body)
-	c.Data(resp.StatusCode, contentType, body)
+	if resp.StatusCode >= http.StatusBadRequest {
+		publicerror.Write(c, publicerror.Anthropic, publicerror.Upstream(resp.StatusCode, body))
+	} else if public, changed := publicerror.RewriteEvent(body, "", publicerror.Anthropic); changed {
+		c.Data(resp.StatusCode, contentType, public)
+	} else {
+		c.Data(resp.StatusCode, contentType, body)
+	}
 	return usage, nil
 }
 
@@ -889,7 +936,7 @@ func writeAnthropicPassthroughResponseHeaders(dst http.Header, src http.Header, 
 	if v := strings.TrimSpace(src.Get("Content-Type")); v != "" {
 		dst.Set("Content-Type", v)
 	}
-	if v := strings.TrimSpace(src.Get("x-request-id")); v != "" {
+	if v := strings.TrimSpace(src.Get("x-request-id")); v != "" && dst.Get("X-Client-Request-ID") == "" {
 		dst.Set("x-request-id", v)
 	}
 }

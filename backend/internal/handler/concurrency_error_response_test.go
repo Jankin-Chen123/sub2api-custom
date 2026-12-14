@@ -90,28 +90,28 @@ func TestGoogleConcurrencyError(t *testing.T) {
 			err:         context.Canceled,
 			wantStatus:  statusClientClosedRequest,
 			wantGStatus: "CANCELLED",
-			wantMessage: "context canceled",
+			wantMessage: "客户端连接已关闭。",
 		},
 		{
 			name:        "full wait queue is 429",
 			err:         &WaitQueueFullError{SlotType: "user"},
 			wantStatus:  http.StatusTooManyRequests,
 			wantGStatus: "RESOURCE_EXHAUSTED",
-			wantMessage: "Too many pending requests, please retry later",
+			wantMessage: "待处理请求过多，请稍后重试。",
 		},
 		{
 			name:        "slot wait timeout is 429",
 			err:         &ConcurrencyError{SlotType: "user", IsTimeout: true},
 			wantStatus:  http.StatusTooManyRequests,
 			wantGStatus: "RESOURCE_EXHAUSTED",
-			wantMessage: "Concurrency limit exceeded for user, please retry later",
+			wantMessage: "并发请求数已达上限，请减少并发后重试。",
 		},
 		{
 			name:        "acquire backend error is 503",
 			err:         errors.New("redis unavailable"),
 			wantStatus:  http.StatusServiceUnavailable,
-			wantGStatus: "INTERNAL",
-			wantMessage: "Service temporarily unavailable, please retry later",
+			wantGStatus: "UNAVAILABLE",
+			wantMessage: "服务暂时不可用，请稍后重试。",
 		},
 	}
 

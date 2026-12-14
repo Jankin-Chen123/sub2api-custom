@@ -13,7 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func TestOpenAIImagesBalanceExhaustionPreservesMachineReadableCause(t *testing.T) {
+func TestOpenAIImagesProviderBalanceExhaustionIsServiceUnavailable(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, streamStarted := range []bool{false, true} {
 		recorder := httptest.NewRecorder()
@@ -26,16 +26,16 @@ func TestOpenAIImagesBalanceExhaustionPreservesMachineReadableCause(t *testing.T
 			ClientMessage:    service.OpenAIImagesInsufficientBalanceMessage,
 			ResponseHeaders:  http.Header{"Retry-After": []string{"23"}, "X-Request-Id": []string{"req-images-balance"}},
 		}, streamStarted)
-		// A Retry-After on a non-rate-limit upstream failure (502 mapped to 402
-		// here) is intentionally not forwarded: only explicit upstream 429 rate
-		// limits carry a usable cooldown (#8560, #8938).
+		// A provider balance failure does not carry a downstream rate-limit cooldown.
 		require.Empty(t, recorder.Header().Get("Retry-After"))
 
 		if streamStarted {
-			require.Contains(t, recorder.Body.String(), `"code":"insufficient_balance"`)
+			require.Contains(t, recorder.Body.String(), "服务暂时不可用，请稍后重试。")
+			require.NotContains(t, recorder.Body.String(), "insufficient_balance")
 		} else {
-			require.Equal(t, http.StatusPaymentRequired, recorder.Code)
-			require.Equal(t, service.OpenAIImagesInsufficientBalanceCode, gjson.GetBytes(recorder.Body.Bytes(), "error.code").String())
+			require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+			require.Equal(t, "api_error", gjson.GetBytes(recorder.Body.Bytes(), "error.type").String())
+			require.NotContains(t, recorder.Body.String(), "insufficient_balance")
 		}
 	}
 }

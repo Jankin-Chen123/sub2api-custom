@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 )
 
@@ -94,10 +95,8 @@ func (s *AntigravityGatewayService) ForwardUpstream(ctx context.Context, c *gin.
 			s.handleUpstreamError(ctx, prefix, account, resp.StatusCode, resp.Header, respBody, originalModel, 0, "", false)
 		}
 
-		// 透传上游错误
-		c.Header("Content-Type", resp.Header.Get("Content-Type"))
-		c.Status(resp.StatusCode)
-		_, _ = c.Writer.Write(respBody)
+		setOpsUpstreamError(c, resp.StatusCode, extractUpstreamErrorMessage(respBody), "")
+		publicerror.Write(c, publicerror.Anthropic, publicerror.Upstream(resp.StatusCode, respBody))
 
 		return &ForwardResult{
 			Model: originalModel,
@@ -234,6 +233,7 @@ func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp 
 
 	flusher, _ := c.Writer.(http.Flusher)
 	cw := newAntigravityClientWriter(c.Writer, flusher, "antigravity upstream")
+	eventName := ""
 
 	for {
 		select {
@@ -255,8 +255,17 @@ func (s *AntigravityGatewayService) streamUpstreamResponse(c *gin.Context, resp 
 			lastDataAt = time.Now()
 
 			line := ev.line
+			if event, ok := strings.CutPrefix(line, "event:"); ok {
+				eventName = strings.TrimSpace(event)
+			} else if strings.TrimSpace(line) == "" {
+				eventName = ""
+			}
 			if data, ok := extractAnthropicSSEDataLine(line); ok {
-				upstreamResponseModelObserverFromContext(c).ObserveAnthropic([]byte(strings.TrimSpace(data)))
+				payload := []byte(strings.TrimSpace(data))
+				upstreamResponseModelObserverFromContext(c).ObserveAnthropic(payload)
+				if public, changed := publicerror.RewriteEvent(payload, eventName, publicerror.Anthropic); changed {
+					line = "data: " + string(public)
+				}
 			}
 
 			// 记录首 token 时间

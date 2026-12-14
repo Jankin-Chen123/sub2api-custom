@@ -33,7 +33,7 @@ func TestNormalizeCodexPageContextFirstMessage(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	require.False(t, h.validateFunctionCallOutputRequest(c, body, zap.NewNop()))
 	require.Equal(t, 400, w.Code)
-	require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+	require.Contains(t, w.Body.String(), "请为 function_call_output 提供 call_id。")
 
 	got, changed := normalizeCodexUntrustedContext(body)
 	require.True(t, changed)
@@ -64,7 +64,7 @@ func TestNormalizeCodexTerminalInfoIssue8991(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	require.False(t, h.validateFunctionCallOutputRequest(c, body, zap.NewNop()))
 	require.Equal(t, 400, w.Code)
-	require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+	require.Contains(t, w.Body.String(), "请为 function_call_output 提供 call_id。")
 
 	got, changed := normalizeCodexUntrustedContext(body)
 	require.True(t, changed)
@@ -136,7 +136,7 @@ func TestNormalizeCodexTerminalInfoPreservesUnrelatedResults(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	require.False(t, h.validateFunctionCallOutputRequest(c, got, zap.NewNop()))
 	require.Equal(t, 400, w.Code)
-	require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+	require.Contains(t, w.Body.String(), "请为 function_call_output 提供 call_id。")
 }
 
 func TestNormalizeCodexAgentContextUnknownNames(t *testing.T) {
@@ -157,7 +157,7 @@ func TestNormalizeCodexAgentContextUnknownNames(t *testing.T) {
 	c, _ := gin.CreateTestContext(w)
 	require.False(t, h.validateFunctionCallOutputRequest(c, body, zap.NewNop()))
 	require.Equal(t, 400, w.Code)
-	require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+	require.Contains(t, w.Body.String(), "请为 function_call_output 提供 call_id。")
 
 	got, changed := normalizeCodexUntrustedContext(body)
 	require.True(t, changed)
@@ -217,7 +217,7 @@ func TestNormalizeCodexAgentContextKeepsToolOutputsRejected(t *testing.T) {
 			c, _ := gin.CreateTestContext(w)
 			require.False(t, h.validateFunctionCallOutputRequest(c, body, zap.NewNop()))
 			require.Equal(t, 400, w.Code)
-			require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+			require.Contains(t, w.Body.String(), "请为 function_call_output 提供 call_id。")
 		})
 	}
 }
@@ -251,7 +251,7 @@ func TestNormalizeCodexAdditionalUntrustedContext(t *testing.T) {
 			c, _ := gin.CreateTestContext(w)
 			require.False(t, h.validateFunctionCallOutputRequest(c, body, zap.NewNop()))
 			require.Equal(t, 400, w.Code)
-			require.Contains(t, w.Body.String(), "function_call_output requires call_id")
+			require.Contains(t, w.Body.String(), "请为 function_call_output 提供 call_id。")
 
 			got, changed := normalizeCodexUntrustedContext(body)
 			require.True(t, changed)

@@ -20,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai_compat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/platform/liveattestation"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/cespare/xxhash/v2"
@@ -312,6 +313,7 @@ type OpenAIForwardResult struct {
 	wsReplayOutputsComplete      bool
 	wsAccountFailoverReplayInput []json.RawMessage
 	codexImageDeliveryCleanup    func(bool)
+	adaptiveStreamTiming         *adaptiveSchedulerAttempt
 }
 
 // SucceededForScheduling reports whether this result is an upstream success
@@ -987,12 +989,7 @@ func (s *OpenAIGatewayService) writeOpenAIWSFallbackErrorResponse(c *gin.Context
 			Message:            upstreamMessage,
 		})
 	}
-	c.JSON(statusCode, gin.H{
-		"error": gin.H{
-			"type":    errType,
-			"message": clientMessage,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(statusCode, errType, "", clientMessage))
 	return true
 }
 

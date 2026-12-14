@@ -136,7 +136,7 @@ func TestOpenAIResponsesWebSocket_SubsequentTurnDuplicateModelKeysRejected(t *te
 				group:                   wsAllowlistGroup(true, "gpt-5.4"),
 				ingressMode:             mode,
 				secondTurnCloseExpected: true,
-				closeReason:             `declares field "model" more than once`,
+				closeReason:             "请求字段 model 重复声明，请移除重复字段。",
 			})
 		})
 	}
@@ -149,7 +149,7 @@ func TestOpenAIResponsesWebSocket_DuplicateIdenticalModelKeysRejected(t *testing
 		firstPayload:            `{"type":"response.create","model":"gpt-5.4","model":"gpt-5.4","stream":false}`,
 		group:                   wsAllowlistGroup(true, "gpt-5.4"),
 		firstFrameCloseExpected: true,
-		closeReason:             `declares field "model" more than once`,
+		closeReason:             "请求字段 model 重复声明，请移除重复字段。",
 	})
 }
 

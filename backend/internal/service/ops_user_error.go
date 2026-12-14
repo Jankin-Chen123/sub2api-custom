@@ -1,6 +1,11 @@
 package service
 
-import "time"
+import (
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
+	"github.com/google/uuid"
+)
 
 // UserErrorRequest 是面向终端用户的"错误请求"精简脱敏视图（白名单）。
 // 严禁包含 account / api_key_prefix / upstream_endpoint / user_email 等
@@ -9,7 +14,7 @@ import "time"
 // client_ip / user_agent / group_name / request_type / stream 均为该用户
 // 自己请求的属性，经产品决策（2026-07-03）开放，
 // 与用量明细已向用户展示自身 ip_address/user_agent/分组/类型 的口径对齐；
-// error_body 仅在详情接口（GetUserErrorRequestDetail）按归属校验后返回。
+// 网关生成的 request_id 可用于向支持人员定位同一条请求。
 type UserErrorRequest struct {
 	ID              int64     `json:"id"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -17,7 +22,7 @@ type UserErrorRequest struct {
 	InboundEndpoint string    `json:"inbound_endpoint"`
 	StatusCode      int       `json:"status_code"`
 	Category        string    `json:"category"`
-	Platform        string    `json:"platform"`
+	RequestID       string    `json:"request_id,omitempty"`
 	Message         string    `json:"message"`
 	KeyName         string    `json:"key_name"`
 	KeyDeleted      bool      `json:"key_deleted"`
@@ -45,7 +50,7 @@ func MapUserErrorCategory(phase, errType string) string {
 	case "routing":
 		return "service_unavailable"
 	case "account_auth", "upstream", "network":
-		return "upstream"
+		return "service_error"
 	case "internal":
 		return "internal"
 	case "request":
@@ -72,7 +77,7 @@ func CategoryToFilter(category string) (phases []string, errorTypes []string) {
 		return []string{"auth"}, nil
 	case "service_unavailable":
 		return []string{"routing"}, nil
-	case "upstream":
+	case "service_error", "upstream":
 		return []string{"account_auth", "upstream", "network"}, nil
 	case "internal":
 		return []string{"internal"}, nil
@@ -94,9 +99,14 @@ func ToUserErrorRequest(e *OpsErrorLog) *UserErrorRequest {
 	if e == nil {
 		return nil
 	}
-	model := e.RequestedModel
-	if model == "" {
-		model = e.Model
+	requestID := ""
+	if id, err := uuid.Parse(e.ClientRequestID); err == nil && id != uuid.Nil {
+		requestID = id.String()
+	}
+	category := MapUserErrorCategory(e.Phase, e.Type)
+	message := publicerror.Local(e.StatusCode, e.Type, "", e.Message).Message
+	if category == "service_error" || category == "service_unavailable" {
+		message = publicerror.Upstream(e.StatusCode, nil).Message
 	}
 	clientIP := ""
 	if e.ClientIP != nil {
@@ -105,12 +115,12 @@ func ToUserErrorRequest(e *OpsErrorLog) *UserErrorRequest {
 	return &UserErrorRequest{
 		ID:              e.ID,
 		CreatedAt:       e.CreatedAt,
-		Model:           model,
+		Model:           e.RequestedModel,
 		InboundEndpoint: e.InboundEndpoint,
 		StatusCode:      e.StatusCode,
-		Category:        MapUserErrorCategory(e.Phase, e.Type),
-		Platform:        e.Platform,
-		Message:         e.Message,
+		Category:        category,
+		RequestID:       requestID,
+		Message:         message,
 		KeyName:         e.APIKeyName,
 		KeyDeleted:      e.APIKeyDeleted,
 		ClientIP:        clientIP,
@@ -121,13 +131,9 @@ func ToUserErrorRequest(e *OpsErrorLog) *UserErrorRequest {
 	}
 }
 
-// UserErrorRequestDetail 是错误请求详情的脱敏视图(点击单行查看)。
-// 在 UserErrorRequest 基础上额外暴露 error_body(上游错误响应正文)与 upstream_status_code;
-// 仍严禁任何内部/敏感字段。
+// UserErrorRequestDetail is the same public allowlist after the ownership check.
 type UserErrorRequestDetail struct {
 	UserErrorRequest
-	ErrorBody          string `json:"error_body"`
-	UpstreamStatusCode *int   `json:"upstream_status_code,omitempty"`
 }
 
 // ToUserErrorRequestDetail 把内部 OpsErrorLogDetail 裁剪为用户安全详情视图。
@@ -135,10 +141,5 @@ func ToUserErrorRequestDetail(e *OpsErrorLogDetail) *UserErrorRequestDetail {
 	if e == nil {
 		return nil
 	}
-	base := ToUserErrorRequest(&e.OpsErrorLog)
-	return &UserErrorRequestDetail{
-		UserErrorRequest:   *base,
-		ErrorBody:          e.ErrorBody,
-		UpstreamStatusCode: e.UpstreamStatusCode,
-	}
+	return &UserErrorRequestDetail{UserErrorRequest: *ToUserErrorRequest(&e.OpsErrorLog)}
 }

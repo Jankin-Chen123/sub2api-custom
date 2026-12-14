@@ -36,8 +36,8 @@ func TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute(t *testi
 	for _, chain := range []string{
 		`gateway.Use(rejectConflictingFields)` + "\n\t" + `gateway.Use(compositeTarget)`,
 		`gemini.Use(rejectConflictingFields)` + "\n\t" + `gemini.Use(compositeGeminiTarget)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)`,
+		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroup, handler)`,
+		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroup)`,
 	} {
 		require.Contains(t, source, chain)
 	}
@@ -86,7 +86,7 @@ func TestGatewayRoutesRejectConflictingFieldsCoversGatewayRoutes(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusBadRequest, w.Code, "POST %s should be rejected, got body: %s", tc.path, w.Body.String())
-		require.Contains(t, w.Body.String(), "more than once", "POST %s", tc.path)
+		require.Contains(t, w.Body.String(), "重复", "POST %s", tc.path)
 	}
 }
 
@@ -105,11 +105,11 @@ func TestGatewayRoutesRejectConflictingFieldsKeepsAllowlistResponse(t *testing.T
 
 	blocked := send(`{"model":"gpt-5.4","input":"hi","model":"gpt-4.1"}`)
 	require.Equal(t, http.StatusNotFound, blocked.Code, blocked.Body.String())
-	require.Contains(t, blocked.Body.String(), "not available for this group")
+	require.Contains(t, blocked.Body.String(), "所选模型当前不可用")
 
 	bothAllowed := send(`{"model":"gpt-5.4-nano","input":"hi","model":"gpt-5.4"}`)
 	require.Equal(t, http.StatusBadRequest, bothAllowed.Code, bothAllowed.Body.String())
-	require.Contains(t, bothAllowed.Body.String(), "more than once")
+	require.Contains(t, bothAllowed.Body.String(), "重复")
 }
 
 // 取值相同的重复字段同样拒绝：网关的 sjson 改写只改首个，改写后两者就会分叉。
@@ -139,11 +139,11 @@ func TestGatewayRoutesMultipartLabelDoesNotBypassChecks(t *testing.T) {
 	for _, contentType := range []string{"multipart/form-data", "multipart/form-data; boundary=zzz"} {
 		w := send(allowlistGroup(service.PlatformAnthropic, false), contentType, `{"model":"claude-3-5-haiku-20241022","messages":[],"model":"claude-opus-4-8"}`)
 		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), "more than once")
+		require.Contains(t, w.Body.String(), "重复")
 
 		w = send(allowlistGroup(service.PlatformAnthropic, true, "claude-3-5-haiku-20241022"), contentType, `{"model":"claude-opus-4-8","messages":[]}`)
 		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
-		require.Contains(t, w.Body.String(), "not available for this group")
+		require.Contains(t, w.Body.String(), "所选模型当前不可用")
 	}
 }
 
@@ -155,7 +155,7 @@ func TestGatewayRoutesBOMDoesNotBypassAllowlist(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
-	require.Contains(t, w.Body.String(), "not available for this group")
+	require.Contains(t, w.Body.String(), "所选模型当前不可用")
 }
 
 // 回归：纯文本入口的上限必须在分组中间件读体之前生效，否则中间件会先按通用
@@ -178,10 +178,15 @@ func TestGatewayRoutesTextBodyLimitAppliesBeforeGroupMiddleware(t *testing.T) {
 	for _, path := range []string{"/v1/embeddings", "/v1/alpha/search", "/v1/systemone", "/backend-api/codex/alpha/search", "/embeddings", "/alpha/search"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Client-Request-ID", "untrusted-error-marker")
+		req.Header.Set("X-Request-ID", "untrusted-error-marker")
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		require.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "POST %s: %s", path, w.Body.String())
-		require.Contains(t, w.Body.String(), "limit is 256B", "POST %s", path)
+		require.Contains(t, w.Body.String(), "大小上限为 256 B", "POST %s", path)
+		require.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, w.Header().Get("X-Client-Request-ID"))
+		require.Equal(t, w.Header().Get("X-Client-Request-ID"), w.Header().Get("X-Request-ID"))
+		require.NotContains(t, w.Body.String(), "untrusted-error-marker")
 	}
 }
 
@@ -230,9 +235,9 @@ func TestGatewayRoutesMultipartJSONPreambleDoesNotBypassChecks(t *testing.T) {
 
 	blocked := send(allowlistGroup(service.PlatformOpenAI, true, "gpt-image-1-mini"), "{}\r\n"+part("model", "gpt-image-2")+part("prompt", "cat")+"--B--\r\n")
 	require.Equal(t, http.StatusNotFound, blocked.Code, blocked.Body.String())
-	require.Contains(t, blocked.Body.String(), "gpt-image-2")
+	require.Contains(t, blocked.Body.String(), "所选模型当前不可用")
 
 	repeated := send(allowlistGroup(service.PlatformOpenAI, false), "{}\r\n"+part("model", "gpt-image-2")+part("n", "8")+part("n", "1")+"--B--\r\n")
 	require.Equal(t, http.StatusBadRequest, repeated.Code, repeated.Body.String())
-	require.Contains(t, repeated.Body.String(), `\"n\"`)
+	require.Contains(t, repeated.Body.String(), `"param":"n"`)
 }

@@ -75,10 +75,10 @@ func TestOpenAIResponsesWebSocket_CompositeRouteRejections(t *testing.T) {
 		repoErr                                 error
 		status                                  coderws.StatusCode
 	}{
-		{name: "disallowed platform", platform: service.PlatformAnthropic, endpoint: "responses", model: "public-alias", reason: "only supports OpenAI-compatible"},
-		{name: "wrong endpoint", platform: service.PlatformOpenAI, endpoint: "messages", model: "public-alias", reason: "only supports OpenAI-compatible"},
-		{name: "unknown alias", platform: service.PlatformOpenAI, endpoint: "responses", model: "unknown-alias", reason: "only supports OpenAI-compatible"},
-		{name: "resolver error", model: "gpt-5.4", repoErr: errors.New("database unavailable"), reason: "Failed to resolve composite model route", status: coderws.StatusInternalError},
+		{name: "disallowed platform", platform: service.PlatformAnthropic, endpoint: "responses", model: "public-alias", reason: "此模型不支持 Responses WebSocket，请更换模型。"},
+		{name: "wrong endpoint", platform: service.PlatformOpenAI, endpoint: "messages", model: "public-alias", reason: "此模型不支持 Responses WebSocket，请更换模型。"},
+		{name: "unknown alias", platform: service.PlatformOpenAI, endpoint: "responses", model: "unknown-alias", reason: "此模型不支持 Responses WebSocket，请更换模型。"},
+		{name: "resolver error", model: "gpt-5.4", repoErr: errors.New("database unavailable"), reason: "服务暂时不可用，请稍后重试。", status: coderws.StatusInternalError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resolver := compositeWSResolver(tc.platform, tc.endpoint, "gpt-5.4")
@@ -108,7 +108,7 @@ func TestOpenAIResponsesWebSocket_CompositeModelSwitchRequiresReconnect(t *testi
 					firstPayload:  `{"type":"response.create","model":"public-alias"}`,
 					secondPayload: `{"type":"response.create","model":"` + model + `"}`, group: compositeWSGroup(), ingressMode: mode,
 					compositeResolver:       compositeWSResolver(service.PlatformOpenAI, "responses", "gpt-5.4"),
-					secondTurnCloseExpected: true, closeReason: "model switch requires reconnect",
+					secondTurnCloseExpected: true, closeReason: "切换模型前，请重新建立 WebSocket 连接。",
 				})
 			})
 		}
@@ -154,6 +154,6 @@ func TestOpenAIResponsesWebSocket_CompositeSessionModelSwitchRequiresReconnect(t
 		midPayload:    `{"type":"session.update","session":{"model":"grok-4.3"}}`,
 		secondPayload: `{"type":"response.create"}`, group: compositeWSGroup(),
 		compositeResolver:       compositeWSResolver(service.PlatformOpenAI, "responses", "gpt-5.4"),
-		secondTurnCloseExpected: true, closeReason: "model switch requires reconnect",
+		secondTurnCloseExpected: true, closeReason: "切换模型前，请重新建立 WebSocket 连接。",
 	})
 }

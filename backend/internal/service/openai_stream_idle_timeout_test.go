@@ -75,7 +75,8 @@ func TestRelayStallsIdleFailoverBoundary(t *testing.T) {
 			if output {
 				require.False(t, errors.As(err, &failover), "partial output must not be replayed")
 				require.Contains(t, rec.Body.String(), "hello")
-				require.Contains(t, rec.Body.String(), "stream_timeout")
+				require.Contains(t, rec.Body.String(), "响应流等待超时，请稍后重试。")
+				require.Contains(t, rec.Body.String(), `"code":"stream_timeout"`)
 			} else {
 				require.ErrorAs(t, err, &failover)
 				require.True(t, failover.SafeToFailoverAfterWrite, "idle failover must share the one-switch first-output budget")

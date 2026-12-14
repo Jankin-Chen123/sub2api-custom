@@ -9,6 +9,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -54,8 +55,7 @@ func RegisterGatewayRoutes(
 	compositeGeminiTarget := compositeGeminiTargetPlatformMiddleware(compositeResolver)
 
 	// 未分组 Key 拦截中间件（按协议格式区分错误响应）
-	requireGroupAnthropic := middleware.RequireGroupAssignment(settingService, middleware.AnthropicErrorWriter)
-	requireGroupGoogle := middleware.RequireGroupAssignment(settingService, middleware.GoogleErrorWriter)
+	requireGroup := middleware.RequireGroupAssignment(settingService, middleware.GatewayProtocolErrorWriter)
 
 	// 分组级模型白名单准入：在 apiKeyAuth 之后、compositeTarget 之前，
 	// 保证校验发生在合成路由改写与调度之前，且只看客户端书写的模型名。
@@ -98,12 +98,7 @@ func RegisterGatewayRoutes(
 			h.OpenAIGateway.GrokImages(c)
 		default:
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			c.JSON(http.StatusNotFound, gin.H{
-				"error": gin.H{
-					"type":    "not_found_error",
-					"message": "Images API is not supported for this platform",
-				},
-			})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Images API is not supported for this platform"))
 		}
 	}
 	asyncImagesHandler := func(c *gin.Context) {
@@ -122,7 +117,7 @@ func RegisterGatewayRoutes(
 	}
 	imageTaskContentHandler := func(c *gin.Context) {
 		if h.DedicatedImage == nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "image_task_not_found", "message": "image task result not found"}})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "image_task_not_found", "", "image task result not found"))
 			return
 		}
 		h.DedicatedImage.Content(c)
@@ -136,12 +131,7 @@ func RegisterGatewayRoutes(
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": gin.H{
-				"type":    "not_found_error",
-				"message": "Videos API is not supported for this platform",
-			},
-		})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Videos API is not supported for this platform"))
 	}
 	videoStatusHandler := func(c *gin.Context) {
 		// Video status requests do not carry a model, so composite groups cannot
@@ -152,12 +142,7 @@ func RegisterGatewayRoutes(
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": gin.H{
-				"type":    "not_found_error",
-				"message": "Videos API is not supported for this platform",
-			},
-		})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Videos API is not supported for this platform"))
 	}
 	videoContentHandler := func(c *gin.Context) {
 		// Video content requests do not carry a model, so composite groups cannot
@@ -168,12 +153,7 @@ func RegisterGatewayRoutes(
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		c.JSON(http.StatusNotFound, gin.H{
-			"error": gin.H{
-				"type":    "not_found_error",
-				"message": "Videos API is not supported for this platform",
-			},
-		})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Videos API is not supported for this platform"))
 	}
 	videoEditHandler := func(c *gin.Context) {
 		if getGroupPlatform(c) == service.PlatformGrok {
@@ -181,7 +161,7 @@ func RegisterGatewayRoutes(
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Videos API is not supported for this platform"}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Videos API is not supported for this platform"))
 	}
 	videoExtensionHandler := func(c *gin.Context) {
 		if getGroupPlatform(c) == service.PlatformGrok {
@@ -189,7 +169,7 @@ func RegisterGatewayRoutes(
 			return
 		}
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Videos API is not supported for this platform"}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Videos API is not supported for this platform"))
 	}
 	// /responses/*subpath 的子路径会被转发到上游同名端点之后，因此在入口就拒掉
 	// 不可转发的子路径，不让它进入调度与转发流程。可转发的判定见
@@ -198,12 +178,8 @@ func RegisterGatewayRoutes(
 		return func(c *gin.Context) {
 			if !service.IsForwardableOpenAIResponsesRequestPath(c) {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalPolicyDenied)
-				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
-					"error": gin.H{
-						"type":    "not_found_error",
-						"message": "Unsupported responses subpath",
-					},
-				})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Unsupported responses subpath"))
+				c.Abort()
 				return
 			}
 			if service.IsOpenAIResponsesInputTokensRequestPath(c) {
@@ -212,12 +188,8 @@ func RegisterGatewayRoutes(
 					return
 				}
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.AbortWithStatusJSON(http.StatusNotFound, gin.H{
-					"error": gin.H{
-						"type":    "not_found_error",
-						"message": "Responses input_tokens is not supported for this platform",
-					},
-				})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Responses input_tokens is not supported for this platform"))
+				c.Abort()
 				return
 			}
 			next(c)
@@ -226,8 +198,8 @@ func RegisterGatewayRoutes(
 
 	// API网关（Claude API兼容）
 	gateway := r.Group("/v1")
-	gateway.Use(groupBodyLimit)
 	gateway.Use(clientRequestID)
+	gateway.Use(groupBodyLimit)
 	gateway.Use(opsErrorLogger)
 	gateway.Use(endpointNorm)
 	gateway.Use(gin.HandlerFunc(apiKeyAuth))
@@ -235,7 +207,7 @@ func RegisterGatewayRoutes(
 	gateway.Use(groupModelAllowlist)
 	gateway.Use(rejectConflictingFields)
 	gateway.Use(compositeTarget)
-	gateway.Use(requireGroupAnthropic)
+	gateway.Use(requireGroup)
 	{
 		// /v1/messages: auto-route based on group platform
 		gateway.POST("/messages", func(c *gin.Context) {
@@ -274,12 +246,7 @@ func RegisterGatewayRoutes(
 		gateway.POST("/embeddings", func(c *gin.Context) {
 			if !isOpenAIOnlyEndpointGatewayPlatform(c) {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.JSON(http.StatusNotFound, gin.H{
-					"error": gin.H{
-						"type":    "not_found_error",
-						"message": "Embeddings API is not supported for this platform",
-					},
-				})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Embeddings API is not supported for this platform"))
 				return
 			}
 			h.OpenAIGateway.Embeddings(c)
@@ -321,7 +288,7 @@ func RegisterGatewayRoutes(
 			return func(c *gin.Context) {
 				if getGroupPlatform(c) != service.PlatformGrok {
 					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-					c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Voice API is not supported for this platform"}})
+					publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Voice API is not supported for this platform"))
 					return
 				}
 				h.OpenAIGateway.GrokVoice(c, endpoint)
@@ -333,7 +300,7 @@ func RegisterGatewayRoutes(
 		customVoicePathHandler := func(c *gin.Context) {
 			if getGroupPlatform(c) != service.PlatformGrok {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Voice API is not supported for this platform"}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Voice API is not supported for this platform"))
 				return
 			}
 			h.OpenAIGateway.GrokVoice(c, grokCustomVoiceEndpoint(c))
@@ -346,7 +313,7 @@ func RegisterGatewayRoutes(
 		gateway.GET("/realtime", func(c *gin.Context) {
 			if getGroupPlatform(c) != service.PlatformGrok {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Realtime API is not supported for this platform"}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Realtime API is not supported for this platform"))
 				return
 			}
 			h.OpenAIGateway.GrokRealtime(c)
@@ -354,7 +321,7 @@ func RegisterGatewayRoutes(
 		gateway.POST("/web_search", func(c *gin.Context) {
 			if getGroupPlatform(c) != service.PlatformGrok {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Web Search API is not supported for this platform"}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Web Search API is not supported for this platform"))
 				return
 			}
 			h.Gateway.WebSearch(c)
@@ -362,7 +329,7 @@ func RegisterGatewayRoutes(
 		gateway.POST("/x_search", func(c *gin.Context) {
 			if getGroupPlatform(c) != service.PlatformGrok {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "X Search API is not supported for this platform"}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "X Search API is not supported for this platform"))
 				return
 			}
 			h.Gateway.XSearch(c)
@@ -371,15 +338,15 @@ func RegisterGatewayRoutes(
 
 	// Gemini 原生 API 兼容层（Gemini SDK/CLI 直连）
 	gemini := r.Group("/v1beta")
-	gemini.Use(bodyLimit)
 	gemini.Use(clientRequestID)
+	gemini.Use(bodyLimit)
 	gemini.Use(opsErrorLogger)
 	gemini.Use(endpointNorm)
 	gemini.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
 	gemini.Use(groupModelAllowlist)
 	gemini.Use(rejectConflictingFields)
 	gemini.Use(compositeGeminiTarget)
-	gemini.Use(requireGroupGoogle)
+	gemini.Use(requireGroup)
 	{
 		gemini.GET("/models", h.Gateway.GeminiV1BetaListModels)
 		gemini.GET("/models/:model", h.Gateway.GeminiV1BetaGetModel)
@@ -400,7 +367,7 @@ func RegisterGatewayRoutes(
 	// 根路径别名共用中间件链：白名单准入在 apiKeyAuth 之后、compositeTarget
 	// 之前，避免逐条路由手工维护链导致漏挂。
 	rootRoute := func(method, path string, limit gin.HandlerFunc, handler gin.HandlerFunc) {
-		r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)
+		r.Handle(method, path, clientRequestID, limit, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroup, handler)
 	}
 	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
 		rootRoute(http.MethodPost, prefix+"/contents/generations/tasks", bodyLimit, h.OpenAIGateway.SeedanceTasks)
@@ -417,7 +384,7 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodGet, "/models/:model", bodyLimit, h.Gateway.Models)
 	rootRoute(http.MethodPost, "/messages/count_tokens", bodyLimit, countTokensHandler)
 	codexDirect := r.Group("/backend-api/codex")
-	codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)
+	codexDirect.Use(clientRequestID, groupBodyLimit, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroup)
 	{
 		codexDirect.POST("/realtime/calls", h.OpenAIGateway.Live)
 		codexDirect.GET("/:call_id", h.OpenAIGateway.LiveSideband)
@@ -436,12 +403,7 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodPost, "/embeddings", textBodyLimit, func(c *gin.Context) {
 		if !isOpenAIOnlyEndpointGatewayPlatform(c) {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			c.JSON(http.StatusNotFound, gin.H{
-				"error": gin.H{
-					"type":    "not_found_error",
-					"message": "Embeddings API is not supported for this platform",
-				},
-			})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Embeddings API is not supported for this platform"))
 			return
 		}
 		h.OpenAIGateway.Embeddings(c)
@@ -469,7 +431,7 @@ func RegisterGatewayRoutes(
 		return func(c *gin.Context) {
 			if getGroupPlatform(c) != service.PlatformGrok {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-				c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Voice API is not supported for this platform"}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Voice API is not supported for this platform"))
 				return
 			}
 			h.OpenAIGateway.GrokVoice(c, endpoint)
@@ -481,7 +443,7 @@ func RegisterGatewayRoutes(
 	rootCustomVoicePathHandler := func(c *gin.Context) {
 		if getGroupPlatform(c) != service.PlatformGrok {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Voice API is not supported for this platform"}})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Voice API is not supported for this platform"))
 			return
 		}
 		h.OpenAIGateway.GrokVoice(c, grokCustomVoiceEndpoint(c))
@@ -494,7 +456,7 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodGet, "/realtime", bodyLimit, func(c *gin.Context) {
 		if getGroupPlatform(c) != service.PlatformGrok {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Realtime API is not supported for this platform"}})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Realtime API is not supported for this platform"))
 			return
 		}
 		h.OpenAIGateway.GrokRealtime(c)
@@ -502,7 +464,7 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodPost, "/web_search", bodyLimit, func(c *gin.Context) {
 		if getGroupPlatform(c) != service.PlatformGrok {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "Web Search API is not supported for this platform"}})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "Web Search API is not supported for this platform"))
 			return
 		}
 		h.Gateway.WebSearch(c)
@@ -510,26 +472,26 @@ func RegisterGatewayRoutes(
 	rootRoute(http.MethodPost, "/x_search", bodyLimit, func(c *gin.Context) {
 		if getGroupPlatform(c) != service.PlatformGrok {
 			service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalFeatureGate)
-			c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"type": "not_found_error", "message": "X Search API is not supported for this platform"}})
+			publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusNotFound, "not_found_error", "", "X Search API is not supported for this platform"))
 			return
 		}
 		h.Gateway.XSearch(c)
 	})
 
 	// Antigravity 模型列表
-	r.GET("/antigravity/models", gin.HandlerFunc(apiKeyAuth), requireGroupAnthropic, h.Gateway.AntigravityModels)
+	r.GET("/antigravity/models", gin.HandlerFunc(apiKeyAuth), requireGroup, h.Gateway.AntigravityModels)
 
 	// Antigravity 专用路由（仅使用 antigravity 账户，不混合调度）
 	antigravityV1 := r.Group("/antigravity/v1")
-	antigravityV1.Use(bodyLimit)
 	antigravityV1.Use(clientRequestID)
+	antigravityV1.Use(bodyLimit)
 	antigravityV1.Use(opsErrorLogger)
 	antigravityV1.Use(endpointNorm)
 	antigravityV1.Use(middleware.ForcePlatform(service.PlatformAntigravity))
 	antigravityV1.Use(gin.HandlerFunc(apiKeyAuth))
 	antigravityV1.Use(groupModelAllowlist)
 	antigravityV1.Use(rejectConflictingFields)
-	antigravityV1.Use(requireGroupAnthropic)
+	antigravityV1.Use(requireGroup)
 	{
 		antigravityV1.POST("/messages", h.Gateway.Messages)
 		antigravityV1.POST("/messages/count_tokens", h.Gateway.CountTokens)
@@ -538,15 +500,15 @@ func RegisterGatewayRoutes(
 	}
 
 	antigravityV1Beta := r.Group("/antigravity/v1beta")
-	antigravityV1Beta.Use(bodyLimit)
 	antigravityV1Beta.Use(clientRequestID)
+	antigravityV1Beta.Use(bodyLimit)
 	antigravityV1Beta.Use(opsErrorLogger)
 	antigravityV1Beta.Use(endpointNorm)
 	antigravityV1Beta.Use(middleware.ForcePlatform(service.PlatformAntigravity))
 	antigravityV1Beta.Use(middleware.APIKeyAuthWithSubscriptionGoogle(apiKeyService, subscriptionService, cfg))
 	antigravityV1Beta.Use(groupModelAllowlist)
 	antigravityV1Beta.Use(rejectConflictingFields)
-	antigravityV1Beta.Use(requireGroupGoogle)
+	antigravityV1Beta.Use(requireGroup)
 	{
 		antigravityV1Beta.GET("/models", h.Gateway.GeminiV1BetaListModels)
 		antigravityV1Beta.GET("/models/:model", h.Gateway.GeminiV1BetaGetModel)
@@ -606,11 +568,7 @@ func compositePoolCandidatePlatforms(c *gin.Context) ([]string, bool) {
 // 其余 OpenAI 端点沿用 {"error":{...}}，随后 Abort。
 func writeCompositeRouteAdmissionError(c *gin.Context, status int, message string) {
 	service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
-	envelope := gin.H{"error": gin.H{"type": "invalid_request_error", "message": message}}
-	if c.Request != nil && c.Request.URL != nil && strings.Contains(c.Request.URL.Path, "/messages") {
-		envelope = gin.H{"type": "error", "error": gin.H{"type": "invalid_request_error", "message": message}}
-	}
-	c.JSON(status, envelope)
+	publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(status, "invalid_request_error", "", message))
 	c.Abort()
 }
 
@@ -714,7 +672,7 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 		if model != "" {
 			decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, compositeRouteEndpointForPath(c.Request.URL.Path))
 			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
+				publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(http.StatusInternalServerError, "", "", ""))
 				c.Abort()
 				return
 			}
@@ -723,7 +681,7 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 			// OAuth 凭据被送进不匹配的协议管线（如 ChatGPT token 发往 Anthropic）。
 			if decision.OAuthAmbiguous() {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
-				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": decision.AmbiguousMessage()}})
+				writeCompositeRouteAdmissionError(c, http.StatusBadRequest, decision.AmbiguousMessage())
 				return
 			}
 			if !decision.Matched {
@@ -789,7 +747,7 @@ func compositeGeminiTargetPlatformMiddleware(resolver *service.CompositeRouteRes
 			if model != "" {
 				decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, service.CompositeRouteEndpointGemini)
 				if err != nil {
-					c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
+					publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(http.StatusInternalServerError, "", "", ""))
 					c.Abort()
 					return
 				}

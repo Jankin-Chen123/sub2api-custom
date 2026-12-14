@@ -42,7 +42,7 @@ func TestConversationStatelessFieldError400BodyStaysClean(t *testing.T) {
 
 	raw := rec.Body.String()
 	require.Equal(t, "invalid_request_error", gjson.Get(raw, "error.type").String())
-	require.Contains(t, raw, "conversation is not supported")
+	require.Contains(t, raw, "请移除 conversation，设置 store=false 并发送完整输入。")
 
 	// body 洁净度（核心验收断言）：服务层写出的 400 不得被追加任何 SSE 帧。
 	require.NotContains(t, raw, "response.failed", "400 JSON body 不得被追加 response.failed SSE 帧")

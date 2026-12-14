@@ -12,6 +12,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -442,7 +443,7 @@ func (s *AntigravityGatewayService) consumeAntigravityCompatResponse(
 
 	requestID := resp.Header.Get("x-request-id")
 	if requestID != "" {
-		c.Header("x-request-id", requestID)
+		c.Header("x-request-id", publicerror.RequestID(c, requestID))
 	}
 	streamResult, err := s.consumeAntigravityCompatSuccess(c, call, resp)
 	if err != nil {
@@ -565,14 +566,7 @@ func (s *AntigravityGatewayService) writeAntigravityCompatError(
 	message string,
 ) error {
 	MarkResponseCommitted(c)
-	c.JSON(status, gin.H{
-		"error": gin.H{
-			"message": message,
-			"type":    errType,
-			"param":   nil,
-			"code":    nil,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errType, "", message))
 	return errors.New(message)
 }
 

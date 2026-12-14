@@ -2442,7 +2442,9 @@ func (s *RateLimitService) GetTempUnschedStatus(ctx context.Context, accountID i
 		}
 	}
 
-	if s.tempUnschedCache != nil {
+	// Provider credential edits clear these DB-backed pauses immediately.
+	// Only their scheduler snapshot is cached so the admin status stays current.
+	if s.tempUnschedCache != nil && !isGatewayAccountCooldown(account.TempUnschedulableReason) {
 		if err := s.tempUnschedCache.SetTempUnsched(ctx, accountID, state); err != nil {
 			slog.Warn("temp_unsched_cache_set_failed", "account_id", accountID, "error", err)
 		}

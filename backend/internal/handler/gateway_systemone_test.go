@@ -39,7 +39,7 @@ func TestSystemOneRejectsNonTypeSafeGroupBeforeScheduling(t *testing.T) {
 
 	(&GatewayHandler{cfg: &config.Config{Gateway: config.GatewayConfig{MaxBodySize: 1 << 20}}}).SystemOne(c)
 	require.Equal(t, http.StatusNotFound, recorder.Code)
-	require.Contains(t, recorder.Body.String(), "only available for TypeSafe")
+	require.Contains(t, recorder.Body.String(), "找不到请求的资源或接口，请检查路径和资源 ID。")
 }
 
 func newTypeSafeGroupContext(t *testing.T, path, body, groupPlatform string) (*gin.Context, *httptest.ResponseRecorder) {
@@ -103,7 +103,7 @@ func TestTypeSafeGroupsRejectNonSystemOneProtocolsBeforeScheduling(t *testing.T)
 			c, recorder := newTypeSafeGroupContext(t, tc.path, tc.body, service.PlatformTypeSafe)
 			tc.handler(c)
 			require.Equal(t, http.StatusNotFound, recorder.Code, recorder.Body.String())
-			require.Contains(t, recorder.Body.String(), systemOneOnlyPlatformMessage)
+			require.Contains(t, recorder.Body.String(), "找不到请求的资源或接口，请检查路径和资源 ID。")
 		})
 	}
 }

@@ -96,6 +96,26 @@ func (r *settingRepository) ReplaceExistingAdminAPIKey(ctx context.Context, valu
 	return n == 1, nil
 }
 
+// CompareAndSwapAdaptiveSchedulerConfig serializes changes from multiple app instances.
+func (r *settingRepository) CompareAndSwapAdaptiveSchedulerConfig(ctx context.Context, previous *string, next string) (bool, error) {
+	now := time.Now()
+	if previous == nil {
+		result, err := r.client.ExecContext(ctx, `
+			INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, $3)
+			ON CONFLICT (key) DO NOTHING`, service.SettingKeyAdaptiveScheduler, next, now)
+		if err != nil {
+			return false, err
+		}
+		n, err := result.RowsAffected()
+		return n == 1, err
+	}
+
+	n, err := r.client.Setting.Update().
+		Where(setting.KeyEQ(service.SettingKeyAdaptiveScheduler), setting.ValueEQ(*previous)).
+		SetValue(next).SetUpdatedAt(now).Save(ctx)
+	return n == 1, err
+}
+
 func (r *settingRepository) GetMultiple(ctx context.Context, keys []string) (map[string]string, error) {
 	if len(keys) == 0 {
 		return map[string]string{}, nil

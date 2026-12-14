@@ -64,7 +64,7 @@ func TestCompositePoolResponsesRejectsWhenOnlyGeminiCandidatesRemain(t *testing.
 	h.handler.Responses(c)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
-	require.Contains(t, rec.Body.String(), "/v1/responses")
+	require.Contains(t, rec.Body.String(), "所选模型当前不可用，请查看可用模型列表后重试。")
 	requireNoAnthropicUpstreamCall(t, h)
 }
 

@@ -150,7 +150,11 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 			}
 			if supported {
 				diag.HasModelSupport = true
-				if remaining := accountCooldownRemaining(ctx, &accounts[i], requestedModel); remaining > 0 {
+				remaining := accountCooldownRemaining(ctx, &accounts[i], requestedModel)
+				if mapped := s.gatewayMappedModelCooldownRemaining(ctx, groupID, &accounts[i], requestedModel); mapped > remaining {
+					remaining = mapped
+				}
+				if remaining > 0 {
 					if earliestRecovery == 0 || remaining < earliestRecovery {
 						earliestRecovery = remaining
 					}

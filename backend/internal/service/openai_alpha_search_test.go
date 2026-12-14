@@ -625,7 +625,7 @@ func TestForwardAlphaSearchOAuthNotFoundPassesThrough(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, result)
 	require.Equal(t, http.StatusNotFound, recorder.Code)
-	require.JSONEq(t, upstreamBody, recorder.Body.String())
+	require.Contains(t, recorder.Body.String(), "搜索接口暂不可用")
 }
 
 func TestShouldApplyOpenAIAlphaSearchAccountErrorSideEffects(t *testing.T) {
@@ -822,7 +822,9 @@ func TestForwardAlphaSearchAPIKeyBadRequestRequestScopedPassesThrough(t *testing
 			require.NoError(t, err, "request-scoped 400 must not rotate accounts")
 			require.Nil(t, result)
 			require.Equal(t, http.StatusBadRequest, recorder.Code)
-			require.JSONEq(t, tt.body, recorder.Body.String())
+			require.Equal(t, gjson.Get(tt.body, "error.code").Str, gjson.Get(recorder.Body.String(), "error.code").Str)
+			require.Equal(t, "invalid_request_error", gjson.Get(recorder.Body.String(), "error.type").Str)
+			require.Regexp(t, `\p{Han}`, gjson.Get(recorder.Body.String(), "error.message").Str)
 			require.Zero(t, repo.setErrorCalls)
 		})
 	}

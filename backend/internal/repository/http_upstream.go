@@ -307,6 +307,15 @@ func (s *httpUpstreamService) upstreamDrainTimeout() time.Duration {
 // doUpstreamRequest owns cancellation for one attempt, without cancelling the
 // caller's context (which may be detached for billing or reused for retries).
 func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...time.Duration) (*http.Response, error) {
+	if service.GatewayUpstreamAttemptBudgetEnabled(req.Context()) {
+		clone := *client
+		base := clone.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		clone.Transport = gatewayBudgetTransport{base: base}
+		client = &clone
+	}
 	var drainTimeout time.Duration
 	if len(drainTimeouts) > 0 {
 		drainTimeout = drainTimeouts[0]
@@ -320,6 +329,26 @@ func doUpstreamRequest(client *http.Client, req *http.Request, drainTimeouts ...
 	decompressResponseBody(resp)
 	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
 	return resp, nil
+}
+
+// Each accepted redirect makes a new RoundTrip and uses a dispatch from the
+// same budget. Go's connection-level recovery stays inside the transport.
+type gatewayBudgetTransport struct {
+	base http.RoundTripper
+}
+
+func (t gatewayBudgetTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if err := service.StartGatewayUpstreamAttempt(req.Context()); err != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, err
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || (resp != nil && resp.StatusCode >= http.StatusBadRequest) {
+		service.NoteGatewayUpstreamAttemptFailed(req.Context())
+	}
+	return resp, err
 }
 
 type cancelOnCloseBody struct {
@@ -417,6 +446,13 @@ func (t *grokAccessDeniedFallbackTransport) RoundTrip(req *http.Request) (*http.
 
 	fallbackReq, err := newGrokOfficialAPIFallbackRequest(req)
 	if err != nil {
+		return resp, nil
+	}
+	service.NoteGatewayUpstreamAttemptFailed(req.Context())
+	if attemptErr := service.StartGatewayUpstreamAttempt(fallbackReq.Context()); attemptErr != nil {
+		if fallbackReq.Body != nil {
+			_ = fallbackReq.Body.Close()
+		}
 		return resp, nil
 	}
 	fallbackResp, fallbackErr := t.base.RoundTrip(fallbackReq)

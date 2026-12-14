@@ -70,34 +70,33 @@ func TestGrokResponsesInputTooLargeKeepsContextLengthExceeded(t *testing.T) {
 		name           string
 		body           string
 		upstreamWindow string
-		wantMessage    string
 		wantWindow     string
 	}{
 		{
 			name:           "upstream window header wins",
 			body:           grokInputTooLargeBody,
 			upstreamWindow: "2000000",
-			wantMessage:    "The prompt is too long for this model's context window (612345 tokens > 500000 tokens)",
-			wantWindow:     "2000000",
+
+			wantWindow: "2000000",
 		},
 		{
-			name:        "window from the stated limit",
-			body:        grokInputTooLargeBody,
-			wantMessage: "The prompt is too long for this model's context window (612345 tokens > 500000 tokens)",
-			wantWindow:  "500000",
+			name: "window from the stated limit",
+			body: grokInputTooLargeBody,
+
+			wantWindow: "500000",
 		},
 		{
 			name:           "invalid upstream header falls back to the stated limit",
 			body:           grokInputTooLargeBody,
 			upstreamWindow: "0",
-			wantMessage:    "The prompt is too long for this model's context window (612345 tokens > 500000 tokens)",
-			wantWindow:     "500000",
+
+			wantWindow: "500000",
 		},
 		{
-			name:        "no window anywhere keeps only the code",
-			body:        grokInputTooLargeNoCountsBody,
-			wantMessage: "The prompt is too long for this model's context window",
-			wantWindow:  "",
+			name: "no window anywhere keeps only the code",
+			body: grokInputTooLargeNoCountsBody,
+
+			wantWindow: "",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,7 +117,7 @@ func TestGrokResponsesInputTooLargeKeepsContextLengthExceeded(t *testing.T) {
 			body := rec.Body.Bytes()
 			require.Equal(t, "invalid_request_error", gjson.GetBytes(body, "error.type").String())
 			require.Equal(t, "context_length_exceeded", gjson.GetBytes(body, "error.code").String())
-			require.Equal(t, tc.wantMessage, gjson.GetBytes(body, "error.message").String())
+			require.Equal(t, "输入超过模型的上下文长度限制，请缩短输入或压缩对话历史。", gjson.GetBytes(body, "error.message").String())
 			require.Equal(t, tc.wantWindow, rec.Header().Get("x-grok-context-window"))
 			require.Zero(t, repo.tempUnschedCalls)
 			require.Zero(t, repo.rateLimitedCalls)

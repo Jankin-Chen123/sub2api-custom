@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
 )
 
@@ -204,20 +205,11 @@ func (s *GeminiMessagesCompatService) writeGeminiResponsesJSON(
 
 func (s *GeminiMessagesCompatService) writeGeminiResponsesError(c *gin.Context, status int, errType, code, param, message string) error {
 	MarkResponseCommitted(c)
-	errBody := gin.H{
-		"type":    errType,
-		"message": message,
+	if code == "" {
+		code = errType
 	}
-	if code != "" {
-		errBody["code"] = code
-	} else if errType != "" {
-		errBody["code"] = errType
-	}
-	if param != "" {
-		errBody["param"] = param
-	}
-	c.JSON(status, gin.H{
-		"error": errBody,
-	})
+	e := publicerror.Local(status, errType, code, message)
+	e.Param = publicerror.SafeParam(param)
+	publicerror.Write(c, publicerror.OpenAI, e)
 	return fmt.Errorf("%s", message)
 }

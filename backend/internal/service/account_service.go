@@ -136,12 +136,13 @@ type AccountDuplicateRepository interface {
 	CreateWithAccountGroups(ctx context.Context, account *Account, groups []AccountGroup) error
 }
 
-// AccountBillingSettingsUpdate carries explicit edits to fields shared with the billing probe.
-// Omitted fields retain the values in the locked row.
+// AccountBillingSettingsUpdate carries explicit account edits that must be
+// reconciled with the locked row. Omitted billing fields retain existing values.
 type AccountBillingSettingsUpdate struct {
 	ProbeEnabled, RateSyncEnabled, GroupSyncEnabled *bool
 	RateMultiplier                                  *float64
 	SetName, SetNotes                               bool
+	ClearGatewayCredentialCooldowns                 bool
 }
 
 type AccountBillingSettingsRepository interface {

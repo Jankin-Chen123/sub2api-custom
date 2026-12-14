@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/googleapi"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -82,15 +82,10 @@ func AbortWithError(c *gin.Context, statusCode int, code, message string) {
 
 // abortWithOpenAIQuotaError writes the OpenAI-compatible insufficient quota response.
 func abortWithOpenAIQuotaError(c *gin.Context, statusCode int, message string) {
-	c.JSON(statusCode, gin.H{
-		"error": gin.H{
-			"message": message,
-			"type":    "insufficient_quota",
-			"param":   nil,
-			"code":    "insufficient_quota",
-		},
-	})
-	c.Abort()
+	e := publicerror.Local(statusCode, "insufficient_quota", "insufficient_quota", message)
+	object := e.Object()
+	object["param"] = nil
+	c.AbortWithStatusJSON(e.Status, gin.H{"error": object})
 }
 
 // ──────────────────────────────────────────────────────────
@@ -100,42 +95,28 @@ func abortWithOpenAIQuotaError(c *gin.Context, statusCode int, message string) {
 // GatewayErrorWriter 定义网关错误响应格式（不同协议使用不同格式）
 type GatewayErrorWriter func(c *gin.Context, status int, message string)
 
+func GatewayProtocolErrorWriter(c *gin.Context, status int, message string) {
+	publicerror.Write(c, publicerror.ForRequest(c), publicerror.Local(status, "", "", message))
+}
+
 // AnthropicErrorWriter 按 Anthropic API 规范输出错误；error.type 随状态码映射
 // （404 -> not_found_error，403 -> permission_error，其余 api_error）。
 func AnthropicErrorWriter(c *gin.Context, status int, message string) {
-	errorType := "api_error"
-	switch status {
-	case http.StatusNotFound:
-		errorType = "not_found_error"
-	case http.StatusForbidden:
-		errorType = "permission_error"
-	}
-	c.JSON(status, gin.H{
-		"type":  "error",
-		"error": gin.H{"type": errorType, "message": message},
-	})
+	publicerror.Write(c, publicerror.Anthropic, publicerror.Local(status, "", "", message))
 }
 
 // GoogleErrorWriter 按 Google API 规范输出错误
 func GoogleErrorWriter(c *gin.Context, status int, message string) {
-	c.JSON(status, gin.H{
-		"error": gin.H{
-			"code":    status,
-			"message": message,
-			"status":  googleapi.HTTPStatusToGoogleStatus(status),
-		},
-	})
+	publicerror.Write(c, publicerror.Gemini, publicerror.Local(status, "", "", message))
 }
 
 // OpenAIErrorWriter 按 OpenAI API 规范输出模型级错误（model_not_found）。
 func OpenAIErrorWriter(c *gin.Context, status int, message string) {
-	c.JSON(status, gin.H{
-		"error": gin.H{
-			"message": message,
-			"type":    "invalid_request_error",
-			"code":    "model_not_found",
-		},
-	})
+	errType, code := publicerror.DefaultType(status), ""
+	if status == http.StatusNotFound {
+		errType, code = "invalid_request_error", "model_not_found"
+	}
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errType, code, message))
 }
 
 // RequireGroupAssignment 检查 API Key 是否已分配到分组，

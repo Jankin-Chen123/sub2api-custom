@@ -12,6 +12,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/websearch"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -31,10 +32,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 	isXSearch := c.GetBool("grok_x_search_endpoint")
 	var req grokStandaloneSearchRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-			"type":    "invalid_request_error",
-			"message": err.Error(),
-		}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusBadRequest, "invalid_request_error", "", err.Error()))
 		return
 	}
 	query := strings.TrimSpace(req.Query)
@@ -42,10 +40,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		query = strings.TrimSpace(req.Input)
 	}
 	if query == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-			"type":    "invalid_request_error",
-			"message": "query is required",
-		}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusBadRequest, "invalid_request_error", "", "query is required"))
 		return
 	}
 	req.Query = query
@@ -62,18 +57,12 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok || apiKey == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": gin.H{
-			"type":    "authentication_error",
-			"message": "API key required",
-		}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusUnauthorized, "authentication_error", "", "API key required"))
 		return
 	}
 
 	if apiKey.Group == nil || apiKey.Group.Platform != "grok" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-			"type":    "invalid_request_error",
-			"message": searchLabel + " is only supported for grok groups",
-		}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusBadRequest, "invalid_request_error", "", searchLabel+" is only supported for grok groups"))
 		return
 	}
 
@@ -84,7 +73,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		if retryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 		}
-		c.JSON(status, gin.H{"error": gin.H{"type": code, "message": message}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, code, "", message))
 		return
 	}
 
@@ -95,7 +84,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		if retryAfter > 0 {
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 		}
-		c.JSON(status, gin.H{"error": gin.H{"type": code, "message": message}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, code, "", message))
 		return
 	}
 	defer inflightDone()
@@ -121,17 +110,14 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		if msg == "" {
 			msg = "Request blocked by content policy"
 		}
-		c.JSON(status, gin.H{"error": gin.H{"type": code, "message": msg}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, code, "", msg))
 		return
 	}
 
 	// Use exactly the same scheduling as other requests (SelectAccountWithLoadAwareness handles load, rate limit, sticky, etc.)
 	groupID := apiKey.GroupID
 	if groupID == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
-			"type":    "invalid_request_error",
-			"message": "group required",
-		}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusBadRequest, "invalid_request_error", "", "group required"))
 		return
 	}
 
@@ -156,20 +142,14 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		)
 		if selectErr != nil {
 			if attempt == 0 {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
-					"type":    "scheduling_error",
-					"message": selectErr.Error(),
-				}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusServiceUnavailable, "scheduling_error", "", selectErr.Error()))
 				return
 			}
 			break
 		}
 		if selected == nil || selected.Account == nil {
 			if attempt == 0 {
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
-					"type":    "scheduling_error",
-					"message": "No available accounts",
-				}})
+				publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusServiceUnavailable, "scheduling_error", "", "No available accounts"))
 				return
 			}
 			break
@@ -216,14 +196,11 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 		if err != nil {
 			msg = err.Error()
 		}
-		c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"type": "web_search_error", "message": msg}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusBadGateway, "web_search_error", "", msg))
 		return
 	}
 	if account == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
-			"type":    "scheduling_error",
-			"message": "No available accounts",
-		}})
+		publicerror.Write(c, publicerror.OpenAI, publicerror.Local(http.StatusServiceUnavailable, "scheduling_error", "", "No available accounts"))
 		return
 	}
 

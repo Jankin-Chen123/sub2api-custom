@@ -588,7 +588,8 @@ func TestGPT63MappedAliasPersistentCeilingEnforcedAcrossHTTPFallbacks(t *testing
 		writeOpenAIReasoningEffortPolicyDeniedResponse(c, &ReasoningEffortOverLimitError{Requested: "disabled", Max: "high"})
 		require.True(t, IsResponseCommitted(c))
 		require.Contains(t, recorder.Body.String(), "event: response.failed")
-		require.Contains(t, recorder.Body.String(), "permission_error")
+		require.Contains(t, recorder.Body.String(), `"error":{"code":"reasoning_effort_not_allowed"`)
+		require.Contains(t, recorder.Body.String(), "当前分组不允许所选推理强度，请调整 reasoning.effort 后重试。")
 	})
 }
 

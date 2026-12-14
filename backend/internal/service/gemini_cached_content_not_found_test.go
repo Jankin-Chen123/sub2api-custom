@@ -46,6 +46,8 @@ func geminiDefaultPolicyAPIKeyAccount() *Account {
 	}
 }
 
+const geminiPublicCachedContentNotFound = `{"error":{"code":403,"message":"缓存不存在、已过期或当前密钥无权访问，请检查缓存引用。","status":"PERMISSION_DENIED"}}`
+
 const geminiCachedContentRequestBody = `{"cachedContent":"cachedContents/doesnotexist","contents":[{"role":"user","parts":[{"text":"hi"}]}]}`
 
 func TestGeminiForwardNative_CachedContentNotFoundPassthroughWithoutAccountPenalty(t *testing.T) {
@@ -74,7 +76,7 @@ func TestGeminiForwardNative_CachedContentNotFoundPassthroughWithoutAccountPenal
 			require.Equal(t, 0, repo.tempCalls, "不应临时停调度")
 			require.Equal(t, 1, httpStub.calls, "不应重试")
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Equal(t, GeminiCachedContentNotFoundResponse, rec.Body.String(), "应返回标准缓存不存在响应")
+			require.JSONEq(t, geminiPublicCachedContentNotFound, rec.Body.String(), "应返回标准缓存不存在响应")
 			require.True(t, IsOpsRequestScopedError(c), "缓存不存在按客户端请求错误统计")
 		})
 	}
@@ -176,7 +178,7 @@ func TestGeminiForwardNative_VertexCachedContentNotFoundReturnsStandardForbidden
 			require.Empty(t, repo.modelRateLimitCalls, "404 不应按模型不存在记模型限流")
 			require.Equal(t, 1, httpStub.calls, "不应重试")
 			require.Equal(t, http.StatusForbidden, rec.Code)
-			require.Equal(t, GeminiCachedContentNotFoundResponse, rec.Body.String())
+			require.JSONEq(t, geminiPublicCachedContentNotFound, rec.Body.String())
 			require.NotContains(t, rec.Body.String(), "8079767076522164224", "不应暴露上游缓存 ID")
 			require.True(t, IsOpsRequestScopedError(c), "缓存不存在按客户端请求错误统计")
 			errType, _ := OpsLocalErrorType(c)

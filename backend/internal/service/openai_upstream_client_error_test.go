@@ -128,7 +128,7 @@ func TestHandleErrorResponse_Deterministic400IsNotRewrappedAs502(t *testing.T) {
 	require.Equal(t, "invalid_function_parameters", gjson.Get(body, "error.code").String())
 	require.Equal(t, "input[8].tools[1].tools[2].parameters", gjson.Get(body, "error.param").String(),
 		"param 是客户端定位哪个字段非法的唯一线索")
-	require.Contains(t, gjson.Get(body, "error.message").String(), "Invalid schema for function 'automation_update'")
+	require.Contains(t, gjson.Get(body, "error.message").String(), "函数参数定义无效，请检查 JSON Schema。")
 	require.NotContains(t, body, "Upstream request failed")
 
 	// 确定性请求错误不该换号重试——换任何账号都是同样的结果。
@@ -150,23 +150,14 @@ func TestHandleErrorResponse_MatchesCompatSiblingForDeterministic400(t *testing.
 	)
 	require.Error(t, nativeErr)
 
-	compatCtx, _ := newOpenAIUpstreamErrorTestContext(t)
-	var compatStatus int
-	var compatType, compatMsg string
-	writeError := func(_ *gin.Context, statusCode int, errType, message string) {
-		compatStatus, compatType, compatMsg = statusCode, errType, message
-	}
+	compatCtx, compatRec := newOpenAIUpstreamErrorTestContext(t)
 	_, compatErr := svc.handleCompatErrorResponse(
 		newOpenAIUpstreamErrorResponse(http.StatusBadRequest, openAIInvalidFunctionParametersBody),
-		compatCtx, newOpenAIUpstreamErrorTestAccount(), writeError,
+		compatCtx, newOpenAIUpstreamErrorTestAccount(), writeChatCompletionsError,
 	)
 	require.Error(t, compatErr)
-
-	require.Equal(t, compatStatus, nativeRec.Code, "两条路径的状态码必须一致")
-	require.Equal(t, compatType, gjson.Get(nativeRec.Body.String(), "error.type").String(),
-		"两条路径的 error.type 必须一致")
-	require.Equal(t, compatMsg, gjson.Get(nativeRec.Body.String(), "error.message").String(),
-		"两条路径的 message 必须一致")
+	require.Equal(t, nativeRec.Code, compatRec.Code)
+	require.JSONEq(t, nativeRec.Body.String(), compatRec.Body.String())
 }
 
 // 上游只给 message、没有 type/code/param 时，仍要回 400 + 真实 message，
@@ -185,7 +176,7 @@ func TestHandleErrorResponse_Deterministic400WithoutUpstreamMetadata(t *testing.
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	body := rec.Body.String()
 	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String())
-	require.Equal(t, "Invalid 'input': expected an array.", gjson.Get(body, "error.message").String())
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.Get(body, "error.message").String())
 	require.False(t, gjson.Get(body, "error.code").Exists(), "上游没给 code 就不要编一个")
 	require.False(t, gjson.Get(body, "error.param").Exists(), "上游没给 param 就不要编一个")
 }
@@ -221,18 +212,18 @@ func TestHandleErrorResponse_NonDeterministicStatusesKeepGeneric502(t *testing.T
 	}{
 		// 404/405 可能是上游 base_url 配错（运营方问题），不当成客户端错误暴露。
 		{"not_found", http.StatusNotFound, `{"error":{"message":"Unknown request URL"}}`,
-			http.StatusBadGateway, "upstream_error", "Upstream request failed"},
+			http.StatusBadGateway, "api_error", "服务暂时不可用，请稍后重试。"},
 		{"unprocessable", http.StatusUnprocessableEntity, `{"error":{"message":"Invalid schema for field messages"}}`,
-			http.StatusBadGateway, "upstream_error", "Upstream request failed"},
+			http.StatusUnprocessableEntity, "invalid_request_error", "请求参数无效，请检查接口要求后重试。"},
 		// 401/402/403 是网关运营方的凭据/账单问题，必须继续对客户端屏蔽上游账号状态。
 		// 403 的自由文本不能升级成 durable access-state typed failover；只有明确结构化 code 才可以。
 		{"unauthorized", http.StatusUnauthorized, `{"error":{"message":"Incorrect API key provided: sk-abc"}}`,
-			http.StatusBadGateway, "upstream_error", "Upstream authentication failed, please contact administrator"},
+			http.StatusBadGateway, "api_error", "服务暂时不可用，请稍后重试。"},
 		{"forbidden", http.StatusForbidden, `{"error":{"message":"Your account is deactivated"}}`,
-			http.StatusBadGateway, "upstream_error", "Upstream access forbidden, please contact administrator"},
+			http.StatusBadGateway, "api_error", "服务暂时不可用，请稍后重试。"},
 		// 429 保持独立映射。
 		{"rate_limited", http.StatusTooManyRequests, `{"error":{"message":"Rate limit reached"}}`,
-			http.StatusTooManyRequests, "rate_limit_error", "Upstream rate limit exceeded, please retry later"},
+			http.StatusTooManyRequests, "rate_limit_error", "请求暂时受限，请稍后重试。"},
 	}
 
 	for _, tc := range cases {
@@ -275,7 +266,7 @@ func TestHandleErrorResponse_PassthroughRuleStillWinsOver400Branch(t *testing.T)
 
 	require.Error(t, err)
 	require.Equal(t, http.StatusTeapot, rec.Code, "命中透传规则时必须按规则的状态码回写")
-	require.Equal(t, "自定义文案", gjson.Get(rec.Body.String(), "error.message").String())
+	require.Equal(t, "函数参数定义无效，请检查 JSON Schema。", gjson.Get(rec.Body.String(), "error.message").String())
 }
 
 func TestIsOpenAIDeterministicClientError(t *testing.T) {
@@ -307,29 +298,29 @@ func TestWriteOpenAIUpstreamClientError_PayloadShape(t *testing.T) {
 			wantType:    "invalid_request_error",
 			wantCode:    "invalid_function_parameters",
 			wantParam:   "input[8].tools[1].tools[2].parameters",
-			wantMessage: "Invalid schema for function 'automation_update'",
+			wantMessage: "函数参数定义无效，请检查 JSON Schema。",
 		},
 		{
-			name:        "upstream_type_preserved",
+			name:        "proprietary_type_not_exposed",
 			body:        `{"error":{"type":"invalid_prompt","message":"blocked"}}`,
 			upstreamMsg: "blocked",
-			wantType:    "invalid_prompt",
-			wantMessage: "blocked",
+			wantType:    "invalid_request_error",
+			wantMessage: "请求参数无效，请检查接口要求后重试。",
 		},
 		{
 			name:        "empty_body_falls_back",
 			body:        ``,
 			upstreamMsg: "",
 			wantType:    "invalid_request_error",
-			wantMessage: openAIUpstreamClientErrorFallbackMessage,
+			wantMessage: "请求参数无效，请检查接口要求后重试。",
 		},
 		{
-			// 调用方传入的 message 已脱敏，必须原样使用，不得回落读取原始 body。
-			name:        "sanitized_message_wins_over_raw_body",
+			// Even previously redacted diagnostic text remains private.
+			name:        "drops_both_diagnostic_messages",
 			body:        `{"error":{"message":"failed for key=secret123"}}`,
 			upstreamMsg: "failed for key=***",
 			wantType:    "invalid_request_error",
-			wantMessage: "failed for key=***",
+			wantMessage: "请求参数无效，请检查接口要求后重试。",
 		},
 	}
 

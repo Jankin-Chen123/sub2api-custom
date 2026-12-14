@@ -1468,6 +1468,7 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			return nil, false, nil
 		}
 
+		adaptiveCandidates := available
 		healthMode := channelMonitorHealthMode(ctx, s.settingService)
 		if healthMode == ChannelMonitorHealthGateEnabled {
 			// Preserve the scheduler's static-priority boundary before applying
@@ -1535,7 +1536,10 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			selectionOrder = appendWeightedRateGroups(selectionOrder, available)
 		}
 
-		for _, item := range selectionOrder {
+		selectionOrder, hasPromotion := adaptiveAccountLoadOrder(ctx, selectionOrder, adaptiveCandidates, loadMap, stickyAccountID > 0, len(excludedIDs) > 0)
+		adaptive := adaptiveSelectionFromContext(ctx)
+		for i, item := range selectionOrder {
+			isPromotion := hasPromotion && i == 0
 			fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, item.account, platform, requestedModel, false, requiredCapability)
 			if fresh == nil {
 				continue
@@ -1547,11 +1551,24 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			if needsUpstreamCheck && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact) {
 				continue
 			}
+			if isPromotion && !adaptive.allowFresh(fresh) {
+				continue
+			}
 			result, err := s.tryAcquireAccountSlot(ctx, fresh.ID, fresh.Concurrency)
 			if err == nil && result != nil && result.Acquired {
 				selection, selectErr := s.newAcquiredSelectionResult(ctx, groupID, fresh, result.ReleaseFunc)
 				if selectErr != nil {
+					if isPromotion {
+						continue
+					}
 					return nil, true, selectErr
+				}
+				if isPromotion {
+					if !adaptive.allowFresh(selection.Account) {
+						selection.ReleaseFunc()
+						continue
+					}
+					adaptive.markApplied(selection.Account.ID)
 				}
 				if sessionHash != "" && !stickySpillover && !gatewayProfitControlGateActive(ctx) {
 					_ = s.setStickySessionAccountID(ctx, groupID, sessionHash, fresh.ID, openaiStickySessionTTL)

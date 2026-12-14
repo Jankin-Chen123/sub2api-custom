@@ -485,7 +485,7 @@ func TestAntigravityGatewayService_ForwardGemini_MissingProjectReturnsLocalError
 	require.Equal(t, http.StatusBadRequest, writer.Code)
 	require.Empty(t, upstream.requestBodies)
 	require.Empty(t, internal500Cache.incrementCalls)
-	require.Contains(t, writer.Body.String(), "project_id")
+	require.Contains(t, writer.Body.String(), "请求参数无效，请检查接口要求后重试。")
 	require.NotContains(t, writer.Body.String(), `"project":""`)
 }
 

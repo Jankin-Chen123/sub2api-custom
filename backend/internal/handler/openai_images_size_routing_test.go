@@ -97,7 +97,7 @@ func TestOpenAIGatewayHandlerImages_SizeTierMissingFromGroupReturns400(t *testin
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "4K")
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "请求参数无效，请检查接口要求后重试。")
 	require.Empty(t, upstream.calls())
 	reason, _ := c.Get(service.OpsClientBusinessLimitedReasonKey)
 	require.Equal(t, service.OpsClientBusinessLimitedReasonLocalModelConfiguration, reason)
@@ -146,7 +146,7 @@ func TestOpenAIGatewayHandlerResponses_ImageToolSizeTierMissingFromGroupReturns4
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String())
-	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "4K")
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "请求参数无效，请检查接口要求后重试。")
 	require.Empty(t, upstream.calls())
 }
 

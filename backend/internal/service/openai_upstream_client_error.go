@@ -2,19 +2,14 @@ package service
 
 import (
 	"net/http"
-	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 // openAIUpstreamClientErrorFallbackType 是上游没给 error.type 时的兜底值。
 // 与 handleCompatErrorResponse 对 400 的取值保持一致。
 const openAIUpstreamClientErrorFallbackType = "invalid_request_error"
-
-// openAIUpstreamClientErrorFallbackMessage 是上游连 message 都没给时的兜底文案。
-// 仍然比 "Upstream request failed" 明确：它说明拒绝来自请求本身，而不是链路故障。
-const openAIUpstreamClientErrorFallbackMessage = "Upstream rejected the request"
 
 // isOpenAIDeterministicClientError 判断上游状态码是否表示「请求本身非法」。
 //
@@ -27,46 +22,17 @@ func isOpenAIDeterministicClientError(statusCode int) bool {
 	return statusCode == http.StatusBadRequest
 }
 
-// writeOpenAIUpstreamClientError 以 OpenAI 错误体形状回写确定性客户端错误。
-//
-// 保留上游的 type/code/param：客户端靠 param 定位是哪个字段非法（上游会给出形如
-// input[8].tools[1].tools[2].parameters 的路径），靠 code 判断是否值得重试。归一成
-// {type:"upstream_error", message:"Upstream request failed"} 会把这些信息全部抹掉。
-//
-// upstreamMsg 由调用方传入，调用方已做过 sanitizeUpstreamErrorMessage 与
-// redactAgentIdentitySensitiveBody；这里不重复清洗，也不回落读取原始 body 的
-// message，避免绕开那两道脱敏。
 // writeOpenAIContextLengthExceededError writes the OpenAI Responses shape for a
 // prompt that does not fit the model's context window, so clients can tell it
 // apart from other rejected requests (for example to compact and resend).
 func writeOpenAIContextLengthExceededError(c *gin.Context, statusCode int, message string) {
-	c.JSON(statusCode, gin.H{
-		"error": gin.H{
-			"type":    "invalid_request_error",
-			"code":    "context_length_exceeded",
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(statusCode, "invalid_request_error", "context_length_exceeded", message))
 }
 
-func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, upstreamMsg string) {
-	errorPayload := gin.H{"type": openAIUpstreamClientErrorFallbackType}
-	if errType := strings.TrimSpace(gjson.GetBytes(body, "error.type").String()); errType != "" {
-		errorPayload["type"] = errType
-	}
-	if code := strings.TrimSpace(extractUpstreamErrorCode(body)); code != "" {
-		errorPayload["code"] = code
-	}
-	if param := strings.TrimSpace(gjson.GetBytes(body, "error.param").String()); param != "" {
-		errorPayload["param"] = param
-	}
-	message := strings.TrimSpace(upstreamMsg)
-	if message == "" {
-		message = openAIUpstreamClientErrorFallbackMessage
-	}
-	errorPayload["message"] = message
-
-	c.JSON(statusCode, gin.H{"error": errorPayload})
+// writeOpenAIUpstreamClientError classifies the upstream response and writes a
+// public OpenAI error with the recognized code and request parameter.
+func writeOpenAIUpstreamClientError(c *gin.Context, statusCode int, body []byte, _ string) {
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Upstream(statusCode, body))
 }
 
 // WriteOpenAIUpstreamClientError preserves a structured deterministic upstream

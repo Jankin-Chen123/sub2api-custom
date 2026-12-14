@@ -542,8 +542,8 @@ func TestCodexModelsReturnsLastUpstreamErrorWhenAccountsAreExhausted(t *testing.
 	if recorder.Code != http.StatusBadGateway {
 		t.Fatalf("status: got %d, want %d; body=%s", recorder.Code, http.StatusBadGateway, recorder.Body.String())
 	}
-	if body := recorder.Body.String(); !strings.Contains(body, "upstream error 504") {
-		t.Fatalf("body does not preserve the last upstream error: %s", body)
+	if body := recorder.Body.String(); !strings.Contains(body, "服务暂时不可用，请稍后重试。") || strings.Contains(body, "504") {
+		t.Fatalf("body does not present a safe terminal upstream error: %s", body)
 	}
 }
 
@@ -563,8 +563,8 @@ func TestCodexModelsHonorsAccountSwitchLimit(t *testing.T) {
 	if recorder.Code != http.StatusBadGateway {
 		t.Fatalf("status: got %d, want %d; body=%s", recorder.Code, http.StatusBadGateway, recorder.Body.String())
 	}
-	if body := recorder.Body.String(); !strings.Contains(body, "upstream error 504") {
-		t.Fatalf("body does not preserve the limit-ending upstream error: %s", body)
+	if body := recorder.Body.String(); !strings.Contains(body, "服务暂时不可用，请稍后重试。") || strings.Contains(body, "504") {
+		t.Fatalf("body does not present a safe error after hitting the limit: %s", body)
 	}
 }
 
@@ -891,7 +891,7 @@ func TestCodexModelsPinnedAccountsAllFailedReturnsUpstreamError(t *testing.T) {
 
 	recorder := performPinnedCodexModelsRequest(t, handler, group, "")
 	require.Equal(t, http.StatusBadGateway, recorder.Code, recorder.Body.String())
-	require.Contains(t, recorder.Body.String(), "upstream error 504", "全部失败时返回最后一个上游错误")
+	require.Contains(t, recorder.Body.String(), "服务暂时不可用，请稍后重试。", "全部失败时返回安全的服务错误")
 }
 
 func TestCodexModelsPinnedAccountsFallbackToScheduler(t *testing.T) {

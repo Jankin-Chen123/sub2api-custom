@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -470,17 +471,10 @@ func (s *GatewayService) handleErrorResponse(ctx context.Context, resp *http.Res
 	switch resp.StatusCode {
 	case 400:
 		if gatewaySSEStarted(c) {
-			errType := strings.TrimSpace(gjson.GetBytes(body, "error.type").String())
-			if errType == "" {
-				errType = "invalid_request_error"
-			}
-			message := upstreamMsg
-			if message == "" {
-				message = "Upstream rejected the request"
-			}
-			writeGatewayErrorResponse(c, http.StatusBadRequest, errType, message)
+			public := publicerror.Upstream(resp.StatusCode, body)
+			writeGatewayErrorResponse(c, public.Status, public.Type, public.Message)
 		} else {
-			c.Data(http.StatusBadRequest, "application/json", body)
+			publicerror.Write(c, publicerror.Anthropic, publicerror.Upstream(resp.StatusCode, body))
 		}
 		summary := upstreamMsg
 		if summary == "" {
@@ -655,13 +649,7 @@ func gatewaySSEStarted(c *gin.Context) bool {
 // A concurrency or user-message queue may have already flushed a keepalive.
 // In that case the HTTP status is fixed, and a JSON body would be lost by SSE clients.
 func writeGatewayErrorResponse(c *gin.Context, status int, errType, message string) {
-	payload := gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	}
+	payload := publicerror.Local(status, errType, "", message).Envelope(publicerror.Anthropic)
 	if gatewaySSEStarted(c) {
 		MarkOpsStreamError(c, errType, message, status)
 		c.SSEvent("error", payload)
@@ -770,7 +758,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 
 	// 透传其他响应头
 	if v := resp.Header.Get("x-request-id"); v != "" {
-		c.Header("x-request-id", v)
+		c.Header("x-request-id", publicerror.RequestID(c, v))
 	}
 
 	w := c.Writer
@@ -884,17 +872,8 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		if message == "" {
 			message = reason
 		}
-		body, err := json.Marshal(map[string]any{
-			"type": "error",
-			"error": map[string]string{
-				"type":    reason,
-				"message": message,
-			},
-		})
-		if err != nil {
-			// json.Marshal 不可能在已知 string-only 输入上失败，保守 fallback
-			body = []byte(fmt.Sprintf(`{"type":"error","error":{"type":%q,"message":%q}}`, reason, message))
-		}
+		e := publicerror.Local(http.StatusBadGateway, "api_error", reason, message)
+		body, _ := json.Marshal(e.Envelope(publicerror.Anthropic))
 		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", body)
 		flusher.Flush()
 	}
@@ -909,6 +888,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 	noopDeltaKeepaliveDeltaType := ""
 
 	pendingEventLines := make([]string, 0, 4)
+	adaptiveAttempt := adaptiveHTTPStreamAttempt(ctx)
 
 	processSSEEvent := func(lines []string) ([]string, string, *sseUsagePatch, error) {
 		if len(lines) == 0 {
@@ -928,6 +908,7 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 			}
 		}
 
+		markAdaptiveAnthropicEvent(adaptiveAttempt, dataLine, eventName)
 		if eventName == "error" {
 			return nil, dataLine, nil, &sseStreamErrorEventError{RawData: dataLine}
 		}
@@ -978,6 +959,9 @@ func (s *GatewayService) handleStreamingResponse(ctx context.Context, resp *http
 		}
 
 		eventType, _ := event["type"].(string)
+		if eventType == "error" {
+			return nil, dataLine, nil, &sseStreamErrorEventError{RawData: dataLine}
+		}
 		observer.ObserveAnthropic([]byte(dataLine))
 		if eventName == "" {
 			eventName = eventType
@@ -1602,6 +1586,9 @@ func (s *GatewayService) handleNonStreamingResponse(ctx context.Context, resp *h
 		observer = beginUpstreamResponseModelObservation(c)
 	}
 	observer.ObserveAnthropic(body)
+	if gjson.GetBytes(body, "type").String() == "error" && gatewayAccountRejection(account, http.StatusForbidden, body) != "" {
+		return nil, s.sseStreamErrorEventFailover(ctx, c, account, resp, string(body), mappedModel, false)
+	}
 
 	// 解析usage
 	var response struct {

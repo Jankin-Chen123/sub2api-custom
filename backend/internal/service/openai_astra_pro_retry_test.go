@@ -56,7 +56,7 @@ func TestOpenAIGatewayService_OAuthAstraProModeRejectionPassesThrough(t *testing
 	require.Equal(t, "invalid_request_error", gjson.Get(respJSON, "error.type").String())
 	require.Equal(t, "model_specific_rejection", gjson.Get(respJSON, "error.code").String())
 	require.Equal(t, "reasoning.mode", gjson.Get(respJSON, "error.param").String())
-	require.Equal(t, "reasoning.mode is not supported for this model", gjson.Get(respJSON, "error.message").String())
+	require.Equal(t, "当前模型不支持 reasoning.mode，请调整此参数或更换模型。", gjson.Get(respJSON, "error.message").String())
 }
 
 // TestOpenAIGatewayService_OAuthAstraProModeKeptAcrossRejectedFieldRetry reuses

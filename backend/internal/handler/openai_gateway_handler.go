@@ -24,6 +24,7 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
@@ -453,6 +454,7 @@ func NewOpenAIGatewayHandler(
 // Responses handles OpenAI Responses API endpoint
 // POST /openai/v1/responses
 func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
+	initGatewayUpstreamAttemptBudget(c, h.cfg)
 	// 局部兜底：确保该 handler 内部任何 panic 都不会击穿到进程级。
 	streamStarted := false
 	defer h.recoverResponsesPanic(c, &streamStarted)
@@ -592,6 +594,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	}
 	reqLog = reqLog.With(zap.String("model", reqModel), zap.Bool("stream", reqStream))
 	previousResponseID := ingressFields.PreviousResponseID
+	var responseOwnerAccountID int64
 	allowDedicatedImageContinuation := h.codexImageBridge != nil && h.codexImageBridge.AllowsHTTPContinuation(c, body, apiKey)
 	if previousResponseID != "" {
 		previousResponseIDKind := service.ClassifyOpenAIPreviousResponseIDKind(previousResponseID)
@@ -781,6 +784,12 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	// 生图意图只影响能力路由与图片计费，不关门：混合 /v1/responses 请求的
 	// token 计费部分仍受利润门保护，独立图片/视频端点才在门外。
 	pricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
+	if requestPlatform == service.PlatformOpenAI && !imageIntent && !requireCompact {
+		pricingCtx = h.gatewayService.PrepareAdaptiveSchedulerRequest(pricingCtx, service.AdaptiveSchedulerResponses, body, reqStream)
+	}
+	if previousResponseID != "" && !allowDedicatedImageContinuation && !compositePoolResponseStateGuardApplies(c, apiKey) {
+		pricingCtx = service.WithOpenAIHTTPContinuationAffinity(pricingCtx)
+	}
 	c.Request = c.Request.WithContext(pricingCtx)
 
 	// composite 账号池 per-attempt 平台策略状态：被配额/渠道限制拒绝的平台记入
@@ -888,29 +897,39 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			zap.Float64("load_skew", scheduleDecision.LoadSkew),
 		)
 		account := selection.Account
-		// composite 账号池状态归属守卫：携带 previous_response_id 的池请求必须
-		// 命中状态归属账号（StickyPreviousHit），否则在任何转发之前明确拒绝——
-		// 不区分候选平台（CN A→CN B / CN→OpenCode / CN→openai 的未 hit 转移
-		// 一律拒绝），不静默剥离 prevID、不把会话状态跨账号携带。pin 账号首跳
-		// 失败被排除后再选到其他账号时同样由此拦下。早退须先释放 selector 已
-		// 持有的槽位（Acquired=true 时 ReleaseFunc 非空，恰一次）。
-		if previousResponseID != "" && compositePoolResponseStateGuardApplies(c, apiKey) && !scheduleDecision.StickyPreviousHit {
+		if responseOwnerAccountID == 0 && previousResponseID != "" && !allowDedicatedImageContinuation && scheduleDecision.StickyPreviousHit {
+			responseOwnerAccountID = account.ID
+		}
+		if responseOwnerAccountID > 0 && account.ID != responseOwnerAccountID {
 			releaseCompositePoolSelection(selection)
-			// 归属账号本次已失败被排除（如 429）：返回其可重试错误，不能变成永久性的 400。
 			if lastFailoverErr != nil {
 				h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
 				return
 			}
-			// 绑定仍在但归属账号暂时不可用（限流、过载、临时不可调度等）：可重试。
-			if h.gatewayService.HasPreviousResponseBinding(c.Request.Context(), apiKey.GroupID, previousResponseID) {
-				markOpsRoutingCapacityLimited(c)
-				h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error",
-					"the account that owns previous_response_id is temporarily unavailable; retry later", streamStarted)
+			h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error",
+				"the account that owns previous_response_id is temporarily unavailable; retry later", streamStarted)
+			return
+		}
+		// A continuation with a known upstream owner must reach that account.
+		// Composite pools also reject continuations whose owner cannot be found.
+		if previousResponseID != "" && !allowDedicatedImageContinuation && !scheduleDecision.StickyPreviousHit {
+			hasOwner := h.gatewayService.HasPreviousResponseBinding(c.Request.Context(), apiKey.GroupID, previousResponseID)
+			if hasOwner || compositePoolResponseStateGuardApplies(c, apiKey) {
+				releaseCompositePoolSelection(selection)
+				if lastFailoverErr != nil {
+					h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+					return
+				}
+				if hasOwner {
+					markOpsRoutingCapacityLimited(c)
+					h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error",
+						"the account that owns previous_response_id is temporarily unavailable; retry later", streamStarted)
+					return
+				}
+				h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error",
+					"previous_response_id belongs to a response owned by a different account; continue on the account that owns this response state or start a new response", streamStarted)
 				return
 			}
-			h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error",
-				"previous_response_id belongs to a response owned by a different account; continue on the account that owns this response state or start a new response", streamStarted)
-			return
 		}
 		// 仅实际 openai 平台账号要求 API-key 才支持 HTTP continuation；
 		// pool 请求的 requestPlatform 归一化恒为 openai，不得作为判据
@@ -1020,6 +1039,11 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		forwardStart := time.Now()
 		// 用扣除非语义心跳字节的口径快照：心跳注释不构成语义响应，
 		// 不能因心跳字节变化而放弃 failover 换号（#3887）。
+		if responseOwnerAccountID == 0 && previousResponseID != "" && !allowDedicatedImageContinuation {
+			// Some old responses retain tenant ownership but have no upstream
+			// account binding. Pin the first forwarded attempt for this request.
+			responseOwnerAccountID = account.ID
+		}
 		writerSizeBeforeForward := service.OpenAICompactKeepaliveAdjustedWrittenSize(c)
 		// 跨 passthrough 边界的 failover：从 Kiro 等透传账号切到 Bedrock 等非透传账号前，
 		// 从不可变的 canonical forwardBody 派生本次尝试 body 并整块剔除上游私有的加密
@@ -1031,6 +1055,12 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			attemptChannelBody = openAIModelMappedBody(poolPolicyBody, attemptPolicy.Mapping.Mapped, attemptPolicy.Mapping.MappedModel, h.gatewayService.ReplaceModelInBody)
 		}
 		attemptBody := h.deriveOpenAIForwardAttemptBody(reqLog, attemptChannelBody, account, &passthroughFailoverState)
+		// Keep account-specific routing and telemetry in this attempt's context.
+		forwardCtx := c.Request.Context()
+		if isPoolAttempt {
+			forwardCtx = attemptPolicy.AttemptCtx
+		}
+		forwardCtx = service.BeginAdaptiveSchedulerAttempt(forwardCtx)
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer func() {
 				if accountReleaseFunc != nil {
@@ -1039,15 +1069,12 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}()
 			// 池请求的 attempt 局部 ctx 携带选中平台：forward 内的渠道定价作用域
 			// 与计费 QuotaPlatform 都跟随实际平台，不写回 c.Request。
-			forwardCtx := c.Request.Context()
-			if isPoolAttempt {
-				forwardCtx = attemptPolicy.AttemptCtx
-			}
 			if h.codexImageBridge != nil && h.codexImageBridge.ShouldHandle(c, attemptBody, apiKey) {
 				return h.codexImageBridge.Forward(forwardCtx, c, account, apiKey, subscription, attemptBody)
 			}
 			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
 		}()
+		h.gatewayService.ObserveAdaptiveSchedulerAttempt(forwardCtx, account, forwardModel, result, err)
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
 			return
 		}
@@ -1166,7 +1193,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					if failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, nil), false, nil, err)
 					}
-					if !failoverErr.ShouldRetryNextAccount() {
+					if !failoverErr.ShouldRetryNextAccount() || !service.GatewayUpstreamRetryAvailable(c.Request.Context()) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
@@ -1177,9 +1204,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					// 池模式：同账号重试
 					if failoverErr.RetryableOnSameAccount {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
-						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
+						retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID]+1)
+						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) &&
+							service.GatewayUpstreamRetryFits(c.Request.Context(), retryDelay) {
 							sameAccountRetryCount[account.ID]++
-							retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID])
 							retryFields := appendUpstreamRetryAfterField([]zap.Field{
 								zap.Int64("account_id", account.ID),
 								zap.Int("upstream_status", failoverErr.StatusCode),
@@ -1189,6 +1217,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 								zap.Duration("retry_budget_remaining", sameAccountRetryBudgetRemaining(failoverErr)),
 							}, failoverErr)
 							reqLog.Warn("openai.pool_mode_same_account_retry", retryFields...)
+							lastFailoverErr = failoverErr
 							select {
 							case <-c.Request.Context().Done():
 								return
@@ -1196,6 +1225,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 							}
 							continue
 						}
+					}
+					if responseOwnerAccountID == account.ID {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						return
 					}
 					h.gatewayService.RecordOpenAIAccountSwitch()
 					failedAccountIDs[account.ID] = struct{}{}
@@ -1411,6 +1444,7 @@ func (h *OpenAIGatewayHandler) logOpenAIRemoteCompactOutcome(c *gin.Context, sta
 // Messages handles Anthropic Messages API requests routed to OpenAI platform.
 // POST /v1/messages (when group platform is OpenAI)
 func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
+	initGatewayUpstreamAttemptBudget(c, h.cfg)
 	streamStarted := false
 	defer h.recoverAnthropicMessagesPanic(c, &streamStarted)
 
@@ -1564,6 +1598,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 
 	// 分组利润控制：Messages 文本入口同样请求级装门并固定 pricingAt。
 	msgPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
+	if requestPlatform == service.PlatformOpenAI {
+		msgPricingCtx = h.gatewayService.PrepareAdaptiveSchedulerRequest(msgPricingCtx, service.AdaptiveSchedulerMessages, body, reqStream)
+	}
 	c.Request = c.Request.WithContext(msgPricingCtx)
 
 	// composite 账号池 per-attempt 平台策略状态：被配额/渠道限制拒绝的平台记入
@@ -1699,6 +1736,11 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 		// 派生本次 attempt 的 body：公开模型 → 选中平台渠道映射 → 账号 model_mapping。
 		forwardBody := mappedBodyForMessages(attemptPolicyMsg.Mapping.Mapped, attemptPolicyMsg.Mapping.MappedModel)
 		writerSizeBeforeForward := service.OpenAICompactKeepaliveAdjustedWrittenSize(c)
+		forwardCtx := c.Request.Context()
+		if isPoolAttemptMsg {
+			forwardCtx = attemptPolicyMsg.AttemptCtx
+		}
+		forwardCtx = service.BeginAdaptiveSchedulerAttempt(forwardCtx)
 		result, err := func() (*service.OpenAIForwardResult, error) {
 			defer func() {
 				if accountReleaseFunc != nil {
@@ -1707,12 +1749,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			}()
 			// 池请求的 attempt 局部 ctx 携带选中平台：forward 内渠道定价作用域与
 			// 计费 QuotaPlatform 跟随实际平台，不写回 c.Request。
-			forwardCtx := c.Request.Context()
-			if isPoolAttemptMsg {
-				forwardCtx = attemptPolicyMsg.AttemptCtx
-			}
 			return h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
 		}()
+		h.gatewayService.ObserveAdaptiveSchedulerAttempt(forwardCtx, account, currentRoutingModel, result, err)
 		var cyberBlockBodyMsg []byte
 		if service.GetOpsCyberPolicy(c) != nil {
 			cyberBlockBodyMsg = body
@@ -1810,16 +1849,17 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					if failoverErr.ShouldReportAccountScheduleFailure() {
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, currentRoutingModel, false, nil), false, nil, err)
 					}
-					if !failoverErr.ShouldRetryNextAccount() {
+					if !failoverErr.ShouldRetryNextAccount() || !service.GatewayUpstreamRetryAvailable(c.Request.Context()) {
 						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
 					// 池模式：同账号重试
 					if failoverErr.RetryableOnSameAccount {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
-						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
+						retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID]+1)
+						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) &&
+							service.GatewayUpstreamRetryFits(c.Request.Context(), retryDelay) {
 							sameAccountRetryCount[account.ID]++
-							retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID])
 							retryFields := appendUpstreamRetryAfterField([]zap.Field{
 								zap.Int64("account_id", account.ID),
 								zap.Int("upstream_status", failoverErr.StatusCode),
@@ -1919,13 +1959,7 @@ func resolveOpenAIMessagesMetadataSession(c *gin.Context, sessionHash, promptCac
 
 // anthropicErrorResponse writes an error in Anthropic Messages API format.
 func (h *OpenAIGatewayHandler) anthropicErrorResponse(c *gin.Context, status int, errType, message string) {
-	c.JSON(status, gin.H{
-		"type": "error",
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.Anthropic, publicerror.Local(status, errType, "", message))
 }
 
 // anthropicStreamingAwareError handles errors that may occur during streaming,
@@ -1934,13 +1968,8 @@ func (h *OpenAIGatewayHandler) anthropicStreamingAwareError(c *gin.Context, stat
 	if streamStarted {
 		flusher, ok := c.Writer.(http.Flusher)
 		if ok {
-			errPayload, _ := json.Marshal(gin.H{
-				"type": "error",
-				"error": gin.H{
-					"type":    errType,
-					"message": message,
-				},
-			})
+			e := publicerror.Local(status, errType, "", message)
+			errPayload, _ := json.Marshal(e.Envelope(publicerror.Anthropic))
 			fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", errPayload) //nolint:errcheck
 			flusher.Flush()
 		}
@@ -3403,6 +3432,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// 继续按建连时刻的谷价计费。生图意图只影响能力路由与图片计费，不关门。
 	// 建连时刻只用于选号/准入，不作为任何 turn 的计费定价时刻。
 	wsPricingCtx, _ := h.gatewayService.WithOpenAIRequestPricingContext(ctx, apiKey.GroupID)
+	if requestPlatform == service.PlatformOpenAI && !codexDedicatedImageBridgeCandidate &&
+		!service.IsExplicitImageGenerationIntent("/v1/responses", reqModel, firstMessage) {
+		wsPricingCtx = h.gatewayService.PrepareAdaptiveSchedulerRequest(wsPricingCtx, service.AdaptiveSchedulerWS, firstMessage, true)
+	}
 	ctx = wsPricingCtx
 	wsPoolDenials := newCompositePoolPlatformDenials()
 	wsSelectionCtx := ctx
@@ -3806,6 +3839,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				if turnUpstreamModel == "" {
 					turnUpstreamModel = turnRequestedModel
 				}
+				h.gatewayService.ObserveAdaptiveSchedulerWSTurn(wsAttemptCtx, account, turnUpstreamModel, turn, result, turnErr)
 				turnUsageFields := turnMapping.ToUsageFields(turnRequestedModel, turnUpstreamModel)
 				cyberMarked := service.GetOpsCyberPolicy(c) != nil
 				h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash)
@@ -4268,16 +4302,8 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 		return
 	}
 	if failoverErr.Reason == service.OpenAIImagesInsufficientBalanceReason {
-		status := failoverErr.ClientStatusCode
-		if status <= 0 {
-			status = http.StatusPaymentRequired
-		}
-		message := strings.TrimSpace(failoverErr.ClientMessage)
-		if message == "" {
-			message = service.OpenAIImagesInsufficientBalanceMessage
-		}
-		service.SetOpsUpstreamError(c, failoverErr.StatusCode, message, "")
-		h.handleStreamingAwareErrorWithCode(c, status, "upstream_error", service.OpenAIImagesInsufficientBalanceCode, message, streamStarted, false)
+		service.SetOpsUpstreamError(c, failoverErr.StatusCode, failoverErr.ClientMessage, "")
+		h.handleStreamingAwareError(c, http.StatusServiceUnavailable, "api_error", publicerror.Unavailable, streamStarted)
 		return
 	}
 	if failoverErr.IsCredentialFailure() {
@@ -4316,9 +4342,8 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 	upstreamMsg := service.ExtractUpstreamErrorMessage(responseBody)
 	service.SetOpsUpstreamError(c, statusCode, upstreamMsg, "")
 
-	// 使用默认的错误映射
-	status, errType, errMsg := h.mapUpstreamError(statusCode)
-	h.handleStreamingAwareError(c, status, errType, errMsg, streamStarted)
+	public := publicGatewayFailoverError(failoverErr)
+	h.handleStreamingAwareErrorWithCode(c, public.Status, public.Type, public.Code, public.Message, streamStarted, false)
 }
 
 // applyOpenAIFailoverPassthroughRule applies a configured error passthrough
@@ -4347,16 +4372,12 @@ func (h *OpenAIGatewayHandler) applyOpenAIFailoverPassthroughRule(
 		respCode = *rule.ResponseCode
 	}
 
-	msg := service.ExtractUpstreamErrorMessage(responseBody)
-	if !rule.PassthroughBody && rule.CustomMessage != nil {
-		msg = *rule.CustomMessage
-	}
-
 	if rule.SkipMonitoring {
 		c.Set(service.OpsSkipPassthroughKey, true)
 	}
 
-	h.handleStreamingAwareError(c, respCode, "upstream_error", msg, streamStarted)
+	public := publicerror.ForRule(statusCode, respCode, responseBody)
+	h.handleStreamingAwareErrorWithCode(c, public.Status, public.Type, public.Code, public.Message, streamStarted, false)
 	return true
 }
 
@@ -4459,21 +4480,15 @@ func (h *OpenAIGatewayHandler) handleStreamingAwareErrorWithCode(
 		// 通用 `event: error` 帧不被识别为终止事件，会导致
 		// "stream closed before response.completed"。
 		if inboundIsResponses(c) {
-			if writeResponsesFailedSSE(c, errType, code, message) {
+			if writeResponsesFailedSSE(c, status, errType, code, message) {
 				return
 			}
 		}
 		// Stream already started, send error as SSE event then close
 		flusher, ok := c.Writer.(http.Flusher)
 		if ok {
-			errorObject := gin.H{"type": errType, "message": message}
-			if code != "" {
-				errorObject["code"] = code
-			}
-			payload, err := json.Marshal(gin.H{"error": errorObject})
-			if err != nil {
-				payload = []byte(`{"error":{"type":"upstream_error","message":"Upstream request failed"}}`)
-			}
+			e := publicerror.Local(status, errType, code, message)
+			payload, _ := json.Marshal(e.Envelope(publicerror.OpenAI))
 			errorEvent := "event: error\ndata: " + string(payload) + "\n\n"
 			if _, err := fmt.Fprint(c.Writer, errorEvent); err != nil {
 				_ = c.Error(err)
@@ -4488,9 +4503,7 @@ func (h *OpenAIGatewayHandler) handleStreamingAwareErrorWithCode(
 		h.errorResponse(c, status, errType, message)
 		return
 	}
-	c.JSON(status, gin.H{"error": gin.H{
-		"type": errType, "code": code, "message": message,
-	}})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errType, code, message))
 }
 
 func (h *OpenAIGatewayHandler) ensureOpenAIStreamReadErrorResponse(c *gin.Context, err error, streamStarted bool) bool {
@@ -4626,20 +4639,14 @@ func openAIFirstOutputFailoverExhausted(failoverErr *service.UpstreamFailoverErr
 
 // errorResponse returns OpenAI API format error response
 func (h *OpenAIGatewayHandler) errorResponse(c *gin.Context, status int, errType, message string) {
-	// body-signal compact 心跳可能已把响应头提交为 200：JSON 错误体会与已
-	// 提交的 SSE 流交错，必须降级为 response.failed 终止事件（#3887）。
+	// A compact keepalive can commit SSE before the upstream responds.
 	if service.StopOpenAICompactSSEKeepaliveCommitted(c) {
 		service.MarkOpsStreamError(c, errType, message, status)
-		if writeResponsesFailedSSE(c, errType, "", message) {
+		if writeResponsesFailedSSE(c, status, errType, "", message) {
 			return
 		}
 	}
-	c.JSON(status, gin.H{
-		"error": gin.H{
-			"type":    errType,
-			"message": message,
-		},
-	})
+	publicerror.Write(c, publicerror.OpenAI, publicerror.Local(status, errType, "", message))
 }
 
 // openAICompactKeepaliveInterval 复用流式 keepalive 配置作为 compact 下游
@@ -4733,11 +4740,7 @@ func closeOpenAIClientWS(conn *coderws.Conn, status coderws.StatusCode, reason s
 	if conn == nil {
 		return
 	}
-	reason = strings.TrimSpace(reason)
-	if len(reason) > 120 {
-		reason = reason[:120]
-	}
-	_ = conn.Close(status, reason)
+	_ = conn.Close(status, publicerror.WebSocketCloseReason(status, reason))
 	_ = conn.CloseNow()
 }
 
@@ -4798,22 +4801,8 @@ func writeContentModerationWSError(ctx context.Context, conn *coderws.Conn, deci
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	message := strings.TrimSpace(decision.Message)
-	if message == "" {
-		message = "content moderation blocked this request"
-	}
-	payload, err := json.Marshal(gin.H{
-		"event_id": "evt_content_moderation_blocked",
-		"type":     "error",
-		"error": gin.H{
-			"type":    "invalid_request_error",
-			"code":    contentModerationErrorCode(decision),
-			"message": message,
-		},
-	})
-	if err != nil {
-		payload = []byte(`{"event_id":"evt_content_moderation_blocked","type":"error","error":{"type":"invalid_request_error","code":"content_policy_violation","message":"content moderation blocked this request"}}`)
-	}
+	e := publicerror.Local(http.StatusBadRequest, "invalid_request_error", "content_policy_violation", "")
+	payload, _ := json.Marshal(gin.H{"event_id": "evt_content_moderation_blocked", "type": "error", "error": e.Object()})
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_ = conn.Write(writeCtx, coderws.MessageText, payload)
@@ -4828,19 +4817,8 @@ func writePreviousResponseNotFoundWSError(ctx context.Context, conn *coderws.Con
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	payload, err := json.Marshal(gin.H{
-		"event_id": "evt_previous_response_not_found",
-		"type":     "error",
-		"status":   http.StatusBadRequest,
-		"error": gin.H{
-			"type":    "invalid_request_error",
-			"code":    "previous_response_not_found",
-			"message": "Previous response not found; reconnect with full input history.",
-		},
-	})
-	if err != nil {
-		payload = []byte(`{"event_id":"evt_previous_response_not_found","type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response not found; reconnect with full input history."}}`)
-	}
+	e := publicerror.Local(http.StatusBadRequest, "invalid_request_error", "previous_response_not_found", "")
+	payload, _ := json.Marshal(gin.H{"event_id": "evt_previous_response_not_found", "type": "error", "status": e.Status, "error": e.Object()})
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_ = conn.Write(writeCtx, coderws.MessageText, payload)
@@ -4855,18 +4833,8 @@ func writeCyberSessionBlockedWSError(ctx context.Context, conn *coderws.Conn) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	payload, err := json.Marshal(gin.H{
-		"event_id": "evt_cyber_session_blocked",
-		"type":     "error",
-		"error": gin.H{
-			"type":    "permission_error",
-			"code":    "session_blocked_by_cyber_policy",
-			"message": cyberSessionBlockedClientMsg,
-		},
-	})
-	if err != nil {
-		payload = []byte(`{"event_id":"evt_cyber_session_blocked","type":"error","error":{"type":"permission_error","code":"session_blocked_by_cyber_policy","message":"This session is blocked by cyber-security policy, please start a new session"}}`)
-	}
+	e := publicerror.Local(http.StatusForbidden, "permission_error", "session_blocked_by_cyber_policy", "")
+	payload, _ := json.Marshal(gin.H{"event_id": "evt_cyber_session_blocked", "type": "error", "error": e.Object()})
 	writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	_ = conn.Write(writeCtx, coderws.MessageText, payload)
@@ -5019,24 +4987,17 @@ func (h *OpenAIGatewayHandler) rejectIfCyberSessionBlocked(c *gin.Context, apiKe
 	// 写 JSON（#3887）。
 	if service.StopOpenAICompactSSEKeepaliveCommitted(c) {
 		service.MarkOpsStreamError(c, "permission_error", cyberSessionBlockedClientMsg, http.StatusForbidden)
-		if writeResponsesFailedSSE(c, "permission_error", "", cyberSessionBlockedClientMsg) {
+		if writeResponsesFailedSSE(c, http.StatusForbidden, "permission_error", "session_blocked_by_cyber_policy", cyberSessionBlockedClientMsg) {
 			h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, key)
 			return true
 		}
 	}
-	switch format {
-	case cyberBlockFormatAnthropic:
-		c.JSON(http.StatusForbidden, gin.H{"type": "error", "error": gin.H{
-			"type":    "permission_error",
-			"message": cyberSessionBlockedClientMsg,
-		}})
-	default: // cyberBlockFormatResponses 与 cyberBlockFormatChat：同构的 OpenAI error envelope
-		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
-			"type":    "permission_error",
-			"code":    "session_blocked_by_cyber_policy",
-			"message": cyberSessionBlockedClientMsg,
-		}})
+	protocol := publicerror.OpenAI
+	if format == cyberBlockFormatAnthropic {
+		protocol = publicerror.Anthropic
 	}
+	e := publicerror.Local(http.StatusForbidden, "permission_error", "session_blocked_by_cyber_policy", cyberSessionBlockedClientMsg)
+	publicerror.Write(c, protocol, e)
 	h.enqueueCyberSessionBlockedOpsEntry(c, apiKey, model, key)
 	return true
 }

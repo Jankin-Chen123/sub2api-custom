@@ -145,7 +145,7 @@ func TestResolveGeminiCachedContentBinding(t *testing.T) {
 			[]byte(`{"cachedContent":"cachedContents/foreign","contents":[]}`))
 		require.False(t, ok)
 		require.Equal(t, http.StatusForbidden, rec.Code)
-		require.Contains(t, rec.Body.String(), service.GeminiCachedContentNotFoundMessage)
+		require.Contains(t, rec.Body.String(), "缓存不存在、已过期或当前密钥无权访问，请检查缓存引用。")
 	})
 
 	t.Run("model must match the cache literally", func(t *testing.T) {
@@ -154,7 +154,7 @@ func TestResolveGeminiCachedContentBinding(t *testing.T) {
 			[]byte(`{"cachedContent":"cachedContents/abc","contents":[]}`))
 		require.False(t, ok)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
-		require.Contains(t, rec.Body.String(), "has to be the same")
+		require.Contains(t, rec.Body.String(), "请求模型必须与创建缓存时使用的模型一致。")
 	})
 
 	t.Run("composite groups are rejected", func(t *testing.T) {
@@ -211,7 +211,7 @@ func TestGeminiCachedContentsListAndGet(t *testing.T) {
 	c.Params = gin.Params{{Key: "cacheID", Value: "foreign"}}
 	h.GeminiCachedContentsGet(c)
 	require.Equal(t, http.StatusForbidden, rec.Code)
-	require.True(t, strings.Contains(rec.Body.String(), service.GeminiCachedContentNotFoundMessage))
+	require.True(t, strings.Contains(rec.Body.String(), "缓存不存在、已过期或当前密钥无权访问，请检查缓存引用。"))
 }
 
 func TestHandleGeminiCachedContentFailoverExhausted(t *testing.T) {
@@ -221,20 +221,20 @@ func TestHandleGeminiCachedContentFailoverExhausted(t *testing.T) {
 
 	c, rec := newGeminiCachedContentTestContext(http.MethodPost, "/v1beta/models/gemini-3.8-flash:generateContent", apiKey)
 	h.handleGeminiCachedContentFailoverExhausted(c, &service.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable, ResponseBody: []byte(unavailable), BoundUpstreamPassthrough: true})
-	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "绑定缓存的请求无账号可换，上游网关的 503 原样返回")
-	require.JSONEq(t, unavailable, rec.Body.String())
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code, "绑定缓存的请求无账号可换，保留 503")
+	require.JSONEq(t, `{"error":{"code":503,"message":"服务暂时不可用，请稍后重试。","status":"UNAVAILABLE"}}`, rec.Body.String())
 
 	c, rec = newGeminiCachedContentTestContext(http.MethodPost, "/v1beta/models/gemini-3.8-flash:generateContent", apiKey)
 	h.handleGeminiCachedContentFailoverExhausted(c, &service.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests, ResponseBody: []byte(`{"error":{"code":429,"message":"Too many pending requests, please retry later","status":"RESOURCE_EXHAUSTED"}}`), BoundUpstreamPassthrough: true})
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
-	require.Contains(t, rec.Body.String(), "Too many pending requests")
+	require.Contains(t, rec.Body.String(), "请求暂时受限，请稍后重试。")
 
 	officialQuota := `{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}`
 	c, rec = newGeminiCachedContentTestContext(http.MethodPost, "/v1beta/models/gemini-3.8-flash:generateContent", apiKey)
 	h.handleGeminiCachedContentFailoverExhausted(c, &service.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests, ResponseBody: []byte(officialQuota)})
 	require.Equal(t, http.StatusTooManyRequests, rec.Code, "官方账号的限流按普通 Gemini 路径映射")
 	require.NotContains(t, rec.Body.String(), "FreeTier", "不向客户端暴露上游账号的配额明细")
-	require.Contains(t, rec.Body.String(), "Upstream rate limit exceeded")
+	require.Contains(t, rec.Body.String(), "请求暂时受限，请稍后重试。")
 
 	c, rec = newGeminiCachedContentTestContext(http.MethodPost, "/v1beta/models/gemini-3.8-flash:generateContent", apiKey)
 	h.handleGeminiCachedContentFailoverExhausted(c, &service.UpstreamFailoverError{StatusCode: http.StatusUnauthorized, ResponseBody: []byte(`{"error":{"code":401,"message":"bad key"}}`)})
@@ -242,7 +242,7 @@ func TestHandleGeminiCachedContentFailoverExhausted(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), "bad key")
 }
 
-func TestWriteGeminiCachedContentUpstreamError_RateLimitMappedUnlessUpstreamGateway(t *testing.T) {
+func TestWriteGeminiCachedContentUpstreamError_PreservesRateLimitWithoutProviderQuotaDetails(t *testing.T) {
 	h := &GatewayHandler{}
 	apiKey := geminiCachedContentTestAPIKey(service.PlatformGemini)
 	quota := `{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED","details":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}}`
@@ -255,10 +255,10 @@ func TestWriteGeminiCachedContentUpstreamError_RateLimitMappedUnlessUpstreamGate
 	c, rec = newGeminiCachedContentTestContext(http.MethodPost, "/v1beta/cachedContents", apiKey)
 	h.writeGeminiCachedContentUpstreamError(c, &service.GeminiCachedContentUpstreamError{StatusCode: http.StatusTooManyRequests, Body: []byte(quota), UpstreamGateway: true})
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
-	require.JSONEq(t, quota, rec.Body.String(), "上游网关账号的限流反映持有缓存的上游账号状态，原样回写")
+	require.JSONEq(t, `{"error":{"code":429,"message":"请求暂时受限，请稍后重试。","status":"RESOURCE_EXHAUSTED"}}`, rec.Body.String(), "保留持有缓存账号的限流状态而不回传配额细节")
 
 	c, rec = newGeminiCachedContentTestContext(http.MethodPost, "/v1beta/cachedContents", apiKey)
 	h.writeGeminiCachedContentUpstreamError(c, &service.GeminiCachedContentUpstreamError{StatusCode: http.StatusBadRequest, Body: []byte(`{"error":{"code":400,"message":"Cached content is too small","status":"INVALID_ARGUMENT"}}`)})
 	require.Equal(t, http.StatusBadRequest, rec.Code)
-	require.Contains(t, rec.Body.String(), "too small", "请求校验类错误仍原样回写")
+	require.Contains(t, rec.Body.String(), "缓存内容太短，请增加输入内容后重试。", "请求校验类错误保留 400")
 }

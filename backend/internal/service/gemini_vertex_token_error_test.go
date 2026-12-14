@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -203,5 +202,6 @@ func TestGeminiForwardNative_OtherVertexTokenErrorKeepsAccountState(t *testing.T
 	require.Zero(t, repo.setErrCalls, "未识别的换 token 失败不改账号状态")
 	require.Zero(t, httpStub.calls)
 	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.True(t, strings.Contains(rec.Body.String(), "Invalid JWT Signature."))
+	require.Contains(t, rec.Body.String(), "服务暂时不可用，请稍后重试。")
+	require.NotContains(t, rec.Body.String(), "Invalid JWT Signature.")
 }

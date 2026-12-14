@@ -420,7 +420,7 @@ func TestDedicatedImageWriteServiceErrorMapsTransportFailuresToGatewayStatus(t *
 		Code: "image_upstream_timeout", Err: errors.New("context deadline exceeded"),
 	})
 	require.Equal(t, http.StatusGatewayTimeout, recorder.Code)
-	require.Contains(t, recorder.Body.String(), "image_upstream_timeout")
+	require.Contains(t, recorder.Body.String(), "image_generation_timeout")
 }
 
 func TestDedicatedImagePublicErrorMessageDoesNotExposeProviderDetails(t *testing.T) {

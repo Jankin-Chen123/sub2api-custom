@@ -61,6 +61,14 @@ type RelayTurnResult struct {
 	StartedAt             time.Time
 	Duration              time.Duration
 	FirstTokenMs          *int
+	FirstEventMs          *int
+	FirstSemanticMs       *int
+	TerminalAttribution   RelayErrorAttribution
+}
+
+type RelayErrorAttribution struct {
+	RequestScoped bool
+	Deterministic bool
 }
 
 type RelayExit struct {
@@ -90,7 +98,13 @@ type RelayOptions struct {
 	// IsFirstTokenEvent decides which upstream event marks the first token.
 	// Nil keeps the built-in delta-based rule.
 	IsFirstTokenEvent func(eventType string, message []byte) bool
-	Now               func() time.Time
+	// IsSemanticEvent enables a separate content timing independent of the
+	// configured first-token metric. It is only called for active turns.
+	IsSemanticEvent func(eventType string, message []byte) bool
+	// AttributeTerminalError carries classification flags without retaining
+	// the original terminal payload.
+	AttributeTerminalError func(eventType string, message []byte) RelayErrorAttribution
+	Now                    func() time.Time
 }
 
 type RelayTraceEvent struct {
@@ -120,6 +134,8 @@ type relayState struct {
 	activeTurn              *relayTurnTiming
 	pendingBareError        *observedUpstreamEvent
 	isFirstTokenEvent       func(eventType string, message []byte) bool
+	isSemanticEvent         func(eventType string, message []byte) bool
+	attributeTerminalError  func(eventType string, message []byte) RelayErrorAttribution
 }
 
 type relayExitSignal struct {
@@ -140,11 +156,16 @@ type observedUpstreamEvent struct {
 	responseServiceTier string
 	duration            time.Duration
 	firstToken          *int
+	firstEvent          *int
+	firstSemantic       *int
+	terminalAttribution RelayErrorAttribution
 }
 
 type relayTurnTiming struct {
 	startAt               time.Time
 	firstTokenMs          *int
+	firstEventMs          *int
+	firstSemanticMs       *int
 	firstResponseModel    string
 	terminalResponseModel string
 	responseModelConflict bool
@@ -185,7 +206,10 @@ func Relay(
 		firstMessageType = coderws.MessageText
 	}
 	startAt := nowFn()
-	state := &relayState{requestModel: result.RequestModel, isFirstTokenEvent: options.IsFirstTokenEvent}
+	state := &relayState{
+		requestModel: result.RequestModel, isFirstTokenEvent: options.IsFirstTokenEvent,
+		isSemanticEvent: options.IsSemanticEvent, attributeTerminalError: options.AttributeTerminalError,
+	}
 	if isClientResponseCreateFrame(firstMessageType, firstClientMessage) {
 		firstTurnStartedAt := options.FirstTurnStartedAt
 		if firstTurnStartedAt.IsZero() {
@@ -798,11 +822,24 @@ func observeUpstreamMessage(
 			turnTiming.firstTokenMs = &ms
 		}
 	}
+	if turnTiming != nil && state.isSemanticEvent != nil {
+		if turnTiming.firstEventMs == nil {
+			ms := max(int(now.Sub(turnTiming.startAt).Milliseconds()), 1)
+			turnTiming.firstEventMs = &ms
+		}
+		if turnTiming.firstSemanticMs == nil && !isTerminalEvent(eventType) && state.isSemanticEvent(eventType, message) {
+			ms := max(int(now.Sub(turnTiming.startAt).Milliseconds()), 1)
+			turnTiming.firstSemanticMs = &ms
+		}
+	}
 	observeRelayTurnResponseModel(turnTiming, firstRelayResponseModel(message), isTerminalEvent(eventType))
 	if !isTerminalEvent(eventType) {
 		return observed
 	}
 	observeRelayTurnResponseServiceTier(turnTiming, firstRelayResponseServiceTier(message))
+	if state.attributeTerminalError != nil {
+		observed.terminalAttribution = state.attributeTerminalError(eventType, message)
+	}
 	state.terminalEventType = eventType
 	if eventType == "error" {
 		// Some Responses servers emit error immediately before response.failed.
@@ -872,6 +909,8 @@ func finalizeObservedRelayTerminal(state *relayState, observed observedUpstreamE
 			observed.startedAt = turnTiming.startAt
 			observed.duration = duration
 			observed.firstToken = openAIWSRelayCloneIntPtr(turnTiming.firstTokenMs)
+			observed.firstEvent = openAIWSRelayCloneIntPtr(turnTiming.firstEventMs)
+			observed.firstSemantic = openAIWSRelayCloneIntPtr(turnTiming.firstSemanticMs)
 		}
 	} else {
 		state.consumePendingTurnStartedAt()
@@ -907,6 +946,9 @@ func emitTurnComplete(
 		StartedAt:             observed.startedAt,
 		Duration:              observed.duration,
 		FirstTokenMs:          openAIWSRelayCloneIntPtr(observed.firstToken),
+		FirstEventMs:          openAIWSRelayCloneIntPtr(observed.firstEvent),
+		FirstSemanticMs:       openAIWSRelayCloneIntPtr(observed.firstSemantic),
+		TerminalAttribution:   observed.terminalAttribution,
 	})
 }
 

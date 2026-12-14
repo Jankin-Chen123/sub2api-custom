@@ -130,7 +130,8 @@ data: {"error":{"code":429,"message":"Resource has been exhausted (e.g. check qu
 		"gemini-3.7-flash", "streamGenerateContent", true, geminiSignalTestRequest())
 	require.NoError(t, err)
 	require.NotNil(t, result)
-	require.Equal(t, body, rec.Body.String(), "错误信封也原样透传，交给 SDK 客户端按错误处理")
+	want := strings.Replace(body, "Resource has been exhausted (e.g. check quota).", "请求暂时受限，请稍后重试。", 1)
+	require.Equal(t, want, rec.Body.String(), "保留可供 SDK 解析的错误信封、状态和 SSE 边界")
 	require.Equal(t, 10, result.Usage.InputTokens)
 	require.Equal(t, 2, result.Usage.OutputTokens)
 
@@ -309,7 +310,8 @@ data: {"error":{"code":503,"message":"The model is overloaded. Please try again 
 	_, err := svc.ForwardNative(context.Background(), c, geminiSignalTestAccount(),
 		"gemini-3.7-flash", "streamGenerateContent", true, geminiSignalTestRequest())
 	require.NoError(t, err)
-	require.Equal(t, body, rec.Body.String())
+	want := strings.Replace(body, "The model is overloaded. Please try again later.", "服务暂时不可用，请稍后重试。", 1)
+	require.Equal(t, want, rec.Body.String())
 
 	streamErrs := GetOpsStreamErrors(c)
 	require.Len(t, streamErrs, 1)

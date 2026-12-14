@@ -138,7 +138,7 @@ func TestWriteOpenAICompactSSEBridge_AfterKeepaliveCommitFailureEmitsFailedEvent
 	require.Equal(t, "response.failed", events[0][0])
 	require.Equal(t, "failed", gjson.Get(events[0][1], "response.status").String())
 	require.Equal(t, "grok-build-0.1", gjson.Get(events[0][1], "response.model").String())
-	require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "upstream exploded")
+	require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "服务暂时不可用，请稍后重试。")
 	require.NotEmpty(t, gjson.Get(events[0][1], "response.id").String())
 
 	streamErr, ok := GetOpsStreamError(c)
@@ -306,8 +306,8 @@ func TestWriteOpenAIFastPolicyBlockedResponse_AfterKeepaliveCommit(t *testing.T)
 	events := parseCompactBridgeSSE(t, stripKeepaliveComments(rec.Body.String()))
 	require.Len(t, events, 1)
 	require.Equal(t, "response.failed", events[0][0])
-	require.Equal(t, "permission_error", gjson.Get(events[0][1], "response.error.code").String())
-	require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "tier blocked")
+	require.Equal(t, "service_tier_not_allowed", gjson.Get(events[0][1], "response.error.code").String())
+	require.Contains(t, gjson.Get(events[0][1], "response.error.message").String(), "当前分组不允许所选服务等级，请调整 service_tier 后重试。")
 }
 
 // failover"是否已写响应"判定的口径：心跳字节必须被排除，否则 compact 在

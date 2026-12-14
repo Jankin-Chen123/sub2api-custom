@@ -14,6 +14,7 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/publicerror"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -609,8 +610,7 @@ func (h *GatewayHandler) resolveGeminiCachedContentBinding(c *gin.Context, reqLo
 		return nil, nil, false
 	}
 	if record.Model != modelName {
-		googleError(c, http.StatusBadRequest, fmt.Sprintf(
-			"Model used by GenerateContent request (models/%s) and CachedContent (models/%s) has to be the same.", modelName, record.Model))
+		googleErrorWithType(c, http.StatusBadRequest, "invalid_request_error", "cached_content_model_mismatch", "")
 		return nil, nil, false
 	}
 	rewritten, err := service.RewriteGeminiCachedContentReference(body, ref, record.UpstreamName)
@@ -758,7 +758,7 @@ func writeGeminiCachedContentMutationConflict(c *gin.Context) {
 	c.JSON(http.StatusConflict, gin.H{
 		"error": gin.H{
 			"code":    http.StatusConflict,
-			"message": "Another update to this cached content is in progress, please retry later",
+			"message": "此缓存正在更新，请稍后重试。",
 			"status":  "ABORTED",
 		},
 	})
@@ -781,7 +781,7 @@ func (h *GatewayHandler) writeGeminiCachedContentUpstreamError(c *gin.Context, u
 	service.SetOpsUpstreamError(c, status, message, "")
 	if upErr.NotFound() {
 		service.MarkOpsRequestScopedError(c, "permission_error")
-		c.Data(http.StatusForbidden, "application/json", []byte(service.GeminiCachedContentNotFoundResponse))
+		googleError(c, http.StatusForbidden, service.GeminiCachedContentNotFoundMessage)
 		return
 	}
 	if (status == http.StatusTooManyRequests || status >= http.StatusInternalServerError) && !upErr.UpstreamGateway {
@@ -799,7 +799,7 @@ func (h *GatewayHandler) writeGeminiCachedContentUpstreamError(c *gin.Context, u
 		googleError(c, status, message)
 		return
 	}
-	c.Data(status, "application/json", upErr.Body)
+	publicerror.Write(c, publicerror.Gemini, publicerror.Upstream(status, upErr.Body))
 }
 
 func extractGoogleErrorMessage(body []byte) string {
@@ -851,5 +851,5 @@ func (h *GatewayHandler) handleGeminiCachedContentFailoverExhausted(c *gin.Conte
 		return
 	}
 	service.SetOpsUpstreamError(c, failoverErr.StatusCode, service.ExtractUpstreamErrorMessage(failoverErr.ResponseBody), "")
-	c.Data(failoverErr.StatusCode, "application/json", failoverErr.ResponseBody)
+	publicerror.Write(c, publicerror.Gemini, publicerror.Upstream(failoverErr.StatusCode, failoverErr.ResponseBody))
 }

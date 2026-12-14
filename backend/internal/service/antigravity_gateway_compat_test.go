@@ -585,7 +585,7 @@ func TestAntigravityCompatRejectsUnsupportedAccountType(t *testing.T) {
 			require.Error(t, err)
 			require.Nil(t, result)
 			require.Equal(t, http.StatusBadRequest, recorder.Code)
-			require.Contains(t, recorder.Body.String(), "native OAuth account required for antigravity compatibility mode")
+			require.Contains(t, recorder.Body.String(), "请求参数无效，请检查接口要求后重试。")
 		})
 	}
 }
@@ -1120,7 +1120,7 @@ func TestAntigravityCompatStreamErrorCommitsSingleTerminalFrame(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, result)
 	require.True(t, IsResponseCommitted(c))
-	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: error"))
+	require.Equal(t, 1, strings.Count(recorder.Body.String(), "event: response.failed"))
 }
 
 func TestAntigravityCompatKeepaliveAfterFirstEvent(t *testing.T) {
@@ -1197,8 +1197,8 @@ func TestAntigravityCompatHandlerPreContentKeepalive(t *testing.T) {
 		line    string
 		want    string
 	}{
-		{"silent chat", func() antigravityCompatStreamAdapter { return newAntigravityChatStreamAdapter("gemini-3.1-pro", false) }, "", `"upstream_error"`},
-		{"signature-only responses", func() antigravityCompatStreamAdapter { return newAntigravityResponsesStreamAdapter("gemini-3.1-pro") }, `data: {"response":{"candidates":[{"content":{"parts":[{"thoughtSignature":"sig","text":""}]}}]}}` + "\n\n", "event: error"},
+		{"silent chat", func() antigravityCompatStreamAdapter { return newAntigravityChatStreamAdapter("gemini-3.1-pro", false) }, "", `"api_error"`},
+		{"signature-only responses", func() antigravityCompatStreamAdapter { return newAntigravityResponsesStreamAdapter("gemini-3.1-pro") }, `data: {"response":{"candidates":[{"content":{"parts":[{"thoughtSignature":"sig","text":""}]}}]}}` + "\n\n", "event: response.failed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := newAntigravityCompatService(config.GatewayConfig{MaxLineSize: defaultMaxLineSize, StreamDataIntervalTimeout: 30}, nil)
@@ -1255,7 +1255,7 @@ func TestAntigravityCompatHandlerRepeatsPreContentKeepalive(t *testing.T) {
 		require.NoError(t, pipeWriter.Close())
 		require.Error(t, <-done)
 		require.GreaterOrEqual(t, strings.Count(recorder.Body.String(), ": ping\n\n"), 3)
-		require.Contains(t, recorder.Body.String(), "event: error")
+		require.Contains(t, recorder.Body.String(), "event: response.failed")
 		require.True(t, IsResponseCommitted(c))
 	})
 }
@@ -1296,7 +1296,7 @@ func TestAntigravityCompatHandlerPreContentDeadlineWithCommentOnlyStream(t *test
 		t.Fatal("comment-only stream exceeded pre-content deadline")
 	}
 	require.Contains(t, recorder.Body.String(), ": ping\n\n")
-	require.Contains(t, recorder.Body.String(), "event: error")
+	require.Contains(t, recorder.Body.String(), "event: response.failed")
 	require.True(t, IsResponseCommitted(c))
 	_ = pipeWriter.Close()
 }
@@ -1360,8 +1360,8 @@ func TestAntigravityCompatEmptyAfterKeepaliveReportsStreamError(t *testing.T) {
 		adapter antigravityCompatStreamAdapter
 		want    string
 	}{
-		{"chat completions", newAntigravityChatStreamAdapter("gemini-3.1-pro", false), `"upstream_error"`},
-		{"responses", newAntigravityResponsesStreamAdapter("gemini-3.1-pro"), "event: error"},
+		{"chat completions", newAntigravityChatStreamAdapter("gemini-3.1-pro", false), `"api_error"`},
+		{"responses", newAntigravityResponsesStreamAdapter("gemini-3.1-pro"), "event: response.failed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, recorder := newAntigravityCompatContext(http.MethodPost, "/", nil)

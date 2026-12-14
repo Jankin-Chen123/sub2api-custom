@@ -48,6 +48,7 @@ describe('error passthrough enabled state', () => {
   it('allows sequential toggles in both directions', async () => {
     mocks.toggleEnabled.mockImplementation((_id: number, enabled: boolean) => Promise.resolve(rule(enabled)))
     const wrapper = await openRules()
+    expect(wrapper.text()).toContain('admin.errorPassthrough.normalizedBody')
     const toggle = wrapper.get('tbody button.relative')
     await toggle.trigger('click')
     await flushPromises()

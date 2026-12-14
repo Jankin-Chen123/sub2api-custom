@@ -1,0 +1,591 @@
+package service
+
+import (
+	"context"
+	"encoding/binary"
+	"hash/fnv"
+	"math"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+)
+
+type AdaptiveSchedulerProtocol string
+
+const (
+	AdaptiveSchedulerResponses AdaptiveSchedulerProtocol = "responses"
+	AdaptiveSchedulerChat      AdaptiveSchedulerProtocol = "chat_completions"
+	AdaptiveSchedulerMessages  AdaptiveSchedulerProtocol = "messages"
+	AdaptiveSchedulerWS        AdaptiveSchedulerProtocol = "websocket"
+)
+
+type adaptiveSchedulerFeatures struct {
+	protocol AdaptiveSchedulerProtocol
+	stream   bool
+	warm     bool
+	exact    bool
+	size     uint8
+	effort   string
+	tier     string
+}
+
+func (f adaptiveSchedulerFeatures) broader() adaptiveSchedulerFeatures {
+	return adaptiveSchedulerFeatures{protocol: f.protocol, stream: f.stream, warm: f.warm, tier: f.tier}
+}
+
+type adaptiveSchedulerRequestKey struct{}
+type adaptiveSchedulerSelectionKey struct{}
+
+type adaptiveSchedulerRequest struct {
+	settings        *SettingService
+	config          AdaptiveSchedulerConfig
+	features        adaptiveSchedulerFeatures
+	groupID         atomic.Int64
+	warm            atomic.Int64
+	streamAttempt   atomic.Pointer[adaptiveSchedulerAttempt]
+	lastBadSupplier atomic.Pointer[string]
+	selectedModel   atomic.Pointer[adaptiveSchedulerSelectedModel]
+}
+
+type adaptiveSchedulerSelectedModel struct {
+	accountID int64
+	model     string
+}
+
+func (s *OpenAIGatewayService) PrepareAdaptiveSchedulerRequest(ctx context.Context, protocol AdaptiveSchedulerProtocol, body []byte, stream bool) context.Context {
+	return s.settingService.prepareAdaptiveSchedulerRequest(ctx, protocol, body, stream)
+}
+
+func (s *GatewayService) PrepareAdaptiveSchedulerRequest(ctx context.Context, protocol AdaptiveSchedulerProtocol, body []byte, stream bool) context.Context {
+	return s.settingService.prepareAdaptiveSchedulerRequest(ctx, protocol, body, stream)
+}
+
+func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, protocol AdaptiveSchedulerProtocol, body []byte, stream bool) context.Context {
+	cached := s.adaptiveSchedulerConfig()
+	if !cached.active {
+		return ctx
+	}
+
+	features := adaptiveSchedulerRequestFeatures(protocol, body, stream)
+	return context.WithValue(ctx, adaptiveSchedulerRequestKey{}, &adaptiveSchedulerRequest{
+		settings: s, config: cached.config, features: features,
+	})
+}
+
+func adaptiveSchedulerRequestFeatures(protocol AdaptiveSchedulerProtocol, body []byte, stream bool) adaptiveSchedulerFeatures {
+	// This view borrows the request buffer during extraction. Keep only small
+	// categorical values so even a WebSocket turn cannot retain its payload.
+	view := openAIRequestPayloadView(body)
+	effort := view.Get("reasoning.effort").String()
+	if effort == "" {
+		effort = view.Get("reasoning_effort").String()
+	}
+	if effort == "" {
+		effort = view.Get("output_config.effort").String()
+	}
+	tier := view.Get("service_tier").String()
+	if tier == "" {
+		tier = view.Get("speed").String()
+	}
+
+	var size uint8
+	switch {
+	case len(body) <= 4<<10:
+		size = 1
+	case len(body) <= 48<<10:
+		size = 2
+	case len(body) <= 256<<10:
+		size = 3
+	default:
+		size = 4
+	}
+	switch effort {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		effort = strings.Clone(effort)
+	case "":
+		if view.Get("thinking.type").String() == "enabled" || view.Get("thinking.type").String() == "adaptive" {
+			effort = "thinking"
+		}
+	default:
+		effort = "other"
+	}
+	switch tier {
+	case "priority", "fast", "ultra_fast":
+		tier = "fast"
+	case "flex":
+		tier = "flex"
+	default:
+		tier = ""
+	}
+	return adaptiveSchedulerFeatures{protocol: protocol, stream: stream, exact: true, size: size, effort: effort, tier: tier}
+}
+
+func adaptiveRequestFromContext(ctx context.Context) *adaptiveSchedulerRequest {
+	if ctx == nil {
+		return nil
+	}
+	request, _ := ctx.Value(adaptiveSchedulerRequestKey{}).(*adaptiveSchedulerRequest)
+	return request
+}
+
+func adaptiveSchedulerContextPlatform(platform string) bool {
+	return platform == PlatformOpenAI || platform == PlatformAnthropic
+}
+
+func newAdaptiveSchedulerSelection(ctx context.Context, groupID *int64, platform, model, session string) (context.Context, *adaptiveSchedulerSelection) {
+	request := adaptiveRequestFromContext(ctx)
+	if request == nil || !adaptiveSchedulerContextPlatform(platform) {
+		return ctx, nil
+	}
+	id := derefGroupID(groupID)
+	request.groupID.Store(id)
+	policy := request.config.forGroup(id)
+	modelForMapping := model
+	model = adaptiveSchedulerModel(model)
+	if policy.Mode == AdaptiveSchedulerOff || model == "" {
+		return ctx, nil
+	}
+
+	userID, _ := ctx.Value(ctxkey.UserID).(int64)
+	cohort, exploration, stable := adaptiveSchedulerCohort(id, userID, session)
+	scope := &adaptiveSchedulerSelection{
+		request: request, policy: policy, stable: stable, seed: exploration, requestedModel: modelForMapping,
+		enforce: policy.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(policy.RolloutPercent)*100,
+		decision: AdaptiveSchedulerDecision{
+			At: time.Now(), RequestID: selectionFailureRequestID(ctx), GroupID: id, Platform: platform, Model: model,
+			Protocol: request.features.protocol, Mode: policy.Mode, Profile: policy.Profile,
+		},
+	}
+	return context.WithValue(ctx, adaptiveSchedulerSelectionKey{}, scope), scope
+}
+
+func adaptiveSchedulerCohort(groupID, userID int64, session string) (cohort, exploration uint64, stable bool) {
+	if session == "" && userID <= 0 {
+		return 0, 0, false
+	}
+	hash := fnv.New64a()
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], uint64(groupID))
+	_, _ = hash.Write(buf[:])
+	if session != "" {
+		_, _ = hash.Write([]byte{1})
+		_, _ = hash.Write([]byte(session))
+	} else {
+		_, _ = hash.Write([]byte{2})
+		binary.LittleEndian.PutUint64(buf[:], uint64(userID))
+		_, _ = hash.Write(buf[:])
+	}
+	cohort = hash.Sum64()
+	rng := newOpenAISelectionRNG(cohort ^ 0x7ac157404ce9ddb3)
+	exploration = rng.nextUint64()
+	return cohort, exploration, true
+}
+
+func adaptiveSchedulerModel(model string) string {
+	model = strings.ToLower(strings.TrimSpace(model))
+	if len(model) > 128 {
+		return ""
+	}
+	for _, char := range model {
+		if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' {
+			continue
+		}
+		switch char {
+		case '.', '_', '-', ':', '/', '[', ']':
+		default:
+			return ""
+		}
+	}
+	return model
+}
+
+type adaptiveSchedulerSelection struct {
+	request           *adaptiveSchedulerRequest
+	policy            AdaptiveSchedulerPolicy
+	decision          AdaptiveSchedulerDecision
+	enforce           bool
+	stable            bool
+	seed              uint64
+	costLimit         float64
+	costModel         string
+	requestedModel    string
+	promoted          int64
+	pinned            bool
+	planned           bool
+	applied           bool
+	legacyEligibility func(*Account) bool
+	resolveModel      func(*Account) string
+}
+
+func adaptiveSelectionFromContext(ctx context.Context) *adaptiveSchedulerSelection {
+	scope, _ := ctx.Value(adaptiveSchedulerSelectionKey{}).(*adaptiveSchedulerSelection)
+	return scope
+}
+
+type adaptiveSchedulerCandidate struct {
+	account *Account
+	load    *AccountLoadInfo
+}
+
+func adaptiveSchedulerAccountReady(candidate adaptiveSchedulerCandidate) bool {
+	if candidate.account == nil || candidate.load == nil || candidate.load.LoadRate >= 100 {
+		return false
+	}
+	return candidate.account.Concurrency <= 0 || candidate.load.CurrentConcurrency < candidate.account.Concurrency
+}
+
+func (s *adaptiveSchedulerSelection) choose(ctx context.Context, baseline adaptiveSchedulerCandidate, pool []adaptiveSchedulerCandidate, existingAffinity, retry bool) int64 {
+	if s == nil || s.planned || !adaptiveSchedulerAccountReady(baseline) {
+		return 0
+	}
+	s.planned = true
+	now := time.Now()
+	s.decision.BaselineAccountID = baseline.account.ID
+	s.decision.ProposedAccountID = baseline.account.ID
+	s.decision.CandidateCount = len(pool)
+	s.decision.Reason = "no_comparable_candidates"
+	s.decision.Exploration = false
+	s.promoted = 0
+	if existingAffinity || s.pinned {
+		s.decision.Reason = "existing_affinity"
+		return 0
+	}
+	baselineRate, rateKnown := adaptiveSchedulerRate(baseline.account, now)
+	baselineModel := s.accountModel(baseline.account)
+	if !rateKnown || baselineModel == "" || s.request.features.tier == "fast" ||
+		(s.legacyEligibility != nil && !s.legacyEligibility(baseline.account)) {
+		s.decision.Reason = "cost_guard"
+		return 0
+	}
+	s.costModel = baselineModel
+	s.costLimit = baselineRate * (1 + float64(s.policy.MaxCostPremiumPercent)/100)
+	bestID, exploreID := s.rank(ctx, now, baseline, baselineRate, pool, retry)
+	if exploreID > 0 {
+		s.decision.ProposedAccountID = exploreID
+		s.decision.Exploration = true
+		s.decision.Reason = "exploration"
+	} else if bestID > 0 {
+		s.decision.ProposedAccountID = bestID
+		s.decision.Reason = "ranked"
+	}
+	if !s.enforce {
+		if s.decision.Mode == AdaptiveSchedulerEnforce && s.decision.ProposedAccountID != baseline.account.ID {
+			s.decision.Reason = "outside_rollout"
+		}
+		return 0
+	}
+	if s.decision.ProposedAccountID == baseline.account.ID {
+		return 0
+	}
+	s.promoted = s.decision.ProposedAccountID
+	return s.promoted
+}
+
+func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, baseline adaptiveSchedulerCandidate, baselineRate float64, pool []adaptiveSchedulerCandidate, retry bool) (int64, int64) {
+	// Resolve monitor state and rates without holding the telemetry mutex.
+	// Both come from account snapshots or in-process monitor state.
+	type comparableCandidate struct {
+		item              adaptiveSchedulerCandidate
+		rate              float64
+		differentSupplier bool
+	}
+	lastSupplier := s.request.lastBadSupplier.Load()
+	preferAlternative := retry && lastSupplier != nil && gatewayProviderFingerprint(baseline.account) == *lastSupplier
+	comparable := make([]comparableCandidate, 0, len(pool))
+	mode := channelMonitorHealthMode(ctx, s.request.settings)
+	for _, item := range pool {
+		if !adaptiveSchedulerAccountReady(item) || item.account.ID == baseline.account.ID ||
+			item.account.Platform != baseline.account.Platform ||
+			s.accountModel(item.account) != s.costModel ||
+			(s.legacyEligibility != nil && !s.legacyEligibility(item.account)) {
+			continue
+		}
+		rate, known := adaptiveSchedulerRate(item.account, now)
+		if !known || rate > s.costLimit {
+			s.decision.Reason = "cost_guard"
+			continue
+		}
+		if s.monitorBlocks(ctx, mode, item.account.ID) {
+			continue
+		}
+		candidate := comparableCandidate{item: item, rate: rate}
+		if preferAlternative {
+			supplier := gatewayProviderFingerprint(item.account)
+			candidate.differentSupplier = supplier != "" && supplier != *lastSupplier
+		}
+		comparable = append(comparable, candidate)
+	}
+	if len(comparable) == 0 {
+		return 0, 0
+	}
+	s.decision.Reason = "insufficient_evidence"
+
+	stats := &s.request.settings.adaptiveScheduler.stats
+	stats.mu.Lock()
+	defer stats.mu.Unlock()
+	stats.pruneExpired(now)
+
+	key := adaptiveSchedulerStatsKey{
+		accountID: baseline.account.ID, platform: baseline.account.Platform, model: s.costModel,
+		features: s.request.features,
+	}
+	baseEvidence := stats.evidenceLocked(key)
+	canExplore := !retry && s.stable && s.seed%10000 < 500
+	bestScore := 0.08
+	var bestID, exploreID int64
+	var bestExploreHash uint64
+	for _, candidate := range comparable {
+		accountID := candidate.item.account.ID
+		key.accountID = accountID
+		evidence := stats.evidenceLocked(key)
+		if evidence.reliability.samples < adaptiveSchedulerMinSamples {
+			if canExplore && evidence.previousTries < adaptiveSchedulerMinSamples {
+				rng := newOpenAISelectionRNG(s.seed ^ uint64(accountID))
+				tie := rng.nextUint64()
+				if exploreID == 0 || tie > bestExploreHash {
+					bestExploreHash, exploreID = tie, accountID
+				}
+			}
+			continue
+		}
+		if baseEvidence.reliability.samples < adaptiveSchedulerMinSamples {
+			continue
+		}
+		bad := evidence.reliability.value
+		baseBad := baseEvidence.reliability.value
+		if bad >= baseBad+0.10 || (bad > 0.25 && bad >= baseBad) {
+			continue
+		}
+		score := adaptiveSchedulerScore(s.policy.Profile, baseEvidence, evidence, baselineRate, candidate.rate, baseline.load, candidate.item.load)
+		priorityDelta := float64(baseline.account.Priority) - float64(candidate.item.account.Priority)
+		score += 0.04 * math.Max(-5, math.Min(5, priorityDelta))
+		if candidate.differentSupplier {
+			score += 0.12
+		}
+		if score > bestScore {
+			bestScore, bestID = score, accountID
+		}
+	}
+	// Use an evidenced improvement ahead of spending an exploration slot.
+	if bestID != 0 {
+		exploreID = 0
+	}
+	return bestID, exploreID
+}
+
+func (s *adaptiveSchedulerSelection) monitorBlocks(ctx context.Context, mode ChannelMonitorHealthGateMode, accountID int64) bool {
+	if mode != ChannelMonitorHealthGateEnabled || s.decision.GroupID <= 0 {
+		return false
+	}
+	groupID := s.decision.GroupID
+	snapshot := channelMonitorHealthSnapshotForSelection(ctx, mode, &groupID, accountID, s.decision.Platform, s.decision.Model)
+	return snapshot != nil && channelMonitorHealthHighConfidenceUnhealthy(snapshot)
+}
+
+func adaptiveSchedulerScore(profile AdaptiveSchedulerProfile, baseline, candidate adaptiveSchedulerEvidence, baseRate, candidateRate float64, baseLoad, candidateLoad *AccountLoadInfo) float64 {
+	speedWeight, costWeight := 0.80, 0.70
+	switch profile {
+	case AdaptiveSchedulerEconomy:
+		speedWeight, costWeight = 0.35, 1.40
+	case AdaptiveSchedulerSpeed:
+		speedWeight, costWeight = 1.40, 0.30
+	}
+	baseLatency, candidateLatency := baseline.exactLatency, candidate.exactLatency
+	if baseLatency == 0 || candidateLatency == 0 {
+		baseLatency, candidateLatency = baseline.broadLatency, candidate.broadLatency
+	}
+	speedTerm := 0.0
+	if baseLatency > 0 && candidateLatency > 0 {
+		speedTerm = math.Max(-1, math.Min(1, math.Log(baseLatency/candidateLatency)))
+	}
+	costTerm := 0.0
+	if baseRate != candidateRate {
+		costTerm = math.Max(-1, math.Min(1, math.Log((baseRate+1e-6)/(candidateRate+1e-6))))
+	}
+	loadDelta := float64(baseLoad.LoadRate-candidateLoad.LoadRate) / 100
+	waitDelta := float64(baseLoad.WaitingCount - candidateLoad.WaitingCount)
+	waitTerm := math.Max(-1, math.Min(1, waitDelta/4))
+	return 1.8*(baseline.reliability.value-candidate.reliability.value) +
+		speedWeight*speedTerm + costWeight*costTerm + 0.20*loadDelta + 0.15*waitTerm
+}
+
+func (s *adaptiveSchedulerSelection) accountModel(account *Account) string {
+	if account == nil || account.Platform != s.decision.Platform {
+		return ""
+	}
+	if s.resolveModel != nil {
+		return adaptiveSchedulerModel(s.resolveModel(account))
+	}
+	var model string
+	switch account.Platform {
+	case PlatformOpenAI:
+		model = resolveOpenAIAccountUpstreamModelForRequest(account, s.requestedModel, false)
+	case PlatformAnthropic:
+		model = resolveAccountUpstreamModel(account, s.requestedModel)
+	}
+	return adaptiveSchedulerModel(model)
+}
+
+func adaptiveSchedulerRate(account *Account, now time.Time) (float64, bool) {
+	if account.IsOpenAI() && upstreamBillingProbeEnabled(account) {
+		return openAIFreshUpstreamBillingRate(account, now)
+	}
+	// Vertex, Bedrock and credentials with only an implicit billing rate
+	// cannot certify a same-model comparison against an ordinary token rate.
+	if account.Type != AccountTypeAPIKey && account.Type != AccountTypeOAuth && account.Type != AccountTypeSetupToken {
+		return 0, false
+	}
+	if account.RateMultiplier == nil {
+		return 0, false
+	}
+	rate := *account.RateMultiplier
+	return rate, rate >= 0 && !math.IsNaN(rate) && !math.IsInf(rate, 0)
+}
+
+func (s *adaptiveSchedulerSelection) allowFresh(account *Account) bool {
+	if s == nil || account == nil || account.ID != s.promoted {
+		return true
+	}
+	rate, ok := adaptiveSchedulerRate(account, time.Now())
+	if !ok || rate > s.costLimit {
+		s.decision.Reason = "cost_guard"
+		return false
+	}
+	return s.accountModel(account) == s.costModel &&
+		(s.legacyEligibility == nil || s.legacyEligibility(account))
+}
+
+func (s *adaptiveSchedulerSelection) markApplied(accountID int64) {
+	if s != nil && s.promoted > 0 && s.promoted == accountID {
+		s.applied = true
+	}
+}
+
+func (s *adaptiveSchedulerSelection) finish(selection *AccountSelectionResult, existingAffinity bool) {
+	if s == nil {
+		return
+	}
+	if selection != nil && selection.Account != nil {
+		s.decision.SelectedAccountID = selection.Account.ID
+		if s.resolveModel != nil && selection.Account.Platform == PlatformAnthropic {
+			s.request.selectedModel.Store(&adaptiveSchedulerSelectedModel{
+				accountID: selection.Account.ID, model: s.accountModel(selection.Account),
+			})
+		}
+		if existingAffinity {
+			s.request.warm.Store(selection.Account.ID)
+		} else {
+			s.request.warm.Store(0)
+		}
+	}
+	if s.decision.Reason == "" {
+		s.decision.Reason = "no_comparable_candidates"
+		if existingAffinity {
+			s.decision.Reason = "existing_affinity"
+		}
+	}
+	s.decision.Applied = s.applied && s.decision.SelectedAccountID == s.promoted
+	s.request.settings.adaptiveScheduler.stats.recordDecision(s.decision)
+}
+
+func adaptiveAccountLoadOrder(ctx context.Context, order, candidates []accountWithLoad, loads map[int64]*AccountLoadInfo, sticky, retry bool) ([]accountWithLoad, bool) {
+	scope := adaptiveSelectionFromContext(ctx)
+	if scope == nil || scope.planned || len(order) == 0 {
+		return order, false
+	}
+	pool := make([]adaptiveSchedulerCandidate, 0, len(candidates))
+	for _, item := range candidates {
+		pool = append(pool, adaptiveSchedulerCandidate{account: item.account, load: loads[item.account.ID]})
+	}
+	baseline := adaptiveSchedulerCandidate{account: order[0].account, load: loads[order[0].account.ID]}
+	id := scope.choose(ctx, baseline, pool, sticky, retry)
+	if id <= 0 {
+		return order, false
+	}
+	for _, item := range candidates {
+		if item.account.ID == id {
+			// The extra probe is subject to the promotion limit. The normal
+			// order, including this account's original position, remains.
+			return append([]accountWithLoad{item}, order...), true
+		}
+	}
+	return order, false
+}
+
+func adaptiveOpenAIPromotion(ctx context.Context, scope *adaptiveSchedulerSelection, req OpenAIAccountScheduleRequest, plan openAIAccountLoadPlan) *openAIAccountCandidateScore {
+	order := plan.selectionOrder
+	if scope.planned || len(order) == 0 {
+		return nil
+	}
+	var baseline adaptiveSchedulerCandidate
+	for _, candidate := range order {
+		if candidate.loadKnown {
+			entry := adaptiveSchedulerCandidate{account: candidate.account, load: candidate.loadInfo}
+			if adaptiveSchedulerAccountReady(entry) {
+				baseline = entry
+				break
+			}
+		}
+	}
+	pool := make([]adaptiveSchedulerCandidate, 0, len(plan.candidates))
+	for _, candidate := range plan.candidates {
+		if candidate.loadKnown {
+			pool = append(pool, adaptiveSchedulerCandidate{account: candidate.account, load: candidate.loadInfo})
+		}
+	}
+	id := scope.choose(ctx, baseline, pool, req.StickyAccountID > 0 || req.GuardianParentAccountID > 0 || req.PreserveStickyBinding, len(req.ExcludedIDs) > 0)
+	if id <= 0 {
+		return nil
+	}
+	for _, candidate := range plan.candidates {
+		if candidate.account.ID == id {
+			candidate.adaptivePromotion = true
+			return &candidate
+		}
+	}
+	return nil
+}
+
+func adaptiveAnthropicPromotion(ctx context.Context, scope *adaptiveSchedulerSelection, selected *accountWithLoad, candidates []accountWithLoad, loads map[int64]*AccountLoadInfo, sticky, retry bool) *Account {
+	if scope == nil || scope.planned {
+		return nil
+	}
+
+	pool := make([]adaptiveSchedulerCandidate, 0, len(candidates))
+	for _, entry := range candidates {
+		pool = append(pool, adaptiveSchedulerCandidate{account: entry.account, load: loads[entry.account.ID]})
+	}
+	baseline := adaptiveSchedulerCandidate{account: selected.account, load: loads[selected.account.ID]}
+	id := scope.choose(ctx, baseline, pool, sticky, retry)
+	for index := range candidates {
+		if candidates[index].account.ID == id {
+			return candidates[index].account
+		}
+	}
+	return nil
+}
+
+func (s *GatewayService) tryAcquireAdaptiveAnthropicPromotion(ctx context.Context, scope *adaptiveSchedulerSelection, groupID *int64, sessionHash string, account *Account) *AccountSelectionResult {
+	result, err := s.tryAcquireAccountSlot(ctx, account.ID, account.Concurrency)
+	if err != nil || result == nil || !result.Acquired {
+		return nil
+	}
+	selection, err := s.newSelectionResult(ctx, groupID, account, true, result.ReleaseFunc, nil)
+	if err != nil || selection == nil {
+		return nil
+	}
+	account = selection.Account
+	if account == nil || !scope.allowFresh(account) || !s.isGatewayAccountProfitEligible(ctx, account) || !s.checkAndRegisterSession(ctx, account, sessionHash) {
+		if selection.ReleaseFunc != nil {
+			selection.ReleaseFunc()
+		}
+		return nil
+	}
+	if sessionHash != "" && s.cache != nil {
+		_ = s.bindGatewayStickySessionDuringSelection(ctx, groupID, sessionHash, account.ID)
+	}
+	scope.markApplied(account.ID)
+	return selection
+}

@@ -158,7 +158,10 @@ func TestWriteAnthropicErrorAfterCommittedSSE(t *testing.T) {
 	writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", "prompt is too long")
 
 	body := rec.Body.String()
-	require.True(t, strings.HasSuffix(body, "event: error\ndata: {\"error\":{\"message\":\"prompt is too long\",\"type\":\"invalid_request_error\"},\"type\":\"error\"}\n\n"), "body: %q", body)
+	require.Contains(t, body, "event: error\ndata: ")
+	require.Contains(t, body, `"type":"invalid_request_error"`)
+	require.Contains(t, body, "输入超过模型的上下文长度限制")
+	require.NotContains(t, body, "prompt is too long")
 	for _, line := range strings.Split(body, "\n") {
 		require.False(t, strings.HasPrefix(line, "{"), "bare JSON line in SSE body: %q", line)
 	}

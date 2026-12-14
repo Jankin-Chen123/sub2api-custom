@@ -73,7 +73,7 @@ func TestOpenAIGatewayHandlerResponses_InvalidServiceTierRejected400(t *testing.
 		})
 		require.Equal(t, http.StatusBadRequest, rec.Code, "body=%s", body)
 		require.Contains(t, rec.Body.String(), "invalid_request_error", "body=%s", body)
-		require.Contains(t, rec.Body.String(), "invalid service_tier", "body=%s", body)
+		require.Contains(t, rec.Body.String(), "请求参数无效，请检查接口要求后重试。", "body=%s", body)
 	}
 }
 
@@ -89,6 +89,6 @@ func TestOpenAIGatewayHandlerChatCompletions_InvalidServiceTierRejected400(t *te
 		})
 		require.Equal(t, http.StatusBadRequest, rec.Code, "body=%s", body)
 		require.Contains(t, rec.Body.String(), "invalid_request_error", "body=%s", body)
-		require.Contains(t, rec.Body.String(), "invalid service_tier", "body=%s", body)
+		require.Contains(t, rec.Body.String(), "请求参数无效，请检查接口要求后重试。", "body=%s", body)
 	}
 }
