@@ -124,4 +124,40 @@ describe('AdaptiveSchedulerSettings', () => {
     expect((wrapper.get('[data-test="adaptive-global-profile"]').element as HTMLSelectElement).value).toBe('economy')
     expect(wrapper.text()).toContain('分组 #99')
   })
+  it('旧配置默认关闭线路保护且不污染分组覆盖', async () => {
+    const wrapper = render()
+    await flushPromises()
+    expect((wrapper.get('[data-test="supplier-circuit-mode"]').element as HTMLSelectElement).value).toBe('off')
+    await wrapper.get('[data-test="supplier-circuit-mode"]').setValue('shadow')
+    await wrapper.get('[data-test="group-select"]').setValue('7')
+    await wrapper.get('[data-test="add-group"]').trigger('click')
+    await wrapper.get('[data-test="save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.update.mock.calls[0][0].supplier_circuit).toEqual({ mode: 'shadow', rollout_percent: 0 })
+    expect(mocks.update.mock.calls[0][0].group_overrides['7']).not.toHaveProperty('supplier_circuit')
+  })
+  it('线路保护的草稿在刷新时保留，非法灰度比例不提交', async () => {
+    const data = fixture()
+    data.policy.supplier_circuit = { mode: 'shadow', rollout_percent: 20 }
+    data.telemetry.supplier_circuit = { tracked_routes: 3, open_routes: 1, half_open_routes: 0,
+      opened: 2, would_avoid: 4, avoided: 0, half_open_attempts: 1, recovered: 1 }
+    mocks.get.mockResolvedValue(data)
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('[data-test="supplier-circuit-telemetry"]').text()).toContain('确认恢复次数')
+    await wrapper.get('[data-test="supplier-circuit-mode"]').setValue('enforce')
+    await wrapper.get('[data-test="supplier-circuit-rollout"]').setValue('25')
+    await wrapper.get('[data-test="refresh"]').trigger('click')
+    await flushPromises()
+    expect((wrapper.get('[data-test="supplier-circuit-rollout"]').element as HTMLInputElement).value).toBe('25')
+    for (const value of ['101', '-1', '1.5', '']) {
+      await wrapper.get('[data-test="supplier-circuit-rollout"]').setValue(value)
+      await wrapper.get('[data-test="save"]').trigger('click')
+      expect(mocks.update).not.toHaveBeenCalled()
+    }
+    await wrapper.get('[data-test="supplier-circuit-rollout"]').setValue('25')
+    await wrapper.get('[data-test="save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.update.mock.calls[0][0].supplier_circuit).toEqual({ mode: 'enforce', rollout_percent: 25 })
+  })
 })

@@ -24,6 +24,10 @@ type adaptiveSchedulerAttempt struct {
 	deterministicFailure atomic.Bool
 	warm                 bool
 	disconnected         bool
+	supplier             *gatewaySupplierSelection
+	supplierDispatch     *gatewaySupplierDispatch
+	supplierTerminal     atomic.Bool
+	supplierMessageStart atomic.Bool
 }
 
 const (
@@ -36,10 +40,14 @@ const (
 // The caller passes the same context to the forwarder and to the result recorder.
 func BeginAdaptiveSchedulerAttempt(ctx context.Context) context.Context {
 	request := adaptiveRequestFromContext(ctx)
-	if request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
+	if request == nil {
 		return ctx
 	}
-	attempt := &adaptiveSchedulerAttempt{start: time.Now()}
+	supplier := request.supplierSelected.Swap(nil)
+	if supplier == nil && request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
+		return ctx
+	}
+	attempt := &adaptiveSchedulerAttempt{start: time.Now(), supplier: supplier}
 	request.streamAttempt.Store(attempt)
 	return context.WithValue(ctx, adaptiveSchedulerAttemptKey{}, attempt)
 }
@@ -106,6 +114,10 @@ func (s *OpenAIGatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Conte
 		markAdaptiveResponsesTerminal(attempt, result.UpstreamTerminalEvent, "")
 	}
 	outcome := adaptiveSchedulerClassifyOutcome(ctx, attempt, result != nil, (result != nil && result.ClientDisconnect) || attempt.disconnected, forwardErr)
+	observeGatewaySupplierAttempt(ctx, attempt, outcome, forwardErr)
+	if request := adaptiveRequestFromContext(ctx); request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
+		return
+	}
 	rememberAdaptiveSupplierFailure(ctx, account, outcome, forwardErr)
 	observation := adaptiveSchedulerObservation{outcome: outcome}
 	if result != nil {
@@ -149,6 +161,10 @@ func (s *GatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Context, ac
 	}
 
 	outcome := adaptiveSchedulerClassifyOutcome(ctx, attempt, result != nil, result != nil && result.ClientDisconnect, forwardErr)
+	observeGatewaySupplierAttempt(ctx, attempt, outcome, forwardErr)
+	if request := adaptiveRequestFromContext(ctx); request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
+		return
+	}
 	rememberAdaptiveSupplierFailure(ctx, account, outcome, forwardErr)
 	observation := adaptiveSchedulerObservation{outcome: outcome}
 	if result != nil {
@@ -315,6 +331,10 @@ func markAdaptiveResponsesTerminal(attempt *adaptiveSchedulerAttempt, eventType,
 			attempt.requestRejected.Store(false)
 			attempt.deterministicFailure.Store(false)
 			markAdaptiveStreamTerminal(attempt, true)
+			if attempt.supplier != nil && gjson.Valid(payload) &&
+				gjson.Get(payload, "type").String() == eventType && gatewaySupplierCompletedResponse(gjson.Get(payload, "response")) {
+				attempt.supplierTerminal.Store(true)
+			}
 		}
 	case "response.incomplete", "response.failed", "response.cancelled", "response.canceled":
 		markAdaptiveStreamTerminal(attempt, false)
@@ -361,6 +381,19 @@ func markAdaptiveAnthropicEvent(attempt *adaptiveSchedulerAttempt, payload, even
 	}
 	if eventType == "" {
 		eventType = gjson.Get(payload, "type").String()
+	}
+	if attempt.supplier != nil {
+		switch eventType {
+		case "message_start":
+			if gjson.Valid(payload) && gjson.Get(payload, "type").String() == eventType &&
+				gjson.Get(payload, "message.id").String() != "" {
+				attempt.supplierMessageStart.Store(true)
+			}
+		case "message_stop":
+			if attempt.supplierMessageStart.Load() && gjson.Valid(payload) && gjson.Get(payload, "type").String() == eventType {
+				attempt.supplierTerminal.Store(true)
+			}
+		}
 	}
 	if eventType == "error" {
 		markAdaptiveUpstreamRejection(attempt, payload)

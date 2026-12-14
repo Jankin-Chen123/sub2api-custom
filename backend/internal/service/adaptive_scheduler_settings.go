@@ -49,7 +49,18 @@ type AdaptiveSchedulerPolicy struct {
 
 type AdaptiveSchedulerConfig struct {
 	AdaptiveSchedulerPolicy
-	GroupOverrides map[string]AdaptiveSchedulerPolicy `json:"group_overrides,omitempty"`
+	GroupOverrides  map[string]AdaptiveSchedulerPolicy `json:"group_overrides,omitempty"`
+	SupplierCircuit GatewaySupplierCircuitPolicy       `json:"supplier_circuit"`
+}
+
+type GatewaySupplierCircuitPolicy struct {
+	Mode           AdaptiveSchedulerMode `json:"mode"`
+	RolloutPercent int                   `json:"rollout_percent"`
+}
+
+type GatewaySupplierCircuitPolicyUpdate struct {
+	Mode           *AdaptiveSchedulerMode `json:"mode"`
+	RolloutPercent *int                   `json:"rollout_percent"`
 }
 
 type AdaptiveSchedulerPolicyUpdate struct {
@@ -58,6 +69,7 @@ type AdaptiveSchedulerPolicyUpdate struct {
 	RolloutPercent        *int                                `json:"rollout_percent"`
 	MaxCostPremiumPercent *int                                `json:"max_cost_premium_percent"`
 	GroupOverrides        *map[string]AdaptiveSchedulerPolicy `json:"group_overrides"`
+	SupplierCircuit       *GatewaySupplierCircuitPolicyUpdate `json:"supplier_circuit"`
 }
 
 type AdaptiveSchedulerStatus struct {
@@ -78,6 +90,7 @@ type gatewayAdaptiveScheduler struct {
 	refreshing atomic.Bool
 	mu         sync.Mutex
 	stats      adaptiveSchedulerStats
+	supplier   gatewaySupplierCircuit
 }
 
 type adaptiveSchedulerSettingsStore interface {
@@ -85,9 +98,10 @@ type adaptiveSchedulerSettingsStore interface {
 }
 
 func defaultAdaptiveSchedulerConfig() AdaptiveSchedulerConfig {
-	return AdaptiveSchedulerConfig{AdaptiveSchedulerPolicy: AdaptiveSchedulerPolicy{
-		Mode: AdaptiveSchedulerOff, Profile: AdaptiveSchedulerBalanced,
-	}}
+	return AdaptiveSchedulerConfig{
+		AdaptiveSchedulerPolicy: AdaptiveSchedulerPolicy{Mode: AdaptiveSchedulerOff, Profile: AdaptiveSchedulerBalanced},
+		SupplierCircuit:         GatewaySupplierCircuitPolicy{Mode: AdaptiveSchedulerOff},
+	}
 }
 
 func (c AdaptiveSchedulerConfig) forGroup(groupID int64) AdaptiveSchedulerPolicy {
@@ -98,7 +112,7 @@ func (c AdaptiveSchedulerConfig) forGroup(groupID int64) AdaptiveSchedulerPolicy
 }
 
 func (c AdaptiveSchedulerConfig) active() bool {
-	if c.Mode != AdaptiveSchedulerOff {
+	if c.Mode != AdaptiveSchedulerOff || c.SupplierCircuit.active() {
 		return true
 	}
 	for _, override := range c.GroupOverrides {
@@ -107,6 +121,22 @@ func (c AdaptiveSchedulerConfig) active() bool {
 		}
 	}
 	return false
+}
+
+func (p GatewaySupplierCircuitPolicy) active() bool {
+	return p.Mode == AdaptiveSchedulerShadow || p.Mode == AdaptiveSchedulerEnforce
+}
+
+func (p GatewaySupplierCircuitPolicy) validate() error {
+	switch p.Mode {
+	case AdaptiveSchedulerOff, AdaptiveSchedulerShadow, AdaptiveSchedulerEnforce:
+	default:
+		return fmt.Errorf("supplier_circuit.mode must be off, shadow or enforce")
+	}
+	if p.RolloutPercent < 0 || p.RolloutPercent > 100 {
+		return fmt.Errorf("supplier_circuit.rollout_percent must be between 0 and 100")
+	}
+	return nil
 }
 
 func (p AdaptiveSchedulerPolicy) validate() error {
@@ -131,6 +161,9 @@ func (p AdaptiveSchedulerPolicy) validate() error {
 
 func (c AdaptiveSchedulerConfig) validate() error {
 	if err := c.AdaptiveSchedulerPolicy.validate(); err != nil {
+		return err
+	}
+	if err := c.SupplierCircuit.validate(); err != nil {
 		return err
 	}
 	if len(c.GroupOverrides) > adaptiveSchedulerMaxGroupOverrides {
@@ -228,8 +261,14 @@ func (s *SettingService) GetAdaptiveSchedulerStatus(ctx context.Context) Adaptiv
 	policy.GroupOverrides = maps.Clone(policy.GroupOverrides)
 	return AdaptiveSchedulerStatus{
 		Policy: policy, ConfigError: cached.loadError,
-		Telemetry: s.adaptiveScheduler.stats.snapshot(time.Now()),
+		Telemetry: runtime.telemetry(time.Now()),
 	}
+}
+
+func (r *gatewayAdaptiveScheduler) telemetry(now time.Time) AdaptiveSchedulerTelemetry {
+	telemetry := r.stats.snapshot(now)
+	telemetry.SupplierCircuit = r.supplier.snapshot(now)
+	return telemetry
 }
 
 func (s *SettingService) UpdateAdaptiveSchedulerPolicy(ctx context.Context, patch AdaptiveSchedulerPolicyUpdate) (AdaptiveSchedulerStatus, error) {
@@ -267,6 +306,14 @@ func (s *SettingService) UpdateAdaptiveSchedulerPolicy(ctx context.Context, patc
 		if patch.GroupOverrides != nil {
 			config.GroupOverrides = maps.Clone(*patch.GroupOverrides)
 		}
+		if update := patch.SupplierCircuit; update != nil {
+			if update.Mode != nil {
+				config.SupplierCircuit.Mode = *update.Mode
+			}
+			if update.RolloutPercent != nil {
+				config.SupplierCircuit.RolloutPercent = *update.RolloutPercent
+			}
+		}
 		if err := config.validate(); err != nil {
 			return AdaptiveSchedulerStatus{}, infraerrors.BadRequest("INVALID_ADAPTIVE_SCHEDULER_POLICY", err.Error())
 		}
@@ -284,7 +331,7 @@ func (s *SettingService) UpdateAdaptiveSchedulerPolicy(ctx context.Context, patc
 		now := time.Now()
 		runtime.config.Store(&cachedAdaptiveSchedulerConfig{config: config, active: config.active(), expiresAt: now.Add(adaptiveSchedulerSettingsTTL)})
 		config.GroupOverrides = maps.Clone(config.GroupOverrides)
-		return AdaptiveSchedulerStatus{Policy: config, Telemetry: runtime.stats.snapshot(now)}, nil
+		return AdaptiveSchedulerStatus{Policy: config, Telemetry: runtime.telemetry(now)}, nil
 	}
 	return AdaptiveSchedulerStatus{}, infraerrors.Conflict("ADAPTIVE_SCHEDULER_POLICY_CHANGED", "Adaptive scheduling settings changed concurrently")
 }

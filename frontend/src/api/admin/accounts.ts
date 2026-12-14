@@ -8,6 +8,7 @@ import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/ty
 import type {
   Account,
   AccountListItem,
+  AccountModelCatalogVerification,
   CreateAccountRequest,
   UpdateAccountRequest,
   PaginatedResponse,
@@ -668,6 +669,13 @@ export async function syncUpstreamModels(id: number): Promise<SyncUpstreamModels
   return data
 }
 
+export async function verifyUpstreamModelCatalog(id: number, signal?: AbortSignal): Promise<AccountModelCatalogVerification> {
+  const { data } = await apiClient.post<AccountModelCatalogVerification>(
+    `/admin/accounts/${id}/models/verify-upstream`, undefined, { signal }
+  )
+  return data
+}
+
 export interface SyncUpstreamPreviewParams {
   platform: string
   type: string
@@ -1206,6 +1214,7 @@ export const accountsAPI = {
   setSchedulable,
   getAvailableModels,
   syncUpstreamModels,
+  verifyUpstreamModelCatalog,
   syncUpstreamModelsPreview,
   generateAuthUrl,
   exchangeCode,

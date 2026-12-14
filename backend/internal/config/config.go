@@ -1284,6 +1284,8 @@ type GatewayConfig struct {
 	MaxUpstreamAttempts int `mapstructure:"max_upstream_attempts"`
 	// UpstreamRetryWindowSeconds limits when a fresh attempt may start after the first failure.
 	UpstreamRetryWindowSeconds int `mapstructure:"upstream_retry_window_seconds"`
+	// ModelCatalogAutoRecoveryEnabled enables bounded background model catalogue checks.
+	ModelCatalogAutoRecoveryEnabled bool `mapstructure:"model_catalog_auto_recovery_enabled"`
 	// Gemini 账户切换最大次数（Gemini 平台单独配置，因 API 限制更严格）
 	MaxAccountSwitchesGemini int `mapstructure:"max_account_switches_gemini"`
 	// Gemini 同账号重试次数（429/5xx 等可重试错误在换号前对同一账号的重发次数，不含首次请求）
@@ -2672,6 +2674,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.max_account_switches", 10)
 	viper.SetDefault("gateway.max_upstream_attempts", DefaultGatewayMaxUpstreamAttempts)
 	viper.SetDefault("gateway.upstream_retry_window_seconds", DefaultGatewayUpstreamRetryWindowSeconds)
+	viper.SetDefault("gateway.model_catalog_auto_recovery_enabled", false)
 	viper.SetDefault("gateway.max_account_switches_gemini", 3)
 	viper.SetDefault("gateway.max_same_account_retries_gemini", 4)
 	viper.SetDefault("gateway.force_codex_cli", false)

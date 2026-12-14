@@ -1,5 +1,22 @@
 export default {
   adaptiveScheduler: {
+    supplierCircuit: {
+      title: '供应商线路故障保护',
+      description: '多个独立凭据出现明确线路故障时，临时避开相同模型和调用路径，并通过后续真实请求试探恢复。',
+      offHint: '关闭线路保护，不收集新的熔断证据。',
+      shadowHint: '仅记录建议避开的线路，不改变请求选择，不额外发起探测。',
+      enforceHint: '按会话比例启用。只有存在权限、模型均符合要求，且成本倍率不高于原候选的替代账号时才避开故障线路。',
+      scopeHint: '独立于上方性能策略和分组覆盖。当前覆盖可确定出站路径的 OpenAI Responses 与 Claude Messages API Key 调用；保留已有会话归属。',
+      observations: '线路保护观测',
+      tracked_routes: '跟踪路径',
+      open_routes: '暂避路径',
+      half_open_routes: '试探恢复中',
+      opened: '触发保护次数',
+      would_avoid: '建议避开次数',
+      avoided: '实际避开次数',
+      half_open_attempts: '恢复试探次数',
+      recovered: '确认恢复次数'
+    },
     reasons: {
       ranked: '按近期表现与成本排序',
       exploration: '为样本较少的候选积累数据',
@@ -7,7 +24,9 @@ export default {
       cost_guard: '成本限制影响候选选择',
       existing_affinity: '保留已有会话归属',
       no_comparable_candidates: '暂无可比较的候选',
-      outside_rollout: '当前会话未进入灰度范围'
+      outside_rollout: '当前会话未进入灰度范围',
+      supplier_open: '避开出现连续故障的线路',
+      supplier_half_open: '通过当前请求检查线路是否恢复'
     },
     title: '自适应调度',
     description: '结合模型表现、成功率、成本和负载选择账号，保留分组权限与会话归属。',

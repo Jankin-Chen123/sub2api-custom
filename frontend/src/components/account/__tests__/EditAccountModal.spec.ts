@@ -7,10 +7,13 @@ import {
   setPlatformCatalog
 } from '@/constants/platformCatalog'
 
-const { updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, authIsSimpleMode } = vi.hoisted(() => ({
+const {
+  updateAccountMock, checkMixedChannelRiskMock, previewUpstreamGroup, verifyUpstreamModelCatalogMock, authIsSimpleMode
+} = vi.hoisted(() => ({
   updateAccountMock: vi.fn(),
   previewUpstreamGroup: vi.fn(),
   checkMixedChannelRiskMock: vi.fn(),
+  verifyUpstreamModelCatalogMock: vi.fn(),
   authIsSimpleMode: { value: true }
 }))
 
@@ -35,7 +38,8 @@ vi.mock('@/api/admin', () => ({
     accounts: {
       update: updateAccountMock,
       previewUpstreamGroup,
-      checkMixedChannelRisk: checkMixedChannelRiskMock
+      checkMixedChannelRisk: checkMixedChannelRiskMock,
+      verifyUpstreamModelCatalog: verifyUpstreamModelCatalogMock
     },
     settings: {
       getWebSearchEmulationConfig: vi.fn().mockResolvedValue({ enabled: false, providers: [] }),
@@ -337,6 +341,39 @@ describe('EditAccountModal', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('verifies the saved catalog without changing the current edit draft', async () => {
+    const account = buildAccount()
+    account.model_catalog_verification = {
+      state: 'not_checked',
+      mappings: [],
+      model_cooldowns: [],
+      recovered_models: []
+    }
+    updateAccountMock.mockClear()
+    verifyUpstreamModelCatalogMock.mockReset().mockResolvedValueOnce({
+      ...account.model_catalog_verification,
+      state: 'verified',
+      mappings: [{ requested_model: 'saved-model', upstream_model: 'upstream-model', status: 'listed' }]
+    })
+
+    const wrapper = mountModal(account)
+    const baseURL = wrapper.get<HTMLInputElement>('input[placeholder="https://api.openai.com"]')
+    await baseURL.setValue('https://unsaved.example')
+    await wrapper.get('[data-testid="rewrite-to-snapshot"]').trigger('click')
+    const panel = wrapper.get('[data-testid="model-catalog-verification"]')
+    await panel.get('button').trigger('click')
+    await flushPromises()
+
+    expect(verifyUpstreamModelCatalogMock).toHaveBeenCalledOnce()
+    expect(verifyUpstreamModelCatalogMock).toHaveBeenCalledWith(account.id, expect.any(AbortSignal))
+    expect(panel.text()).toContain('saved-model')
+    expect(baseURL.element.value).toBe('https://unsaved.example')
+    expect(wrapper.get('[data-testid="model-whitelist-value"]').text()).toBe('gpt-5.2-2025-12-11')
+    expect(account.model_catalog_verification.state).toBe('not_checked')
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
 
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()

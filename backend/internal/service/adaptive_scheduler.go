@@ -39,14 +39,16 @@ type adaptiveSchedulerRequestKey struct{}
 type adaptiveSchedulerSelectionKey struct{}
 
 type adaptiveSchedulerRequest struct {
-	settings        *SettingService
-	config          AdaptiveSchedulerConfig
-	features        adaptiveSchedulerFeatures
-	groupID         atomic.Int64
-	warm            atomic.Int64
-	streamAttempt   atomic.Pointer[adaptiveSchedulerAttempt]
-	lastBadSupplier atomic.Pointer[string]
-	selectedModel   atomic.Pointer[adaptiveSchedulerSelectedModel]
+	settings          *SettingService
+	config            AdaptiveSchedulerConfig
+	features          adaptiveSchedulerFeatures
+	groupID           atomic.Int64
+	warm              atomic.Int64
+	streamAttempt     atomic.Pointer[adaptiveSchedulerAttempt]
+	lastBadSupplier   atomic.Pointer[string]
+	selectedModel     atomic.Pointer[adaptiveSchedulerSelectedModel]
+	supplierRequestID uint64
+	supplierSelected  atomic.Pointer[gatewaySupplierSelection]
 }
 
 type adaptiveSchedulerSelectedModel struct {
@@ -69,9 +71,16 @@ func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, pr
 	}
 
 	features := adaptiveSchedulerRequestFeatures(protocol, body, stream)
-	return context.WithValue(ctx, adaptiveSchedulerRequestKey{}, &adaptiveSchedulerRequest{
+	request := &adaptiveSchedulerRequest{
 		settings: s, config: cached.config, features: features,
-	})
+	}
+	if cached.config.SupplierCircuit.active() && (protocol == AdaptiveSchedulerResponses || protocol == AdaptiveSchedulerMessages) &&
+		!isChannelMonitorProbe(ctx) {
+		if requestID, _ := ctx.Value(ctxkey.ClientRequestID).(string); requestID != "" {
+			request.supplierRequestID = gatewaySupplierFingerprint(requestID)
+		}
+	}
+	return context.WithValue(ctx, adaptiveSchedulerRequestKey{}, request)
 }
 
 func adaptiveSchedulerRequestFeatures(protocol AdaptiveSchedulerProtocol, body []byte, stream bool) adaptiveSchedulerFeatures {
@@ -142,9 +151,17 @@ func newAdaptiveSchedulerSelection(ctx context.Context, groupID *int64, platform
 	id := derefGroupID(groupID)
 	request.groupID.Store(id)
 	policy := request.config.forGroup(id)
+	supplier := request.config.SupplierCircuit
+	supplierEnabled := request.supplierRequestID != 0 && id > 0 && request.features.tier == "" &&
+		!GenericCompositePoolActive(ctx) && !openAICompositePoolActive(ctx) &&
+		((platform == PlatformOpenAI && request.features.protocol == AdaptiveSchedulerResponses) ||
+			(platform == PlatformAnthropic && request.features.protocol == AdaptiveSchedulerMessages))
+	if previous := request.supplierSelected.Swap(nil); previous != nil && previous.probe != nil {
+		previous.probe.finish(&request.settings.adaptiveScheduler.supplier, gatewaySupplierNeutral, false)
+	}
 	modelForMapping := model
 	model = adaptiveSchedulerModel(model)
-	if policy.Mode == AdaptiveSchedulerOff || model == "" {
+	if (policy.Mode == AdaptiveSchedulerOff && !supplierEnabled) || model == "" {
 		return ctx, nil
 	}
 
@@ -152,7 +169,9 @@ func newAdaptiveSchedulerSelection(ctx context.Context, groupID *int64, platform
 	cohort, exploration, stable := adaptiveSchedulerCohort(id, userID, session)
 	scope := &adaptiveSchedulerSelection{
 		request: request, policy: policy, stable: stable, seed: exploration, requestedModel: modelForMapping,
-		enforce: policy.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(policy.RolloutPercent)*100,
+		enforce:         policy.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(policy.RolloutPercent)*100,
+		supplierEnabled: supplierEnabled,
+		supplierEnforce: supplierEnabled && supplier.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(supplier.RolloutPercent)*100,
 		decision: AdaptiveSchedulerDecision{
 			At: time.Now(), RequestID: selectionFailureRequestID(ctx), GroupID: id, Platform: platform, Model: model,
 			Protocol: request.features.protocol, Mode: policy.Mode, Profile: policy.Profile,
@@ -217,6 +236,12 @@ type adaptiveSchedulerSelection struct {
 	applied           bool
 	legacyEligibility func(*Account) bool
 	resolveModel      func(*Account) string
+	supplierEnabled   bool
+	supplierEnforce   bool
+	supplierPinned    bool
+	supplierProbe     *gatewaySupplierProbe
+	supplierProbeID   int64
+	supplierAvoid     gatewaySupplierTarget
 }
 
 func adaptiveSelectionFromContext(ctx context.Context) *adaptiveSchedulerSelection {
@@ -261,6 +286,14 @@ func (s *adaptiveSchedulerSelection) choose(ctx context.Context, baseline adapti
 	}
 	s.costModel = baselineModel
 	s.costLimit = baselineRate * (1 + float64(s.policy.MaxCostPremiumPercent)/100)
+	if s.supplierEnabled && !s.supplierPinned {
+		if handled := s.planSupplierCircuit(ctx, now, baseline, baselineRate, pool, retry); handled {
+			return s.promoted
+		}
+	}
+	if s.policy.Mode == AdaptiveSchedulerOff {
+		return 0
+	}
 	bestID, exploreID := s.rank(ctx, now, baseline, baselineRate, pool, retry)
 	if exploreID > 0 {
 		s.decision.ProposedAccountID = exploreID
@@ -308,6 +341,9 @@ func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, ba
 			continue
 		}
 		if s.monitorBlocks(ctx, mode, item.account.ID) {
+			continue
+		}
+		if s.supplierEnforce && !s.supplierPinned && s.supplierPhase(now, item.account) != gatewaySupplierClosed {
 			continue
 		}
 		candidate := comparableCandidate{item: item, rate: rate}
@@ -412,11 +448,15 @@ func adaptiveSchedulerScore(profile AdaptiveSchedulerProfile, baseline, candidat
 }
 
 func (s *adaptiveSchedulerSelection) accountModel(account *Account) string {
+	return adaptiveSchedulerModel(s.mappedAccountModel(account))
+}
+
+func (s *adaptiveSchedulerSelection) mappedAccountModel(account *Account) string {
 	if account == nil || account.Platform != s.decision.Platform {
 		return ""
 	}
 	if s.resolveModel != nil {
-		return adaptiveSchedulerModel(s.resolveModel(account))
+		return strings.TrimSpace(s.resolveModel(account))
 	}
 	var model string
 	switch account.Platform {
@@ -425,7 +465,7 @@ func (s *adaptiveSchedulerSelection) accountModel(account *Account) string {
 	case PlatformAnthropic:
 		model = resolveAccountUpstreamModel(account, s.requestedModel)
 	}
-	return adaptiveSchedulerModel(model)
+	return strings.TrimSpace(model)
 }
 
 func adaptiveSchedulerRate(account *Account, now time.Time) (float64, bool) {
@@ -453,6 +493,13 @@ func (s *adaptiveSchedulerSelection) allowFresh(account *Account) bool {
 		s.decision.Reason = "cost_guard"
 		return false
 	}
+	if s.supplierAvoid.accountID == account.ID {
+		fresh := s.supplierTarget(account)
+		if fresh != s.supplierAvoid ||
+			s.request.settings.adaptiveScheduler.supplier.phase(time.Now(), fresh.route) != gatewaySupplierClosed {
+			return false
+		}
+	}
 	return s.accountModel(account) == s.costModel &&
 		(s.legacyEligibility == nil || s.legacyEligibility(account))
 }
@@ -479,6 +526,12 @@ func (s *adaptiveSchedulerSelection) finish(selection *AccountSelectionResult, e
 		} else {
 			s.request.warm.Store(0)
 		}
+	}
+	if s.supplierEnabled {
+		s.finishSupplierSelection(selection)
+	}
+	if s.policy.Mode == AdaptiveSchedulerOff {
+		return
 	}
 	if s.decision.Reason == "" {
 		s.decision.Reason = "no_comparable_candidates"

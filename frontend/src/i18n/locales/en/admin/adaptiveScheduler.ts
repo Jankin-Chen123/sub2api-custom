@@ -1,5 +1,22 @@
 export default {
   adaptiveScheduler: {
+    supplierCircuit: {
+      title: 'Supplier route failure protection',
+      description: 'When independent credentials encounter attributable route failures, temporarily avoid the affected model and operation. Later real requests check recovery.',
+      offHint: 'Route protection is off and does not collect new circuit evidence.',
+      shadowHint: 'Record suggested route avoidance without changing selection or sending extra probes.',
+      enforceHint: 'Apply by session rollout. Avoid a route only when an alternative satisfies access and model constraints with a cost multiplier no higher than the baseline.',
+      scopeHint: 'Independent of performance policies and group overrides. Currently covers OpenAI Responses and Claude Messages API-key calls with a known outbound route. Existing session ownership is preserved.',
+      observations: 'Route protection observations',
+      tracked_routes: 'Tracked routes',
+      open_routes: 'Open routes',
+      half_open_routes: 'Recovering routes',
+      opened: 'Circuit openings',
+      would_avoid: 'Suggested avoidances',
+      avoided: 'Applied avoidances',
+      half_open_attempts: 'Recovery attempts',
+      recovered: 'Confirmed recoveries'
+    },
     reasons: {
       ranked: 'Ranked by recent performance and cost',
       exploration: 'Collecting evidence for candidates with fewer samples',
@@ -7,7 +24,9 @@ export default {
       cost_guard: 'Cost constraints affected candidate selection',
       existing_affinity: 'Preserved session ownership',
       no_comparable_candidates: 'No comparable candidates',
-      outside_rollout: 'Session is outside the rollout cohort'
+      outside_rollout: 'Session is outside the rollout cohort',
+      supplier_open: 'Avoided a route with repeated failures',
+      supplier_half_open: 'Checking route recovery with this request'
     },
     title: 'Adaptive scheduling',
     description: 'Select accounts using model performance, success rate, cost and load while preserving group permissions and session ownership.',

@@ -1,5 +1,8 @@
+import modelCatalogVerification from './accountModelCatalogVerification'
+
 export default {
     accounts: {
+      modelCatalogVerification,
       title: 'Account Management',
       description: 'Manage AI platform accounts and credentials',
       createAccount: 'Create Account',

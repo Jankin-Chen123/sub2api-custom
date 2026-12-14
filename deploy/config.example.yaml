@@ -613,6 +613,9 @@ gateway:
   # Start another attempt within this many seconds after the first upstream failure.
   # Does not time out an already-running inference. 0 uses the default of 20.
   upstream_retry_window_seconds: 20
+  # Automatically recheck active model cooldowns with account model-list calls.
+  # 自动复查生效中的模型冷却，仅请求上游模型目录
+  model_catalog_auto_recovery_enabled: false
   # Scheduling configuration
   # 调度配置
   scheduling:

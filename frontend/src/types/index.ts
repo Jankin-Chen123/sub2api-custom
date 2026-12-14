@@ -1286,6 +1286,21 @@ export interface GrokModelDiagnostics {
   mappings: GrokModelDiagnosticItem[]
 }
 
+export interface AccountModelCatalogVerification {
+  state: 'not_checked' | 'verified' | 'unavailable' | 'unsupported' | 'stale'
+  checked_at?: string
+  mappings: {
+    requested_model: string
+    upstream_model?: string
+    status: 'listed' | 'not_listed' | 'unverifiable'
+  }[]
+  model_cooldowns: {
+    upstream_model: string
+    expires_at: string
+  }[]
+  recovered_models: string[]
+}
+
 export interface Account {
   id: number
   name: string
@@ -1300,6 +1315,7 @@ export interface Account {
   credentials_status?: Record<string, boolean>
   ollama_cloud_usage?: OllamaCloudUsageState
   opencode_go_usage?: OpenCodeGoUsageState
+  model_catalog_verification?: AccountModelCatalogVerification
   // Extra fields including Codex usage, OpenAI compact capability, and model-level rate limits.
   extra?: (CodexUsageSnapshot & OpenAICompactState & {
     model_rate_limits?: Record<string, { rate_limited_at: string; rate_limit_reset_at: string }>

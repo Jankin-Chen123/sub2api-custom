@@ -447,7 +447,8 @@ func redactAccountManagedExtra(extra map[string]any) map[string]any {
 			service.OllamaCloudUsageAutoRefreshExtraKey,
 			service.OllamaCloudUsageSnapshotExtraKey,
 			service.OpenCodeGoUsageAutoRefreshExtraKey,
-			service.OpenCodeGoUsageSnapshotExtraKey:
+			service.OpenCodeGoUsageSnapshotExtraKey,
+			service.GatewayModelCatalogVerificationExtraKey:
 			continue
 		default:
 			redacted[key] = value

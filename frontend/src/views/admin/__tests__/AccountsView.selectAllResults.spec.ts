@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 
 import AccountsView from '../AccountsView.vue'
 
@@ -141,6 +141,8 @@ const mountView = () => mount(AccountsView, {
 })
 
 describe('admin AccountsView select all filtered results', () => {
+  enableAutoUnmount(afterEach)
+
   beforeEach(() => {
     localStorage.clear()
     listAccounts.mockReset()
@@ -164,6 +166,7 @@ describe('admin AccountsView select all filtered results', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -192,7 +195,6 @@ describe('admin AccountsView select all filtered results', () => {
       await flushPromises()
       expect(batchRefresh).toHaveBeenLastCalledWith(expectedIds)
     }
-    wrapper.unmount()
   })
 
   it('selects all matching IDs in one commit and clears the selection when filters change', async () => {
@@ -230,10 +232,15 @@ describe('admin AccountsView select all filtered results', () => {
       include_scheduler_score: '0'
     }))
 
+    vi.useFakeTimers()
     await wrapper.get('[data-test="change-filter"]').trigger('click')
 
     expect(wrapper.get('[data-test="selected-count"]').text()).toBe('0')
     expect(wrapper.get('[data-test="all-results-selected"]').text()).toBe('false')
+
+    await vi.runOnlyPendingTimersAsync()
+    expect(listAccounts).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('[data-test="selected-count"]').text()).toBe('0')
   })
 
   it('keeps the original page selection when loading all results fails', async () => {

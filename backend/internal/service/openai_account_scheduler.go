@@ -2466,11 +2466,17 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 		ctx = s.withOpenAIProfitControlGate(ctx, groupID)
 	}
 	platform = NormalizeOpenAICompatiblePlatform(platform)
+	preserveStickyBinding := preserveOpenAIGuardianParentBinding(ctx, sessionHash) || openAIImageSizeSpilloverPass(ctx)
+	guardianParentAccountID := int64(0)
+	if strings.TrimSpace(previousResponseID) == "" {
+		guardianParentAccountID = s.resolveOpenAIGuardianParentAccountID(ctx, groupID)
+	}
 	if platform == PlatformOpenAI && requestStage == OpenAIRequestStageText && useUpstreamTokenCost && !requireCompact {
 		var adaptive *adaptiveSchedulerSelection
 		ctx, adaptive = newAdaptiveSchedulerSelection(ctx, groupID, platform, requestedModel, sessionHash)
 		if adaptive != nil {
 			adaptive.pinned = strings.TrimSpace(previousResponseID) != ""
+			adaptive.supplierPinned = preserveStickyBinding || guardianParentAccountID > 0
 			adaptive.legacyEligibility = func(account *Account) bool {
 				return s.isOpenAIAccountTransportCompatible(account, requiredTransport) &&
 					accountSupportsOpenAIRequest(account, requestedModel, requiredCapability, requiredImageCapability, requiredAccountPurpose)
@@ -2479,11 +2485,6 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 				adaptive.finish(selection, decision.StickyPreviousHit || decision.StickySessionHit)
 			}()
 		}
-	}
-	preserveStickyBinding := preserveOpenAIGuardianParentBinding(ctx, sessionHash) || openAIImageSizeSpilloverPass(ctx)
-	guardianParentAccountID := int64(0)
-	if strings.TrimSpace(previousResponseID) == "" {
-		guardianParentAccountID = s.resolveOpenAIGuardianParentAccountID(ctx, groupID)
 	}
 	scheduler := s.getOpenAIAccountScheduler(ctx)
 	if scheduler == nil {

@@ -44,6 +44,76 @@ type syncUpstreamHTTPUpstream struct {
 	err       error
 }
 
+type catalogVerificationAdminStore struct {
+	*stubAdminService
+	service.AccountRepository
+	account service.Account
+}
+
+func (s *catalogVerificationAdminStore) GetAccount(ctx context.Context, id int64) (*service.Account, error) {
+	return s.GetByID(ctx, id)
+}
+
+func (s *catalogVerificationAdminStore) GetByID(_ context.Context, id int64) (*service.Account, error) {
+	if id != s.account.ID {
+		return nil, service.ErrAccountNotFound
+	}
+	account := s.account
+	return &account, nil
+}
+
+func (s *catalogVerificationAdminStore) CommitGatewayModelCatalogVerification(_ context.Context, _ *service.Account, observation service.GatewayModelCatalogObservation) (bool, error) {
+	s.account.Extra[service.GatewayModelCatalogVerificationExtraKey] = observation
+	return true, nil
+}
+
+func TestGatewayModelCatalogVerificationAdminEndpoints(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	store := &catalogVerificationAdminStore{stubAdminService: newStubAdminService(), account: service.Account{
+		ID: 71, Platform: service.PlatformOpenAI, Type: service.AccountTypeAPIKey, Status: service.StatusActive,
+		Extra: map[string]any{}, Credentials: map[string]any{
+			"api_key": "mock-catalog-credential", "base_url": "https://catalog.private.example",
+			"model_mapping": map[string]any{"public-alias": "gpt-target"},
+		},
+	}}
+	upstream := &syncUpstreamHTTPUpstream{resp: &http.Response{
+		StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"data":[{"id":"gpt-target"}]}`)),
+	}}
+	svc := service.NewAccountTestService(store, nil, nil, nil, nil, upstream, &config.Config{}, nil)
+	handler := NewAccountHandler(store, nil, nil, nil, nil, nil, nil, nil, svc, nil, nil, nil, nil, nil)
+	router := gin.New()
+	router.GET("/api/v1/admin/accounts/:id", handler.GetByID)
+	router.POST("/api/v1/admin/accounts/:id/models/verify-upstream", handler.VerifyUpstreamModelCatalog)
+	request := func(method, path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		return rec
+	}
+	const accountPath = "/api/v1/admin/accounts/71"
+	rec := request(http.MethodPost, accountPath+"/models/verify-upstream")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotContains(t, rec.Body.String(), "mock-catalog-credential")
+	require.NotContains(t, rec.Body.String(), "catalog.private.example")
+	var posted struct {
+		Data service.GatewayModelCatalogVerification `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &posted))
+	require.Equal(t, "verified", posted.Data.State)
+	require.Equal(t, []service.GatewayModelCatalogMapping{{RequestedModel: "public-alias", UpstreamModel: "gpt-target", Status: "listed"}}, posted.Data.Mappings)
+	rec = request(http.MethodGet, accountPath)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotContains(t, rec.Body.String(), "gateway_model_catalog_verification")
+	var read struct {
+		Data struct {
+			Verification service.GatewayModelCatalogVerification `json:"model_catalog_verification"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &read))
+	require.Equal(t, posted.Data, read.Data.Verification)
+	require.Equal(t, http.StatusBadRequest, request(http.MethodPost, "/api/v1/admin/accounts/0/models/verify-upstream").Code)
+	require.Equal(t, http.StatusNotFound, request(http.MethodPost, "/api/v1/admin/accounts/72/models/verify-upstream").Code)
+}
+
 func (u *syncUpstreamHTTPUpstream) Do(req *http.Request, proxyURL string, accountID int64, accountConcurrency int) (*http.Response, error) {
 	if u.err != nil {
 		return nil, u.err

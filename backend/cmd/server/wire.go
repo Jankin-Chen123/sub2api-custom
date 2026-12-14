@@ -128,6 +128,7 @@ func provideCleanup(
 	channelMonitorV2Aggregator *service.ChannelMonitorV2Aggregator,
 	quotaFlusher *service.UserPlatformQuotaUsageFlusher,
 	upstreamBillingProbe *service.UpstreamBillingProbeService,
+	gatewayModelCatalogRecovery *service.GatewayModelCatalogRecovery,
 	ollamaCloudUsage *service.OllamaCloudUsageService,
 	opencodeGoUsage *service.OpenCodeGoUsageService,
 	auditLog *service.AuditLogService,
@@ -403,6 +404,12 @@ func provideCleanup(
 			{"UpstreamBillingProbeService", func() error {
 				if upstreamBillingProbe != nil {
 					upstreamBillingProbe.Stop()
+				}
+				return nil
+			}},
+			{"GatewayModelCatalogRecovery", func() error {
+				if gatewayModelCatalogRecovery != nil {
+					gatewayModelCatalogRecovery.Stop()
 				}
 				return nil
 			}},

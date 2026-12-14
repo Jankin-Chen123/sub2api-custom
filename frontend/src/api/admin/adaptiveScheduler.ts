@@ -10,6 +10,21 @@ export interface AdaptivePolicyRule {
 }
 export interface AdaptivePolicy extends AdaptivePolicyRule {
   group_overrides?: Record<string, AdaptivePolicyRule>
+  supplier_circuit?: SupplierCircuitPolicy
+}
+export interface SupplierCircuitPolicy {
+  mode: AdaptiveMode
+  rollout_percent: number
+}
+export interface SupplierCircuitTelemetry {
+  tracked_routes: number
+  open_routes: number
+  half_open_routes: number
+  opened: number
+  would_avoid: number
+  avoided: number
+  half_open_attempts: number
+  recovered: number
 }
 export interface AdaptiveDecision {
   at: string
@@ -58,6 +73,7 @@ export interface AdaptiveTelemetry {
   tracked_series: number
   recent_decisions: AdaptiveDecision[]
   recent_models: AdaptiveModel[]
+  supplier_circuit?: SupplierCircuitTelemetry
 }
 export interface AdaptiveSchedulerState {
   policy: AdaptivePolicy

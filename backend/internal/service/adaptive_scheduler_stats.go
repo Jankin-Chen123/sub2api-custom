@@ -24,6 +24,7 @@ type AdaptiveSchedulerTelemetry struct {
 	TrackedSeries   int                              `json:"tracked_series"`
 	RecentDecisions []AdaptiveSchedulerDecision      `json:"recent_decisions"`
 	RecentModels    []AdaptiveSchedulerModelSnapshot `json:"recent_models"`
+	SupplierCircuit GatewaySupplierCircuitTelemetry  `json:"supplier_circuit"`
 }
 
 type AdaptiveSchedulerDecision struct {

@@ -11,6 +11,24 @@
     <p v-if="!state && busy" role="status">{{ t('common.loading') }}</p>
     <template v-if="state">
       <AdaptivePolicyFields v-model="draft" prefix="adaptive-global" :disabled="busy" />
+      <fieldset class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700" :disabled="busy">
+        <legend class="pt-4 font-medium">{{ t('admin.adaptiveScheduler.supplierCircuit.title') }}</legend>
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.supplierCircuit.description') }}</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <label for="supplier-circuit-mode" class="text-sm">
+            {{ t('admin.adaptiveScheduler.mode') }}
+            <select id="supplier-circuit-mode" v-model="circuit.mode" class="input mt-1 w-full" data-test="supplier-circuit-mode">
+              <option v-for="mode in ['off', 'shadow', 'enforce']" :key="mode" :value="mode">{{ t('admin.adaptiveScheduler.' + mode) }}</option>
+            </select>
+          </label>
+          <label for="supplier-circuit-rollout" class="text-sm">
+            {{ t('admin.adaptiveScheduler.rollout') }}
+            <input id="supplier-circuit-rollout" v-model.number="circuit.rollout_percent" class="input mt-1 w-full" data-test="supplier-circuit-rollout" type="number" min="0" max="100" step="1" :disabled="circuit.mode !== 'enforce'" />
+          </label>
+        </div>
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.supplierCircuit.' + circuit.mode + 'Hint') }}</p>
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.supplierCircuit.scopeHint') }}</p>
+      </fieldset>
       <div class="space-y-3">
         <h3 class="font-medium">{{ t('admin.adaptiveScheduler.groups') }}</h3>
         <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.groupHint') }}</p>
@@ -41,6 +59,15 @@
     </div>
     <template v-if="state">
       <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.memoryHint') }}</p>
+      <div v-if="state.telemetry.supplier_circuit" class="space-y-3" data-test="supplier-circuit-telemetry">
+        <h3 class="font-medium">{{ t('admin.adaptiveScheduler.supplierCircuit.observations') }}</h3>
+        <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div v-for="metric in circuitMetrics" :key="metric">
+            <dt class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.supplierCircuit.' + metric) }}</dt>
+            <dd class="mt-1 font-mono text-lg">{{ state.telemetry.supplier_circuit[metric] }}</dd>
+          </div>
+        </dl>
+      </div>
       <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div v-for="metric in metrics" :key="metric">
           <dt class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.' + metric) }}</dt>
@@ -78,7 +105,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adaptiveSchedulerAPI, type AdaptivePolicyRule, type AdaptiveSchedulerState } from '@/api/admin/adaptiveScheduler'
+import { adaptiveSchedulerAPI, type AdaptivePolicyRule, type AdaptiveSchedulerState, type SupplierCircuitPolicy } from '@/api/admin/adaptiveScheduler'
 import { getAll } from '@/api/admin/groups'
 import type { AdminGroup } from '@/types'
 import AdaptivePolicyFields from './AdaptivePolicyFields.vue'
@@ -86,6 +113,7 @@ import AdaptivePolicyFields from './AdaptivePolicyFields.vue'
 const { t } = useI18n()
 const state = ref<AdaptiveSchedulerState | null>(null)
 const draft = ref<AdaptivePolicyRule>({ mode: 'off', profile: 'balanced', rollout_percent: 0, max_cost_premium_percent: 0 })
+const circuit = ref<SupplierCircuitPolicy>({ mode: 'off', rollout_percent: 0 })
 const overrides = ref<Record<string, AdaptivePolicyRule>>({})
 const groups = ref<AdminGroup[]>([])
 const selectedGroup = ref('')
@@ -94,12 +122,14 @@ const busy = ref(false)
 const error = ref('')
 const saved = ref(false)
 const metrics = ['decisions', 'differences', 'applied', 'attempts', 'completed', 'failed', 'incomplete', 'canceled'] as const
+const circuitMetrics = ['tracked_routes', 'open_routes', 'half_open_routes', 'opened', 'would_avoid', 'avoided', 'half_open_attempts', 'recovered'] as const
 const availableGroups = computed(() => groups.value.filter(group => !overrides.value[String(group.id)]))
-const reasons = ['ranked', 'exploration', 'insufficient_evidence', 'cost_guard', 'existing_affinity', 'no_comparable_candidates', 'outside_rollout']
+const reasons = ['ranked', 'exploration', 'insufficient_evidence', 'cost_guard', 'existing_affinity', 'no_comparable_candidates', 'outside_rollout', 'supplier_open', 'supplier_half_open']
 
 function applyPolicy(result: AdaptiveSchedulerState) {
-  const { group_overrides, ...rule } = result.policy
+  const { group_overrides, supplier_circuit, ...rule } = result.policy
   draft.value = { ...rule }
+  circuit.value = supplier_circuit ? { ...supplier_circuit } : { mode: 'off', rollout_percent: 0 }
   overrides.value = Object.fromEntries(Object.entries(group_overrides ?? {}).map(([id, value]) => [id, { ...value }]))
 }
 async function refresh() {
@@ -122,7 +152,9 @@ function valid(rule: AdaptivePolicyRule) {
 async function save() {
   if (!state.value || busy.value || state.value.config_error === 'unavailable') return
   saved.value = false
-  if (!valid(draft.value) || !Object.values(overrides.value).every(valid)) {
+  if (!valid(draft.value) || !Object.values(overrides.value).every(valid) ||
+    !['off', 'shadow', 'enforce'].includes(circuit.value.mode) || !Number.isInteger(circuit.value.rollout_percent) ||
+    circuit.value.rollout_percent < 0 || circuit.value.rollout_percent > 100) {
     error.value = t('admin.adaptiveScheduler.invalid')
     return
   }
@@ -131,6 +163,7 @@ async function save() {
   try {
     state.value = await adaptiveSchedulerAPI.update({
       ...draft.value,
+      supplier_circuit: { ...circuit.value },
       group_overrides: Object.fromEntries(Object.entries(overrides.value).map(([id, rule]) => [id, { ...rule }]))
     })
     applyPolicy(state.value)

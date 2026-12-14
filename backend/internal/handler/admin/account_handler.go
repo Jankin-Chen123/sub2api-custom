@@ -20,6 +20,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -201,10 +202,11 @@ type CheckMixedChannelRequest struct {
 // AccountWithConcurrency extends Account with real-time concurrency info
 type AccountWithConcurrency struct {
 	*dto.Account
-	simpleMode         bool                         `json:"-"`
-	CurrentConcurrency int                          `json:"current_concurrency"`
-	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
-	SchedulerScores    []AccountSchedulerGroupScore `json:"scheduler_scores,omitempty"`
+	simpleMode               bool                                     `json:"-"`
+	CurrentConcurrency       int                                      `json:"current_concurrency"`
+	SchedulerScore           *AccountSchedulerScore                   `json:"scheduler_score,omitempty"`
+	SchedulerScores          []AccountSchedulerGroupScore             `json:"scheduler_scores,omitempty"`
+	ModelCatalogVerification *service.GatewayModelCatalogVerification `json:"model_catalog_verification,omitempty"`
 	// 以下字段仅对 Anthropic OAuth/SetupToken 账号有效，且仅在启用相应功能时返回
 	CurrentWindowCost *float64 `json:"current_window_cost,omitempty"` // 当前窗口费用
 	ActiveSessions    *int     `json:"active_sessions,omitempty"`     // 当前活跃会话数
@@ -967,8 +969,11 @@ func (h *AccountHandler) GetByID(c *gin.Context) {
 	}
 
 	result := h.buildAccountResponseWithRuntime(c.Request.Context(), account)
-	if h.accountTestService != nil && account != nil && account.IsGrok() {
-		result.GrokModelDiagnostics = h.accountTestService.GetGrokModelDiagnostics(c.Request.Context(), account)
+	if h.accountTestService != nil && account != nil {
+		result.ModelCatalogVerification = h.accountTestService.GetGatewayModelCatalogVerification(c.Request.Context(), account)
+		if account.IsGrok() {
+			result.GrokModelDiagnostics = h.accountTestService.GetGrokModelDiagnostics(c.Request.Context(), account)
+		}
 	}
 	response.Success(c, result)
 }
@@ -3193,6 +3198,41 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 	}
 
 	response.Success(c, catalog)
+}
+
+// VerifyUpstreamModelCatalog checks saved mappings against a fresh upstream list.
+// POST /api/v1/admin/accounts/:id/models/verify-upstream
+func (h *AccountHandler) VerifyUpstreamModelCatalog(c *gin.Context) {
+	ctx := c.Request.Context()
+	if adminaccess.RestrictedFromContext(ctx) != nil {
+		response.Forbidden(c, "操作未授权")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "账号编号无效")
+		return
+	}
+	account, err := h.adminService.GetAccount(ctx, id)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if h.accountTestService == nil {
+		response.InternalError(c, "模型目录核验暂不可用")
+		return
+	}
+	result, err := h.accountTestService.VerifyGatewayModelCatalog(ctx, account)
+	if errors.Is(err, service.ErrAccountNotFound) {
+		response.NotFound(c, "账号不存在")
+		return
+	}
+	if err != nil {
+		slog.Warn("gateway_model_catalog_verification_write_failed", "account_id", id)
+		response.InternalError(c, "模型目录核验暂不可用")
+		return
+	}
+	response.Success(c, result)
 }
 
 // SyncUpstreamModelsPreview handles syncing live supported models using provided credentials (no account ID needed).

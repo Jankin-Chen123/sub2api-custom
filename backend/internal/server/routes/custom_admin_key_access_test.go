@@ -5,6 +5,7 @@ package routes
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -200,6 +201,9 @@ func TestScopedAdminRegisteredLegacyModelInterfaces(t *testing.T) {
 			accountHandler := adminhandler.NewAccountHandler(accounts, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 			r := gin.New()
 			RegisterAdminRoutes(r.Group("/api/v1"), &handler.Handlers{Admin: &handler.AdminHandlers{Account: accountHandler}}, auth, middleware.AuditLogMiddleware(func(c *gin.Context) { c.Next() }), middleware.StepUpAuthMiddleware(func(c *gin.Context) { c.Next() }), nil, nil)
+			anonymous := httptest.NewRecorder()
+			r.ServeHTTP(anonymous, httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts/1/models/verify-upstream", nil))
+			require.Equal(t, http.StatusUnauthorized, anonymous.Code)
 			for _, tc := range []struct {
 				method, path, body string
 				want               int
@@ -209,6 +213,7 @@ func TestScopedAdminRegisteredLegacyModelInterfaces(t *testing.T) {
 				{"GET", "/api/v1/admin/accounts/3/models", "", 404},
 				{"GET", "/api/v1/admin/accounts/4/models", "", 404},
 				{"GET", "/api/v1/admin/accounts/1", "", 200},
+				{"POST", "/api/v1/admin/accounts/1/models/verify-upstream", "", 403},
 				{"POST", "/api/v1/admin/accounts/bulk-update", `{"account_ids":[1],"credentials":{"model_mapping":{"custom-model":"upstream-model"}}}`, 200},
 				{"PUT", "/api/v1/admin/accounts/1", `{"credentials":{"model_mapping":{"custom-model":"upstream-model"}}}`, 200},
 			} {
