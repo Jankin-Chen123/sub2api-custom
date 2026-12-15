@@ -5507,6 +5507,7 @@
           </div>
 
           <AdaptiveSchedulerSettings
+            :active="activeTab === 'monitoring'"
             :active-probes="form.channel_monitor_enabled && form.channel_monitor_mode === 'v1'"
           />
 

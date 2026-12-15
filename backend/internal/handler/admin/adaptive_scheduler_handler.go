@@ -10,6 +10,16 @@ func (h *SettingHandler) GetAdaptiveScheduler(c *gin.Context) {
 	response.Success(c, h.settingService.GetAdaptiveSchedulerStatus(c.Request.Context()))
 }
 
+func (h *SettingHandler) GetAdaptiveRouteStatus(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	status, err := h.opsService.AdaptiveRouteStatus(c.Request.Context(), h.settingService)
+	if err != nil {
+		response.Error(c, 503, "Route status unavailable")
+		return
+	}
+	response.Success(c, status)
+}
+
 func (h *SettingHandler) UpdateAdaptiveScheduler(c *gin.Context) {
 	var patch service.AdaptiveSchedulerPolicyUpdate
 	if err := c.ShouldBindJSON(&patch); err != nil {

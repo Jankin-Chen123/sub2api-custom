@@ -1,0 +1,309 @@
+{
+  "accounts": [
+    {
+      "id": 1,
+      "name": "星河 · 标准",
+      "domain": "api.stellar.example",
+      "schedule": "eligible",
+      "models": [
+        {
+          "name": "gpt-5.5",
+          "upstream": "gpt-5.5",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.4",
+          "upstream": "gpt-5.4",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.3",
+          "upstream": "gpt-5.3-codex",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "failed",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            },
+            {
+              "health": "healthy",
+              "group": "通用组",
+              "endpoint": "/v1/chat/completions"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.2",
+          "upstream": "gpt-5.2",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.1",
+          "upstream": "gpt-5.1",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-4.1",
+          "upstream": "gpt-4.1",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "星河 · 高速",
+      "domain": "api.stellar.example",
+      "schedule": "eligible",
+      "models": [
+        {
+          "name": "gpt-5.5",
+          "upstream": "gpt-5.5",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.4",
+          "upstream": "gpt-5.4",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.3",
+          "upstream": "gpt-5.3-codex",
+          "schedule": "model_limited",
+          "scopes": [
+            {
+              "health": "failed",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "星河 · 备用",
+      "domain": "api.stellar.example",
+      "schedule": "rate_limited",
+      "models": [
+        {
+          "name": "gpt-5.5",
+          "upstream": "gpt-5.5",
+          "schedule": "rate_limited",
+          "scopes": [
+            {
+              "health": "unstable",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.4",
+          "upstream": "gpt-5.4",
+          "schedule": "rate_limited",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "远山 · 主力",
+      "domain": "relay.alpine.example",
+      "schedule": "eligible",
+      "models": [
+        {
+          "name": "claude-opus-4-8",
+          "upstream": "claude-opus-4-8",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Claude 专用组",
+              "endpoint": "/v1/messages"
+            }
+          ]
+        },
+        {
+          "name": "claude-sonnet-4-6",
+          "upstream": "claude-sonnet-4-6",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Claude 专用组",
+              "endpoint": "/v1/messages"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "远山 · 备用",
+      "domain": "relay.alpine.example",
+      "schedule": "eligible",
+      "models": [
+        {
+          "name": "claude-opus-4-8",
+          "upstream": "claude-opus-4-8",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "healthy",
+              "group": "Claude 专用组",
+              "endpoint": "/v1/messages"
+            }
+          ]
+        },
+        {
+          "name": "claude-sonnet-4-6",
+          "upstream": "claude-sonnet-4-6",
+          "schedule": "eligible",
+          "scopes": []
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "云帆 · 主力",
+      "domain": "api.sail.example",
+      "schedule": "eligible",
+      "models": [
+        {
+          "name": "gpt-5.5",
+          "upstream": "gpt-5.5",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "failed",
+              "group": "Codex 专用组",
+              "endpoint": "/v1/responses",
+              "protection": "protected"
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.4",
+          "upstream": "gpt-5.4",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "health": "unstable",
+              "group": "通用组",
+              "endpoint": "",
+              "probe": true
+            }
+          ]
+        },
+        {
+          "name": "gpt-5.3",
+          "upstream": "gpt-5.3",
+          "schedule": "eligible",
+          "scopes": [
+            {
+              "group": "通用组",
+              "endpoint": "/v1/responses",
+              "health": "failed"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "云帆 · 备用",
+      "domain": "api.sail.example",
+      "schedule": "disabled",
+      "models": [
+        {
+          "name": "gpt-5.5",
+          "upstream": "gpt-5.5",
+          "schedule": "disabled",
+          "scopes": []
+        },
+        {
+          "name": "gpt-5.4",
+          "upstream": "gpt-5.4",
+          "schedule": "disabled",
+          "scopes": []
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "新接入账号",
+      "domain": "api.horizon.example",
+      "schedule": "eligible",
+      "models": [
+        {
+          "name": "gpt-5.5",
+          "upstream": "gpt-5.5",
+          "schedule": "eligible",
+          "scopes": []
+        },
+        {
+          "name": "gpt-5.4",
+          "upstream": "gpt-5.4",
+          "schedule": "eligible",
+          "scopes": []
+        }
+      ]
+    }
+  ]
+}

@@ -5,8 +5,8 @@ import AdaptiveSchedulerSettings from '../AdaptiveSchedulerSettings.vue'
 import zh from '@/i18n/locales/zh/admin/adaptiveScheduler'
 import type { AdaptiveSchedulerState } from '@/api/admin/adaptiveScheduler'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), groups: vi.fn() }))
-vi.mock('@/api/admin/adaptiveScheduler', () => ({ adaptiveSchedulerAPI: { get: mocks.get, update: mocks.update } }))
+const mocks = vi.hoisted(() => ({ status: vi.fn(), get: vi.fn(), update: vi.fn(), groups: vi.fn() }))
+vi.mock('@/api/admin/adaptiveScheduler', () => ({ adaptiveSchedulerAPI: { status: mocks.status, get: mocks.get, update: mocks.update } }))
 vi.mock('@/api/admin/groups', () => ({ getAll: mocks.groups }))
 function fixture(): AdaptiveSchedulerState {
   return {
@@ -31,11 +31,12 @@ function render(attachTo?: Element) {
 describe('AdaptiveSchedulerSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.status.mockResolvedValue({ accounts: [] })
     mocks.get.mockResolvedValue(fixture())
     mocks.groups.mockResolvedValue([{ id: 7, name: '开发组' }])
     mocks.update.mockImplementation(async policy => ({ ...fixture(), policy }))
   })
-  it('默认只显示策略，切换到运行数据再返回保留草稿，不会提交', async ({ onTestFinished }) => {
+  it('默认只显示策略，切换到线路状态再返回保留草稿，不会提交', async ({ onTestFinished }) => {
     const wrapper = render(document.body)
     onTestFinished(() => wrapper.unmount())
     await flushPromises()
@@ -78,7 +79,7 @@ describe('AdaptiveSchedulerSettings', () => {
     await wrapper.get('[data-test="adaptive-global-mode-off"]').setValue(true)
     expect(wrapper.text()).not.toContain('有未保存的修改')
   })
-  it('统一展示探测来源、兼容提示和探测参与的调度记录', async () => {
+  it('展示探测来源、兼容提示并移除旧的调度记录', async () => {
     const data = fixture()
     data.legacy_health_mode = 'enabled'
     data.telemetry.recent_decisions[0].probe_health_used = true
@@ -89,7 +90,7 @@ describe('AdaptiveSchedulerSettings', () => {
     expect(wrapper.text()).toContain('旧版健康加权')
     expect(wrapper.text()).toContain('V1 主动探测')
     expect(wrapper.text()).not.toContain('同时参考了近期探测结果')
-    expect(wrapper.text()).toContain('根据近期探测结果调整了账号排序')
+    expect(wrapper.text()).not.toContain('根据近期探测结果调整了账号排序')
     await wrapper.setProps({ activeProbes: false })
     expect(wrapper.text()).toContain('仅使用真实请求')
     expect(mocks.update).not.toHaveBeenCalled()
@@ -110,25 +111,27 @@ describe('AdaptiveSchedulerSettings', () => {
     expect(wrapper.text()).not.toContain('SECRET_PROVIDER_MARKER')
     expect(mocks.update).not.toHaveBeenCalled()
   })
-  it('仅观察模式加载不触发保存，缺少有效输出测量显示横线', async () => {
+  it('线路状态按需加载，不显示旧统计或请求编号', async () => {
     const wrapper = render()
     await flushPromises()
+    expect(mocks.status).not.toHaveBeenCalled()
     await wrapper.get('[data-test="show-stats"]').trigger('click')
-    expect(wrapper.text()).toContain('首次输出 —')
-    expect(wrapper.text()).toContain('首次事件 1.00 s')
-    expect(wrapper.text()).toContain('分组 #99')
-    expect(wrapper.text()).toContain('推荐')
-    expect(wrapper.text()).toContain('请求编号 fixture-request-id')
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('按线路')
+    expect(wrapper.text()).not.toContain('首次输出')
+    expect(wrapper.text()).not.toContain('fixture-request-id')
     expect(mocks.update).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
   it('刷新观测数据保留未保存编辑与未知分组覆盖', async () => {
     const wrapper = render()
     await flushPromises()
     await wrapper.get('[data-test="adaptive-global-profile-speed"]').setValue(true)
-    const refreshed = fixture()
-    refreshed.telemetry.attempts = 50
-    mocks.get.mockResolvedValueOnce(refreshed)
+    await wrapper.get('[data-test="show-stats"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-test="refresh"]').trigger('click')
+    await wrapper.get('[data-test="show-policy"]').trigger('click')
     await flushPromises()
     expect(wrapper.get<HTMLInputElement>('[data-test="adaptive-global-profile-speed"]').element.checked).toBe(true)
     await wrapper.get('[data-test="save"]').trigger('click')
@@ -212,10 +215,13 @@ describe('AdaptiveSchedulerSettings', () => {
     mocks.get.mockResolvedValue(data)
     const wrapper = render()
     await flushPromises()
-    expect(wrapper.get('[data-test="supplier-circuit-telemetry"]').text()).toContain('确认恢复次数')
+    expect(wrapper.text()).not.toContain('确认恢复次数')
     await wrapper.get('[data-test="supplier-circuit-mode"]').setValue('enforce')
     await wrapper.get('[data-test="supplier-circuit-rollout"]').setValue('25')
+    await wrapper.get('[data-test="show-stats"]').trigger('click')
+    await flushPromises()
     await wrapper.get('[data-test="refresh"]').trigger('click')
+    await wrapper.get('[data-test="show-policy"]').trigger('click')
     await flushPromises()
     expect((wrapper.get('[data-test="supplier-circuit-rollout"]').element as HTMLInputElement).value).toBe('25')
     for (const value of ['101', '-1', '1.5', '']) {

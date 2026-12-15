@@ -43,6 +43,7 @@ type OpsRuntimeSettingsRefreshHealth struct {
 
 // OpsService provides ingestion and query APIs for the Ops monitoring module.
 type OpsService struct {
+	routeStatus adaptiveRouteCache
 	opsRepo     OpsRepository
 	settingRepo SettingRepository
 	cfg         *config.Config

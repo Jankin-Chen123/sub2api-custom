@@ -83,7 +83,37 @@ export interface AdaptiveSchedulerState {
   config_error?: 'invalid_policy' | 'unavailable'
 }
 
+export type RouteEligibility = 'eligible' | 'disabled' | 'error' | 'expired' | 'quota' | 'rate_limited' | 'model_limited' | 'overloaded' | 'paused'
+export type RouteHealth = 'healthy' | 'unstable' | 'failed'
+export interface RouteScope {
+  group_id?: number
+  group?: string
+  endpoint?: string
+  health?: RouteHealth
+  probe?: boolean
+  protection?: 'protected' | 'recovering'
+}
+export interface RouteSchedule {
+  schedule: RouteEligibility
+  until?: string
+}
+export interface RouteModel extends RouteSchedule {
+  name: string
+  upstream?: string
+  scopes: RouteScope[]
+}
+export interface RouteAccount extends RouteSchedule {
+  id: number
+  name: string
+  domain: string
+  models: RouteModel[]
+}
+
 export const adaptiveSchedulerAPI = {
+  async status(signal?: AbortSignal): Promise<{ accounts: RouteAccount[] }> {
+    const { data } = await apiClient.get<{ accounts: RouteAccount[] }>('/admin/settings/adaptive-scheduler/status', { signal })
+    return data
+  },
   async get(): Promise<AdaptiveSchedulerState> {
     const { data } = await apiClient.get<AdaptiveSchedulerState>('/admin/settings/adaptive-scheduler')
     return data

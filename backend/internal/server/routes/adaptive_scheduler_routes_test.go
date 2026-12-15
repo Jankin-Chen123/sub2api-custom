@@ -27,8 +27,8 @@ func TestAdaptiveSchedulerRouteRequiresAdmin(t *testing.T) {
 	next := func(c *gin.Context) { c.Next() }
 	RegisterAdminRoutes(router.Group("/api/v1"), handlers, auth, middleware.AuditLogMiddleware(next), middleware.StepUpAuthMiddleware(next), nil, nil)
 
-	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		request := httptest.NewRequest(method, "/api/v1/admin/settings/adaptive-scheduler", strings.NewReader("{}"))
+	for _, tc := range []struct{ method, suffix string }{{"GET", ""}, {"PUT", ""}, {"GET", "/status"}} {
+		request := httptest.NewRequest(tc.method, "/api/v1/admin/settings/adaptive-scheduler"+tc.suffix, strings.NewReader("{}"))
 		writer := httptest.NewRecorder()
 		router.ServeHTTP(writer, request)
 		require.Equal(t, http.StatusUnauthorized, writer.Code)
