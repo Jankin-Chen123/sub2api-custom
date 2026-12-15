@@ -1,15 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
-import zh from '@/i18n/locales/zh/admin/adaptiveScheduler'
-import AdaptiveSchedulerStats from '../AdaptiveSchedulerStats.vue'
+import zh from '@/i18n/locales/zh/admin/channels'
+import RouteStatusPanel from '../RouteStatusPanel.vue'
 import fixture from './fixtures/route-status.json'
 
 const status = vi.hoisted(() => vi.fn())
 vi.mock('@/api/admin/adaptiveScheduler', () => ({ adaptiveSchedulerAPI: { status } }))
 function render() {
   status.mockResolvedValue(fixture)
-  return mount(AdaptiveSchedulerStats, { props: { active: true }, global: { plugins: [
+  return mount(RouteStatusPanel, { global: { plugins: [
     createI18n({ legacy: false, locale: 'zh', messages: { zh: { admin: zh, common: { loading: '加载中' } } } })
   ] } })
 }
@@ -38,10 +38,9 @@ describe('线路状态', () => {
     expect(w.text()).not.toContain('新接入账号')
     expect(status).toHaveBeenCalledOnce()
   })
-  it('仅看异常，定时刷新保留搜索和展开状态，隐藏时停止轮询', async ({ onTestFinished }) => {
+  it('仅看异常，定时刷新保留搜索和展开状态，离开页面时停止轮询', async () => {
     vi.useFakeTimers()
     const w = render()
-    onTestFinished(() => w.unmount())
     await flushPromises()
     await w.get('input[type=checkbox]').setValue(true)
     expect(w.text()).not.toContain('远山')
@@ -52,7 +51,8 @@ describe('线路状态', () => {
     expect(status).toHaveBeenCalledTimes(2)
     expect(w.text()).toContain('Codex 专用组')
     expect(w.text()).not.toContain('云帆')
-    await w.setProps({ active: false })
+    w.unmount()
+    expect(status.mock.calls[1][0].aborted).toBe(true)
     await vi.advanceTimersByTimeAsync(60000)
     expect(status).toHaveBeenCalledTimes(2)
   })

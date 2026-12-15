@@ -1,27 +1,15 @@
 <template>
   <section class="card" data-testid="adaptive-scheduler-settings" :aria-label="t('admin.adaptiveScheduler.title')">
-    <header class="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-dark-700 sm:px-6">
-      <div class="min-w-0 flex-auto">
-        <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.adaptiveScheduler.title') }}</h2>
-        <p class="mt-1 text-sm leading-5 text-gray-500 dark:text-gray-400">{{ t(view === 'stats' ? 'admin.adaptiveScheduler.routes.description' : 'admin.adaptiveScheduler.description') }}</p>
-      </div>
-      <div v-if="state" class="flex w-full rounded-lg bg-gray-100 p-1 dark:bg-dark-900 sm:w-auto">
-        <button type="button" class="view-button" data-test="show-policy" :aria-pressed="view === 'policy'" @click="view = 'policy'">
-          {{ t('admin.adaptiveScheduler.policyView') }}
-          <span v-if="edited" class="h-1.5 w-1.5 rounded-full bg-amber-500" :aria-label="t('admin.adaptiveScheduler.unsaved')" />
-        </button>
-        <button type="button" class="view-button" data-test="show-stats" :aria-pressed="view === 'stats'" @click="view = 'stats'">
-          <Icon name="chartBar" size="sm" aria-hidden="true" />
-          {{ t('admin.adaptiveScheduler.statsView') }}
-        </button>
-      </div>
+    <header class="border-b border-gray-100 px-5 py-4 dark:border-dark-700 sm:px-6">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('admin.adaptiveScheduler.title') }}</h2>
+      <p class="mt-1 text-sm leading-5 text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.description') }}</p>
     </header>
 
     <p v-if="!state && busy" class="p-5 text-sm" role="status">{{ t('common.loading') }}</p>
     <p v-if="state?.config_error" role="alert" class="mx-5 mt-4 text-sm text-amber-700 dark:text-amber-400">
       {{ t('admin.adaptiveScheduler.' + (state.config_error === 'invalid_policy' ? 'invalidPolicy' : 'unavailable')) }}
     </p>
-    <div v-show="view === 'policy'" data-test="policy-editor">
+    <div data-test="policy-editor">
       <template v-if="state">
         <div class="space-y-5 p-5 sm:p-6">
           <p v-if="state.legacy_health_mode" class="text-sm text-amber-700 dark:text-amber-400" role="status">
@@ -107,7 +95,6 @@
         <p v-else class="text-xs text-gray-500 dark:text-gray-400">{{ t(edited ? 'admin.adaptiveScheduler.unsaved' : 'admin.adaptiveScheduler.saveHint') }}</p>
       </footer>
     </div>
-    <AdaptiveSchedulerStats v-if="state" v-show="view === 'stats'" :active="active && view === 'stats'" />
   </section>
 </template>
 
@@ -118,13 +105,11 @@ import { adaptiveSchedulerAPI, type AdaptivePolicyRule, type AdaptiveSchedulerSt
 import { getAll } from '@/api/admin/groups'
 import type { AdminGroup } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
-import AdaptiveSchedulerStats from './AdaptiveSchedulerStats.vue'
 import AdaptivePolicyFields from './AdaptivePolicyFields.vue'
 
-withDefaults(defineProps<{ activeProbes?: boolean; active?: boolean }>(), { activeProbes: true, active: true })
+withDefaults(defineProps<{ activeProbes?: boolean }>(), { activeProbes: true })
 
 const { t } = useI18n()
-const view = ref<'policy' | 'stats'>('policy')
 const groupSettings = ref<HTMLDetailsElement>()
 const routeSettings = ref<HTMLDetailsElement>()
 const state = ref<AdaptiveSchedulerState | null>(null)
@@ -226,12 +211,6 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.view-button {
-  @apply flex min-h-8 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium text-gray-500 hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-500 dark:text-gray-400;
-}
-.view-button[aria-pressed="true"] {
-  @apply bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300;
-}
 .extra {
   @apply border-t border-gray-100 dark:border-dark-700;
 }

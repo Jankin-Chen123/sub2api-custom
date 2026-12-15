@@ -1,5 +1,5 @@
 <template>
-  <div class="p-5 sm:p-6" data-test="scheduler-stats">
+  <div class="p-5 sm:p-6" data-test="channel-route-status">
     <div class="mb-5 flex flex-wrap items-center gap-3">
       <div class="flex w-full rounded-lg bg-gray-100 p-1 dark:bg-dark-900 sm:w-auto">
         <button v-for="v in views" :key="v" type="button" class="view" :data-test="'view-' + v" :aria-pressed="view === v" @click="view = v">
@@ -72,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, shallowRef, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { adaptiveSchedulerAPI, type RouteAccount, type RouteModel } from '@/api/admin/adaptiveScheduler'
@@ -80,9 +80,8 @@ import { accountHealth, eligibility, health, isIssue, modelStatus, routeGroups, 
 import RouteBadge from './RouteBadge.vue'
 import RouteModelDetail from './RouteModelDetail.vue'
 
-const props = defineProps<{ active: boolean }>()
 const { t } = useI18n()
-const label = (key: string) => t('admin.adaptiveScheduler.routes.' + key)
+const label = (key: string) => t('admin.channelRoutes.' + key)
 const views = ['line', 'account', 'model'] as const
 const columns = { line: ['name', 'schedule', 'models'], account: ['name', 'domain', 'schedule', 'health'], model: ['domain', 'name', 'schedule', 'health'] }
 const view = ref<RouteView>('line')
@@ -97,7 +96,7 @@ const busy = ref(false)
 const error = ref(false)
 
 const domain = (row: RouteRow) => row.account.domain || label('unknownDomain')
-const accountName = (row: RouteRow) => row.account.name || t('admin.adaptiveScheduler.routes.accountFallback', { id: row.account.id })
+const accountName = (row: RouteRow) => row.account.name || t('admin.channelRoutes.accountFallback', { id: row.account.id })
 const groupKey = (group: RouteGroup) => view.value + ':' + group.key
 const rowKey = (group: RouteGroup, row: RouteRow) => groupKey(group) + ':' + row.account.id
 const isOpen = (group: RouteGroup, row: RouteRow) => expanded.has(rowKey(group, row))
@@ -131,7 +130,7 @@ function closeDetails(group: RouteGroup, row: RouteRow) {
 let controller: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 async function refresh() {
-  if (busy.value || !props.active || document.hidden) return
+  if (busy.value || document.hidden) return
   const request = new AbortController()
   controller = request
   busy.value = true
@@ -157,13 +156,11 @@ function stop() {
 function onVisibility() {
   if (!document.hidden) void refresh()
 }
-watch(() => props.active, active => {
-  stop()
-  if (!active) return
+onMounted(() => {
   void refresh()
   timer = setInterval(refresh, 30000)
   document.addEventListener('visibilitychange', onVisibility)
-}, { immediate: true })
+})
 onBeforeUnmount(stop)
 </script>
 

@@ -13,7 +13,7 @@
     </dl>
     <ul v-if="model.scopes.length" class="space-y-2 border-t border-gray-200 pt-3 dark:border-dark-700">
       <li v-for="(scope, index) in model.scopes" :key="index" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5">
-        <span v-if="scope.group || scope.group_id" class="break-all font-medium">{{ scope.group || t('admin.adaptiveScheduler.routes.groupsFallback', { id: scope.group_id }) }}</span>
+        <span v-if="scope.group || scope.group_id" class="break-all font-medium">{{ scope.group || t('admin.channelRoutes.groupsFallback', { id: scope.group_id }) }}</span>
         <span v-if="scope.endpoint" class="break-all font-mono">{{ scope.endpoint }}</span>
         <template v-if="scope.health">
           <RouteBadge :value="scope.health" />
@@ -37,7 +37,7 @@ import { eligibility, health } from './routeStatus'
 const props = defineProps<{ account: RouteAccount; model: RouteModel }>()
 defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
-const label = (key: string) => t('admin.adaptiveScheduler.routes.' + key)
+const label = (key: string) => t('admin.channelRoutes.' + key)
 const probeReasons = { healthy: 'probeHealthy', unstable: 'probeUnstable', failed: 'probeFailed' }
 const until = computed(() => {
   const date = new Date(props.model.until || props.account.until || '')

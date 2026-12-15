@@ -36,14 +36,14 @@ describe('AdaptiveSchedulerSettings', () => {
     mocks.groups.mockResolvedValue([{ id: 7, name: '开发组' }])
     mocks.update.mockImplementation(async policy => ({ ...fixture(), policy }))
   })
-  it('默认只显示策略，切换到线路状态再返回保留草稿，不会提交', async ({ onTestFinished }) => {
+  it('系统设置只显示策略，修改生效比例保留草稿，不会自动提交', async ({ onTestFinished }) => {
     const wrapper = render(document.body)
     onTestFinished(() => wrapper.unmount())
     await flushPromises()
     const editor = wrapper.get('[data-test="policy-editor"]')
-    const stats = wrapper.get('[data-test="scheduler-stats"]')
     expect(editor.isVisible()).toBe(true)
-    expect(stats.isVisible()).toBe(false)
+    expect(wrapper.find('[data-test="show-stats"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('线路状态')
     expect(editor.text()).toContain('不改变用户实际使用的账号')
     expect(wrapper.find('[data-test="adaptive-global-rollout_percent"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="group-settings"]').attributes('open')).toBeUndefined()
@@ -53,10 +53,6 @@ describe('AdaptiveSchedulerSettings', () => {
     await wrapper.get('[data-test="adaptive-global-max_cost_premium_percent"]').setValue('10')
     expect(editor.text()).toContain('1.10×')
     expect(editor.text()).toContain('25%')
-    await wrapper.get('[data-test="show-stats"]').trigger('click')
-    expect(stats.isVisible()).toBe(true)
-    expect(editor.isVisible()).toBe(false)
-    await wrapper.get('[data-test="show-policy"]').trigger('click')
     expect(wrapper.get<HTMLInputElement>('[data-test="adaptive-global-rollout_percent"]').element.value).toBe('25')
     expect(mocks.update).not.toHaveBeenCalled()
   })
@@ -111,28 +107,17 @@ describe('AdaptiveSchedulerSettings', () => {
     expect(wrapper.text()).not.toContain('SECRET_PROVIDER_MARKER')
     expect(mocks.update).not.toHaveBeenCalled()
   })
-  it('线路状态按需加载，不显示旧统计或请求编号', async () => {
+  it('编辑策略不再请求线路状态或显示旧统计', async () => {
     const wrapper = render()
     await flushPromises()
     expect(mocks.status).not.toHaveBeenCalled()
-    await wrapper.get('[data-test="show-stats"]').trigger('click')
-    await flushPromises()
-    expect(mocks.status).toHaveBeenCalledOnce()
-    expect(wrapper.text()).toContain('按线路')
-    expect(wrapper.text()).not.toContain('首次输出')
+    expect(wrapper.text()).not.toContain('按线路')
     expect(wrapper.text()).not.toContain('fixture-request-id')
-    expect(mocks.update).not.toHaveBeenCalled()
-    wrapper.unmount()
   })
-  it('刷新观测数据保留未保存编辑与未知分组覆盖', async () => {
+  it('保存策略保留未知分组覆盖', async () => {
     const wrapper = render()
     await flushPromises()
     await wrapper.get('[data-test="adaptive-global-profile-speed"]').setValue(true)
-    await wrapper.get('[data-test="show-stats"]').trigger('click')
-    await flushPromises()
-    await wrapper.get('[data-test="refresh"]').trigger('click')
-    await wrapper.get('[data-test="show-policy"]').trigger('click')
-    await flushPromises()
     expect(wrapper.get<HTMLInputElement>('[data-test="adaptive-global-profile-speed"]').element.checked).toBe(true)
     await wrapper.get('[data-test="save"]').trigger('click')
     await flushPromises()
@@ -207,7 +192,7 @@ describe('AdaptiveSchedulerSettings', () => {
     expect(mocks.update.mock.calls[0][0].supplier_circuit).toEqual({ mode: 'shadow', rollout_percent: 0 })
     expect(mocks.update.mock.calls[0][0].group_overrides['7']).not.toHaveProperty('supplier_circuit')
   })
-  it('线路保护的草稿在刷新时保留，非法灰度比例不提交', async () => {
+  it('线路保护保留有效草稿，非法灰度比例不提交', async () => {
     const data = fixture()
     data.policy.supplier_circuit = { mode: 'shadow', rollout_percent: 20 }
     data.telemetry.supplier_circuit = { tracked_routes: 3, open_routes: 1, half_open_routes: 0,
@@ -218,11 +203,6 @@ describe('AdaptiveSchedulerSettings', () => {
     expect(wrapper.text()).not.toContain('确认恢复次数')
     await wrapper.get('[data-test="supplier-circuit-mode"]').setValue('enforce')
     await wrapper.get('[data-test="supplier-circuit-rollout"]').setValue('25')
-    await wrapper.get('[data-test="show-stats"]').trigger('click')
-    await flushPromises()
-    await wrapper.get('[data-test="refresh"]').trigger('click')
-    await wrapper.get('[data-test="show-policy"]').trigger('click')
-    await flushPromises()
     expect((wrapper.get('[data-test="supplier-circuit-rollout"]').element as HTMLInputElement).value).toBe('25')
     for (const value of ['101', '-1', '1.5', '']) {
       await wrapper.get('[data-test="supplier-circuit-rollout"]').setValue(value)

@@ -2,7 +2,7 @@
   <span class="route-badge" :class="[tone(value), { chip: name, selected }]">
     <i aria-hidden="true"></i>
     <span v-if="name" class="break-all font-medium">{{ name }}</span>
-    <span :class="{ 'text-xs': name }">{{ t('admin.adaptiveScheduler.routes.' + value) }}</span>
+    <span :class="{ 'text-xs': name }">{{ t('admin.channelRoutes.' + value) }}</span>
   </span>
 </template>
 

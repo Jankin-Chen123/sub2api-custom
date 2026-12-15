@@ -571,6 +571,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/channels/routes',
+    name: 'AdminChannelRoutes',
+    component: () => import('@/views/admin/ChannelRouteStatusView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Route Status',
+      titleKey: 'admin.channelRoutes.title',
+      descriptionKey: 'admin.channelRoutes.description'
+    }
+  },
+  {
     path: '/monitor',
     name: 'ChannelStatus',
     component: () => import('@/views/user/ChannelStatusView.vue'),
