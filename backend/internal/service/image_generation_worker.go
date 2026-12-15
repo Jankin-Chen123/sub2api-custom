@@ -298,6 +298,9 @@ func (w *ImageGenerationWorker) handleSubmitError(ctx context.Context, job *Imag
 		if adapterErr.Retryable && job.AttemptCount < w.opts.MaxSubmitAttempts {
 			return w.retry(ctx, job, ImageGenerationJobStatusQueued, adapterErr.Code, "image provider temporarily rejected the submission")
 		}
+		if adapterErr.Code == cangyuanMaskUnsupportedCode {
+			return w.fail(ctx, job, adapterErr.Code, cangyuanMaskUnsupportedMessage)
+		}
 		return w.fail(ctx, job, adapterErr.Code, "image provider rejected the submission")
 	}
 	return w.markSubmissionUnknown(ctx, job, "image_submission_unknown", "image submission outcome is unknown")

@@ -15,7 +15,13 @@ import (
 	"time"
 )
 
-const cangyuanDefaultResponseBytes int64 = 96 << 20
+const (
+	cangyuanDefaultResponseBytes   int64 = 96 << 20
+	cangyuanDirectImageHost              = "direct-api.cangyuansuanli.cn"
+	cangyuanTaskIDHeader                 = "X-Cangyuan-Task-Id"
+	cangyuanMaskUnsupportedCode          = "image_mask_model_unsupported"
+	cangyuanMaskUnsupportedMessage       = "the configured Cangyuan fixed-resolution model does not support masks"
+)
 
 type CangyuanImageData struct {
 	URL           string `json:"url,omitempty"`
@@ -59,8 +65,10 @@ func (e *CangyuanAdapterError) Unwrap() error {
 
 type CangyuanImageAdapter struct {
 	baseURL          string
+	officialDirect   bool
 	apiKey           string
 	httpClient       *http.Client
+	uploadClient     *http.Client
 	maxResponseBytes int64
 }
 
@@ -74,10 +82,24 @@ func NewCangyuanImageAdapter(baseURL, apiKey string, client *http.Client) (*Cang
 	if client == nil {
 		client = &http.Client{Timeout: 3 * time.Minute}
 	}
+	baseURL = strings.TrimSpace(baseURL)
+	base, _ := url.Parse(baseURL) // Validated above.
+	host := strings.ToLower(base.Hostname())
+	path := strings.TrimRight(base.EscapedPath(), "/")
+	officialDirect := (host == "ai.cangyuansuanli.cn" || host == cangyuanDirectImageHost) &&
+		(base.Port() == "" || base.Port() == "443") && (path == "" || path == "/v1")
+	if officialDirect {
+		// Reference assets are normalized to Data URIs before reaching this
+		// adapter. Cangyuan documents the direct node for these payloads.
+		base.Host = cangyuanDirectImageHost
+		baseURL = base.String()
+	}
 	return &CangyuanImageAdapter{
-		baseURL:          strings.TrimSpace(baseURL),
+		baseURL:          baseURL,
+		officialDirect:   officialDirect,
 		apiKey:           strings.TrimSpace(apiKey),
 		httpClient:       client,
+		uploadClient:     cangyuanSignedUploadClient,
 		maxResponseBytes: cangyuanDefaultResponseBytes,
 	}, nil
 }
@@ -120,6 +142,25 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 	if err := ValidateCangyuanImageRequest(operation, request); err != nil {
 		return nil, err
 	}
+	if a != nil && a.officialDirect {
+		// The configured models are the fixed tiers. Cangyuan exposes masks
+		// through different, separately routed -x models.
+		if request.Mask != "" {
+			return nil, &CangyuanAdapterError{
+				Code: cangyuanMaskUnsupportedCode, HTTPStatus: http.StatusBadRequest,
+				Err: errors.New(cangyuanMaskUnsupportedMessage),
+			}
+		}
+		// Upstream async tasks deliver the result URL. The public API and
+		// Codex can still encode the downloaded image locally when requested.
+		request.ResponseFormat = "url"
+		if !request.Multipart && cangyuanInlineReferenceBytes(request.Images) > cangyuanMaxInlineReferenceBytes {
+			request.Images, err = a.uploadReferences(ctx, request.Images)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	var body io.Reader
 	contentType := "application/json"
 	if operation == CangyuanImageOperationEdit && request.Multipart {
@@ -139,8 +180,7 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 	if operation == CangyuanImageOperationEdit {
 		endpoint = "/v1/images/edits"
 	}
-	result, err := a.do(ctx, http.MethodPost, endpoint, body, contentType)
-	return result, err
+	return a.do(ctx, http.MethodPost, endpoint, body, contentType)
 }
 
 func uniqueCangyuanImageReferences(images []string) []string {
@@ -169,9 +209,17 @@ func (a *CangyuanImageAdapter) poll(ctx context.Context, operation CangyuanImage
 	if upstreamTaskID == "" {
 		return nil, &CangyuanAdapterError{Code: "image_task_id_required", Err: errors.New("upstream task ID is required")}
 	}
-	endpoint := "/v1/images/generations/" + url.PathEscape(upstreamTaskID)
+	taskPath := url.PathEscape(upstreamTaskID)
+	result, err := a.do(ctx, http.MethodGet, "/v1/images/tasks/"+taskPath, nil, "")
+	var adapterErr *CangyuanAdapterError
+	if !errors.As(err, &adapterErr) || (adapterErr.HTTPStatus != http.StatusNotFound && adapterErr.HTTPStatus != http.StatusMethodNotAllowed) {
+		return result, err
+	}
+	// Older deployments still expose operation-specific queries. Only retry
+	// the GET on the same account and never submit the task again.
+	endpoint := "/v1/images/generations/" + taskPath
 	if operation == CangyuanImageOperationEdit {
-		endpoint = "/v1/images/edits/" + url.PathEscape(upstreamTaskID)
+		endpoint = "/v1/images/edits/" + taskPath
 	}
 	return a.do(ctx, http.MethodGet, endpoint, nil, "")
 }
@@ -196,6 +244,9 @@ func (a *CangyuanImageAdapter) do(ctx context.Context, method, endpoint string, 
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Accept", "application/json")
+	if method == http.MethodPost && a.officialDirect {
+		req.Header.Set("X-New-Api-Async", "true")
+	}
 
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
@@ -209,25 +260,42 @@ func (a *CangyuanImageAdapter) do(ctx context.Context, method, endpoint string, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if method == http.MethodPost && resp.StatusCode == http.StatusGatewayTimeout {
+		if taskID := strings.TrimSpace(resp.Header.Get(cangyuanTaskIDHeader)); taskID != "" && len(taskID) <= 512 {
+			// Cangyuan timed out waiting for an already accepted task.
+			return &CangyuanImageResult{Status: "in_progress", UpstreamTaskID: taskID}, nil
+		}
+	}
+
 	maxBytes := a.maxResponseBytes
 	if maxBytes <= 0 {
 		maxBytes = cangyuanDefaultResponseBytes
 	}
+	status := resp.StatusCode
+	accepted := status >= http.StatusOK && status < http.StatusMultipleChoices
+	submissionMayHaveSucceeded := method == http.MethodPost && (accepted || status >= http.StatusInternalServerError)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return nil, &CangyuanAdapterError{Code: "image_upstream_read_failed", HTTPStatus: resp.StatusCode, Retryable: resp.StatusCode >= 500, Err: err}
+		return nil, &CangyuanAdapterError{
+			Code: "image_upstream_read_failed", HTTPStatus: status,
+			Retryable: status >= 500, SubmissionUnknown: submissionMayHaveSucceeded, Err: err,
+		}
 	}
 	if int64(len(raw)) > maxBytes {
-		return nil, &CangyuanAdapterError{Code: "image_upstream_response_too_large", HTTPStatus: resp.StatusCode, Err: errors.New("upstream response exceeded the configured limit")}
+		return nil, &CangyuanAdapterError{
+			Code: "image_upstream_response_too_large", HTTPStatus: status,
+			SubmissionUnknown: submissionMayHaveSucceeded,
+			Err:               errors.New("upstream response exceeded the configured limit"),
+		}
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		normalizedErr := normalizeCangyuanHTTPError(resp.StatusCode, raw)
+	if !accepted {
+		normalizedErr := normalizeCangyuanHTTPError(status, raw)
 		// A server/proxy error after a POST may be returned after the provider
 		// accepted the generation. Treat that outcome as ambiguous rather than
 		// allowing the Worker to submit the same image again. Explicit client
 		// errors and rate limits remain safely retryable according to their
 		// existing classification.
-		if method == http.MethodPost && resp.StatusCode >= http.StatusInternalServerError {
+		if submissionMayHaveSucceeded {
 			var adapterErr *CangyuanAdapterError
 			if errors.As(normalizedErr, &adapterErr) && adapterErr != nil {
 				adapterErr.SubmissionUnknown = true
@@ -235,7 +303,12 @@ func (a *CangyuanImageAdapter) do(ctx context.Context, method, endpoint string, 
 		}
 		return nil, normalizedErr
 	}
-	return parseCangyuanImageResponse(raw)
+	result, err := parseCangyuanImageResponse(raw)
+	var adapterErr *CangyuanAdapterError
+	if method == http.MethodPost && errors.As(err, &adapterErr) && adapterErr.Code == "image_upstream_invalid_response" {
+		adapterErr.SubmissionUnknown = true
+	}
+	return result, err
 }
 
 func encodeCangyuanMultipartRequest(request CangyuanImageRequest) (io.Reader, string, error) {
@@ -338,13 +411,19 @@ func buildCangyuanImageEndpoint(baseURL, endpoint string) (string, error) {
 }
 
 type cangyuanImageResponse struct {
-	ID      string               `json:"id"`
-	TaskID  string               `json:"task_id"`
-	Created int64                `json:"created"`
-	Status  string               `json:"status"`
-	State   string               `json:"state"`
-	Data    []CangyuanImageData  `json:"data"`
-	Error   *cangyuanErrorObject `json:"error"`
+	ID        string                  `json:"id"`
+	TaskID    string                  `json:"task_id"`
+	Created   int64                   `json:"created"`
+	CreatedAt int64                   `json:"created_at"`
+	Status    string                  `json:"status"`
+	State     string                  `json:"state"`
+	Data      []cangyuanImageDataItem `json:"data"`
+	Error     *cangyuanErrorObject    `json:"error"`
+}
+
+type cangyuanImageDataItem struct {
+	CangyuanImageData
+	Kind string `json:"kind"`
 }
 
 type cangyuanErrorObject struct {
@@ -372,19 +451,9 @@ func parseCangyuanImageResponse(raw []byte) (*CangyuanImageResult, error) {
 		Created:        response.Created,
 		Status:         status,
 		UpstreamTaskID: taskID,
-		Data:           response.Data,
 	}
-	if len(response.Data) > 0 {
-		if len(response.Data) != 1 {
-			return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("cangyuan tier response contained more than one image")}
-		}
-		for _, item := range response.Data {
-			if strings.TrimSpace(item.URL) == "" && strings.TrimSpace(item.B64JSON) == "" {
-				return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("completed image item has no URL or base64 data")}
-			}
-		}
-		result.Completed = true
-		return result, nil
+	if result.Created == 0 {
+		result.Created = response.CreatedAt
 	}
 	switch status {
 	case "queued", "pending", "submitted", "processing", "running", "in_progress":
@@ -392,9 +461,27 @@ func parseCangyuanImageResponse(raw []byte) (*CangyuanImageResult, error) {
 			return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("asynchronous response has no task ID")}
 		}
 		return result, nil
-	case "failed", "error", "cancelled", "canceled":
+	case "failed", "failure", "error", "cancelled", "canceled":
 		result.Failed = true
 		return result, nil
+	}
+	for _, item := range response.Data {
+		if item.Kind != "" && item.Kind != "image" {
+			continue
+		}
+		if strings.TrimSpace(item.URL) == "" && strings.TrimSpace(item.B64JSON) == "" {
+			return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("completed image item has no URL or base64 data")}
+		}
+		result.Data = append(result.Data, item.CangyuanImageData)
+	}
+	if len(result.Data) > 1 {
+		return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("cangyuan tier response contained more than one image")}
+	}
+	if len(result.Data) == 1 {
+		result.Completed = true
+		return result, nil
+	}
+	switch status {
 	case "completed", "succeeded", "success":
 		return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("completed response has no image data")}
 	default:

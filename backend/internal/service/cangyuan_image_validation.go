@@ -47,7 +47,7 @@ type cangyuanImageModelCapabilities struct {
 
 var (
 	cangyuanFixedImageQualities = stringSet("low", "medium", "high", "xhigh", "max")
-	cangyuanFixedImageRatios    = stringSet("1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9")
+	cangyuanFixedImageRatios    = stringSet("1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9", "9:21", "5:4", "4:5", "7:6")
 	cangyuanImageModels         = map[string]cangyuanImageModelCapabilities{
 		CangyuanImageModel1K:           fixedCangyuanImageCapabilities("1K", 1048576),
 		CangyuanImageModel2K:           fixedCangyuanImageCapabilities("2K", 4194304),

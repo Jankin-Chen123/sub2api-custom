@@ -592,9 +592,15 @@ w * h >= 655360
 ```text
 POST {normalized_base_url}/v1/images/generations
 POST {normalized_base_url}/v1/images/edits
+POST {normalized_base_url}/v1/images/uploads
+GET  {normalized_base_url}/v1/images/tasks/{upstream_task_id}
 GET  {normalized_base_url}/v1/images/generations/{upstream_task_id}
 GET  {normalized_base_url}/v1/images/edits/{upstream_task_id}
 ```
+
+官方 `ai.cangyuansuanli.cn` 账号的生图请求使用 `direct-api.cangyuansuanli.cn`。JSON 内联参考图合计超过 5 MiB 时，先通过 `/v1/images/uploads` 签发临时上传地址，上传完成后用返回的素材 URL 提交任务。统一查询路径返回 404 或 405 时，使用相应的旧查询路径。上游返回 HTTP 504 并提供 `X-Cangyuan-Task-Id` 时，继续查询已受理的任务。
+
+沧元当前的固定分辨率模型支持参考图编辑。蒙版属于独立的 `-x` 型号，现有固定档位会明确拒绝蒙版请求。
 
 Authorization 由账号凭据注入。任何公开 API、日志、指标 label 或前端状态都不得包含完整 URL、Authorization、上游 task ID 和原始响应正文。
 
@@ -602,7 +608,7 @@ Authorization 由账号凭据注入。任何公开 API、日志、指标 label �
 
 - [集成开发指南](./CANGYUAN_IMAGE_INTEGRATION.md)
 - [当前异步图片任务行为](./ASYNC_IMAGE_TASKS.md)
-- [沧元 API 文档](https://ai.cangyuansuanli.cn/docs/api)
+- [沧元图像 API 文档](https://ai.cangyuansuanli.cn/docs/api/image)
 - [管理员生图账号测试接口](./CANGYUAN_ADMIN_IMAGE_TEST_API.md)
 - [生图运维指标](./CANGYUAN_IMAGE_OBSERVABILITY.md)
 - [本功能 OpenSpec](../openspec/changes/add-cangyuan-dedicated-image-routing/README.md)

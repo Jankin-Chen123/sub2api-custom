@@ -3,12 +3,14 @@ package service
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,6 +62,10 @@ func TestValidateCangyuanImageRequestSizes(t *testing.T) {
 		{Model: CangyuanImageModel2K, Prompt: "test", AspectRatio: "3:4", N: 1},
 		{Model: CangyuanImage25FlareModel1K, Prompt: "test", Size: "1:1", Quality: "xhigh", N: 1},
 		{Model: CangyuanImage25SunburstModel4K, Prompt: "test", Size: "3840x2160", Quality: "max", N: 1},
+		{Model: CangyuanImage25FlareModel2K, Prompt: "test", Size: "5:4", N: 1},
+		{Model: CangyuanImage25SunburstModel2K, Prompt: "test", Size: "4:5", N: 1},
+		{Model: CangyuanImageModel2K, Prompt: "test", Size: "7:6", N: 1},
+		{Model: CangyuanImageModel4K, Prompt: "test", Size: "9:21", N: 1},
 	}
 	for _, request := range valid {
 		require.NoError(t, ValidateCangyuanImageRequest(CangyuanImageOperationGeneration, request))
@@ -77,9 +83,6 @@ func TestValidateCangyuanImageRequestSizes(t *testing.T) {
 		{Model: CangyuanImageModel2K, Prompt: "test", Size: "2048x2048", N: 1, OutputResolution: "4K"},
 		{Model: CangyuanImageModel4K, Prompt: "test", AspectRatio: "4:1", N: 1},
 		{Model: CangyuanImage25FlareModel2K, Prompt: "test", Size: "4:7", N: 1},
-		{Model: CangyuanImage25FlareModel2K, Prompt: "test", Size: "5:4", N: 1},
-		{Model: CangyuanImage25SunburstModel2K, Prompt: "test", Size: "4:5", N: 1},
-		{Model: CangyuanImageModel2K, Prompt: "test", Size: "7:6", N: 1},
 		{Model: CangyuanImageModel4K, Prompt: "test", Size: "16:9", AspectRatio: "16:9", N: 1},
 		{Model: CangyuanImageModel2K, Prompt: "test", Size: "2048x2048", Quality: "ultra", N: 1},
 	}
@@ -237,6 +240,165 @@ func TestCangyuanImageAdapterAsyncSubmissionAndStickyPollPath(t *testing.T) {
 	require.NotEmpty(t, completed.Data[0].B64JSON)
 }
 
+func TestCangyuanImageAdapterDirectEditAndUnifiedPoll(t *testing.T) {
+	var requests []string
+	png := imageAssetDataURL("image/png", encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 32, 32))))
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests = append(requests, r.Method+" "+r.URL.String())
+		require.Equal(t, "Bearer test-secret", r.Header.Get("Authorization"))
+		switch r.Method {
+		case http.MethodPost:
+			var request CangyuanImageRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+			require.True(t, request.Async)
+			require.Equal(t, "url", request.ResponseFormat)
+			require.Equal(t, []string{png}, request.Images)
+			require.Equal(t, "true", r.Header.Get("X-New-Api-Async"))
+			return &http.Response{
+				StatusCode: http.StatusGatewayTimeout,
+				Header:     http.Header{"X-Cangyuan-Task-Id": {"task_42"}},
+				Body:       io.NopCloser(strings.NewReader("{}")),
+			}, nil
+		default:
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body: io.NopCloser(strings.NewReader(`{"id":"task_42","object":"image.task","type":"edit","status":"completed","created_at":1732867200,
+					"data":[{"kind":"text","text":"caption"},{"kind":"image","url":"https://images.example/result.png","metadata":{}}]}`)),
+			}, nil
+		}
+	})}
+	adapter, err := NewCangyuanImageAdapter("https://ai.cangyuansuanli.cn/v1", "test-secret", client)
+	require.NoError(t, err)
+	result, err := adapter.SubmitEdit(context.Background(), CangyuanImageRequest{
+		Model: CangyuanImageModel1K, Prompt: "edit", ResponseFormat: "b64_json", Images: []string{png},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "task_42", result.UpstreamTaskID)
+	require.False(t, result.Completed)
+	result, err = adapter.PollEdit(context.Background(), result.UpstreamTaskID)
+	require.NoError(t, err)
+	require.True(t, result.Completed)
+	require.EqualValues(t, 1732867200, result.Created)
+	require.Equal(t, []CangyuanImageData{{URL: "https://images.example/result.png"}}, result.Data)
+	require.Equal(t, []string{
+		"POST https://direct-api.cangyuansuanli.cn/v1/images/edits",
+		"GET https://direct-api.cangyuansuanli.cn/v1/images/tasks/task_42",
+	}, requests)
+}
+
+func TestCangyuanImageAdapterRejectsUndocumentedMaskOnOfficialTiers(t *testing.T) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL)
+		return nil, errors.New("unexpected upstream request")
+	})}
+	adapter, err := NewCangyuanImageAdapter("https://direct-api.cangyuansuanli.cn", "test-secret", client)
+	require.NoError(t, err)
+	_, err = adapter.SubmitEdit(context.Background(), CangyuanImageRequest{
+		Model: CangyuanImage25SunburstModel2K, Prompt: "edit", Images: []string{"https://example.com/image.png"}, Mask: "https://example.com/mask.png",
+	})
+	var adapterErr *CangyuanAdapterError
+	require.ErrorAs(t, err, &adapterErr)
+	require.Equal(t, "image_mask_model_unsupported", adapterErr.Code)
+	require.False(t, adapterErr.SubmissionUnknown)
+}
+
+func TestCangyuanImageAdapterUploadsLargeReferencesBeforeStartingJob(t *testing.T) {
+	input := image.NewNRGBA(image.Rect(0, 0, 1400, 1200))
+	_, err := rand.Read(input.Pix)
+	require.NoError(t, err)
+	pngBytes := encodePNG(t, input)
+	require.Greater(t, len(pngBytes), cangyuanMaxInlineReferenceBytes)
+
+	for _, uploadSucceeds := range []bool{true, false} {
+		t.Run(map[bool]string{true: "upload then submit", false: "failed upload does not submit"}[uploadSucceeds], func(t *testing.T) {
+			var calls []string
+			var checksum string
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				require.Equal(t, "Bearer test-secret", r.Header.Get("Authorization"))
+				var response string
+				switch r.URL.Path {
+				case "/v1/images/uploads":
+					var request struct {
+						Bytes       int    `json:"bytes"`
+						ContentType string `json:"content_type"`
+						ContentMD5  string `json:"content_md5"`
+					}
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+					require.Equal(t, len(pngBytes), request.Bytes)
+					require.Equal(t, "image/png", request.ContentType)
+					digest, err := base64.StdEncoding.DecodeString(request.ContentMD5)
+					require.NoError(t, err)
+					require.Len(t, digest, 16)
+					checksum = request.ContentMD5
+					response = `{"upload_url":"https://upload.example/reference?signature=example","url":"https://assets.example/reference.png","headers":{"Content-Type":"image/png","Content-MD5":"` + checksum + `"}}`
+				case "/v1/images/edits":
+					var request CangyuanImageRequest
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+					require.Equal(t, []string{"https://example.com/original.png", "https://assets.example/reference.png"}, request.Images)
+					response = `{"id":"task_uploaded","status":"queued"}`
+				default:
+					t.Fatalf("unexpected upstream request: %s %s", r.Method, r.URL)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response))}, nil
+			})}
+			adapter, err := NewCangyuanImageAdapter("https://ai.cangyuansuanli.cn", "test-secret", client)
+			require.NoError(t, err)
+			adapter.uploadClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				require.Equal(t, "upload.example", r.URL.Host)
+				require.Equal(t, "example", r.URL.Query().Get("signature"))
+				require.Empty(t, r.Header.Get("Authorization"))
+				require.Equal(t, "image/png", r.Header.Get("Content-Type"))
+				require.Equal(t, checksum, r.Header.Get("Content-MD5"))
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				require.True(t, bytes.Equal(pngBytes, body), "signed PUT must use unmodified image bytes")
+				status := http.StatusOK
+				if !uploadSucceeds {
+					status = http.StatusServiceUnavailable
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(""))}, nil
+			})}
+			result, err := adapter.SubmitEdit(context.Background(), CangyuanImageRequest{
+				Model: CangyuanImageModel1K, Prompt: "edit",
+				Images: []string{"https://example.com/original.png", imageAssetDataURL("image/png", pngBytes)},
+			})
+			if !uploadSucceeds {
+				var adapterErr *CangyuanAdapterError
+				require.ErrorAs(t, err, &adapterErr)
+				require.Equal(t, "image_reference_upload_failed", adapterErr.Code)
+				require.False(t, adapterErr.SubmissionUnknown)
+				require.Equal(t, []string{"POST /v1/images/uploads", "PUT /reference"}, calls)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "task_uploaded", result.UpstreamTaskID)
+			require.Equal(t, []string{"POST /v1/images/uploads", "PUT /reference", "POST /v1/images/edits"}, calls)
+		})
+	}
+}
+
+func TestCangyuanImageAdapterUsesLegacyEditPollForUnsupportedUnifiedRoute(t *testing.T) {
+	var paths []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodGet, r.Method)
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/v1/images/tasks/task_42" {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"task_42","status":"in_progress"}`))
+	}))
+	defer server.Close()
+	adapter, err := NewCangyuanImageAdapter(server.URL, "test-secret", server.Client())
+	require.NoError(t, err)
+	result, err := adapter.PollEdit(context.Background(), "task_42")
+	require.NoError(t, err)
+	require.Equal(t, "in_progress", result.Status)
+	require.Equal(t, []string{"/v1/images/tasks/task_42", "/v1/images/edits/task_42"}, paths)
+}
+
 func TestCangyuanImageAdapterNormalizesErrorsWithoutBodyLeak(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -299,7 +461,9 @@ func TestCangyuanImageAdapterContractErrors(t *testing.T) {
 		{name: "new api error without provider code", status: http.StatusBadRequest, body: `{"error":{"type":"new_api_error","message":"provider detail"}}`, wantCode: "image_upstream_rejected", wantRetryable: false, wantUnknown: false},
 		{name: "bad gateway", status: http.StatusBadGateway, body: `{"error":{"type":"upstream_error","message":"provider detail"}}`, wantCode: "image_upstream_unavailable", wantRetryable: true, wantUnknown: true},
 		{name: "server error", status: http.StatusInternalServerError, body: `{"error":{"type":"internal_error","message":"provider detail"}}`, wantCode: "image_upstream_unavailable", wantRetryable: true, wantUnknown: true},
-		{name: "invalid JSON", status: http.StatusOK, body: `{not-json`, wantCode: "image_upstream_invalid_response", wantRetryable: false, wantUnknown: false},
+		{name: "invalid JSON", status: http.StatusOK, body: `{not-json`, wantCode: "image_upstream_invalid_response", wantRetryable: false, wantUnknown: true},
+		{name: "unconfirmed timeout", status: http.StatusGatewayTimeout, body: `{}`, wantCode: "image_upstream_unavailable", wantRetryable: true, wantUnknown: true},
+		{name: "explicit error in successful response", status: http.StatusOK, body: `{"error":{"code":"invalid_size"}}`, wantCode: "image_invalid_size", wantRetryable: false, wantUnknown: false},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
