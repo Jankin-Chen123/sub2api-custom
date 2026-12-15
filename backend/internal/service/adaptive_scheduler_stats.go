@@ -2,6 +2,7 @@ package service
 
 import (
 	"container/list"
+	"slices"
 	"sync"
 	"time"
 )
@@ -78,6 +79,7 @@ const (
 )
 
 type adaptiveSchedulerObservation struct {
+	requestID         uint64
 	outcome           adaptiveSchedulerOutcome
 	semanticTTFTMs    int64
 	firstEventMs      int64
@@ -87,6 +89,7 @@ type adaptiveSchedulerObservation struct {
 }
 
 type adaptiveSchedulerStatsKey struct {
+	groupID   int64
 	accountID int64
 	platform  string
 	model     string
@@ -94,14 +97,17 @@ type adaptiveSchedulerStatsKey struct {
 }
 
 type adaptiveSchedulerSeries struct {
-	key        adaptiveSchedulerStatsKey
-	lastSeen   time.Time
-	counts     adaptiveSchedulerAttemptCounts
-	bad        adaptiveSchedulerEWMA
-	semantic   adaptiveSchedulerEWMA
-	firstEvent adaptiveSchedulerEWMA
-	duration   adaptiveSchedulerEWMA
-	cacheRead  adaptiveSchedulerEWMA
+	lastFailure    time.Time
+	failedRequests [adaptiveFailureThreshold]uint64
+	failures       uint8
+	key            adaptiveSchedulerStatsKey
+	lastSeen       time.Time
+	counts         adaptiveSchedulerAttemptCounts
+	bad            adaptiveSchedulerEWMA
+	semantic       adaptiveSchedulerEWMA
+	firstEvent     adaptiveSchedulerEWMA
+	duration       adaptiveSchedulerEWMA
+	cacheRead      adaptiveSchedulerEWMA
 }
 
 type adaptiveSchedulerEWMA struct {
@@ -128,7 +134,7 @@ func (e adaptiveSchedulerEWMA) ptr() *float64 {
 }
 
 type adaptiveSchedulerStats struct {
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	series    map[adaptiveSchedulerStatsKey]*list.Element
 	lru       list.List
 	counts    adaptiveSchedulerAttemptCounts
@@ -172,6 +178,11 @@ func (s *adaptiveSchedulerStats) record(now time.Time, key adaptiveSchedulerStat
 			key.features = broad
 			s.recordSeries(now, key, sample)
 		}
+		// One scoped aggregate covers warm/cold and streaming/non-streaming
+		// failures. The final all-groups aggregate is for telemetry only.
+		key.features = adaptiveSchedulerFeatures{protocol: key.features.protocol, routeOnly: true}
+		s.recordSeries(now, key, sample)
+		key.groupID = 0
 		key.features = adaptiveSchedulerFeatures{}
 		s.recordSeries(now, key, sample)
 	}
@@ -203,8 +214,24 @@ func (s *adaptiveSchedulerStats) recordSeries(now time.Time, key adaptiveSchedul
 
 	switch sample.outcome {
 	case adaptiveSchedulerFailed, adaptiveSchedulerIncomplete:
+		if key.features.routeOnly {
+			// Attempts of concurrent requests can interleave. Count each
+			// request at most once within the streak, even across retries.
+			if now.Sub(series.lastFailure) > adaptiveFailureWindow {
+				series.failures = 0
+			}
+			if sample.requestID == 0 || !slices.Contains(series.failedRequests[:series.failures], sample.requestID) {
+				copy(series.failedRequests[1:], series.failedRequests[:])
+				series.failedRequests[0] = sample.requestID
+				if series.failures < adaptiveFailureThreshold {
+					series.failures++
+				}
+				series.lastFailure = now
+			}
+		}
 		series.bad.add(1)
 	case adaptiveSchedulerCompleted:
+		series.failures = 0
 		series.bad.add(0)
 		if sample.semanticTTFTMs > 0 {
 			series.semantic.add(float64(sample.semanticTTFTMs))
@@ -238,36 +265,46 @@ func (s *adaptiveSchedulerStats) pruneExpired(now time.Time) {
 	}
 }
 
+const (
+	adaptiveFailureThreshold = 3
+	adaptiveFailureWindow    = 5 * time.Minute
+	adaptiveFailureAvoidance = time.Minute
+)
+
 type adaptiveSchedulerEvidence struct {
+	avoidUntil    time.Time
 	reliability   adaptiveSchedulerEWMA
 	previousTries int64
 	exactLatency  float64
 	broadLatency  float64
 }
 
-func (s *adaptiveSchedulerStats) evidenceLocked(key adaptiveSchedulerStatsKey) adaptiveSchedulerEvidence {
+func (s *adaptiveSchedulerStats) evidenceLocked(now time.Time, key adaptiveSchedulerStatsKey) adaptiveSchedulerEvidence {
 	var evidence adaptiveSchedulerEvidence
-	for _, features := range []adaptiveSchedulerFeatures{key.features, key.features.broader(), {}} {
+	for _, features := range []adaptiveSchedulerFeatures{key.features, key.features.broader(), {protocol: key.features.protocol, routeOnly: true}} {
 		key.features = features
 		element := s.series[key]
 		if element == nil {
 			continue
 		}
 		series, ok := element.Value.(*adaptiveSchedulerSeries)
-		if !ok {
+		if !ok || now.Sub(series.lastSeen) > adaptiveSchedulerSeriesTTL {
 			continue
 		}
-		if features.protocol == "" {
+		if features.routeOnly {
 			evidence.previousTries = series.counts.Attempts
+			if series.failures >= adaptiveFailureThreshold {
+				evidence.avoidUntil = series.lastFailure.Add(adaptiveFailureAvoidance)
+			}
 		}
 		// Keep partial evidence until a sufficiently sampled broader series
 		// replaces it. It can veto a cold promotion but cannot qualify for ranking.
 		if evidence.reliability.samples < adaptiveSchedulerMinSamples && series.bad.samples > evidence.reliability.samples {
 			evidence.reliability = series.bad
 		}
-		// The model aggregate may combine different protocols, streaming modes
+		// The route aggregate may combine different streaming modes
 		// or warm and cold sessions. Keep its latency out of the ranking.
-		if features.protocol == "" {
+		if features.routeOnly {
 			continue
 		}
 		metric := series.duration

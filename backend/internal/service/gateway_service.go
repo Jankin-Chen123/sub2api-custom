@@ -1085,7 +1085,7 @@ func (s *GatewayService) BindStickySession(ctx context.Context, groupID *int64, 
 	if sessionHash == "" || accountID <= 0 || s.cache == nil {
 		return nil
 	}
-	return s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionHash, accountID, stickySessionTTL)
+	return s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), adaptiveStickyKey(ctx, derefGroupID(groupID), sessionHash), accountID, stickySessionTTL)
 }
 
 // BindStickySessionUnlessRebound writes the terminal session -> account binding
@@ -1099,7 +1099,7 @@ func (s *GatewayService) BindStickySessionUnlessRebound(ctx context.Context, gro
 		return nil
 	}
 	if cache, ok := s.cache.(GatewayStickySessionCompareCache); ok {
-		_, err := cache.CompareAndBindSessionAccountID(ctx, derefGroupID(groupID), sessionHash, accountID, replaceableAccountIDs, stickySessionTTL)
+		_, err := cache.CompareAndBindSessionAccountID(ctx, derefGroupID(groupID), adaptiveStickyKey(ctx, derefGroupID(groupID), sessionHash), accountID, replaceableAccountIDs, stickySessionTTL)
 		return err
 	}
 	return s.BindStickySession(ctx, groupID, sessionHash, accountID)
@@ -1129,7 +1129,7 @@ func (s *GatewayService) BindStickySessionAfterProfitAdmission(ctx context.Conte
 	if !gatewayProfitControlGateActive(ctx) {
 		return s.BindStickySession(ctx, groupID, sessionHash, accountID)
 	}
-	existingAccountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+	existingAccountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), adaptiveStickyKey(ctx, derefGroupID(groupID), sessionHash))
 	if err != nil && !errors.Is(err, ErrStickySessionNotFound) {
 		// 读失败时无法判断既有绑定，保守跳过而不是冒着覆盖健康绑定的风险写入。
 		slog.Warn("profit_control_sticky_binding_read_failed", "group_id", derefGroupID(groupID), "account_id", accountID, "error", err)
@@ -1147,7 +1147,7 @@ func (s *GatewayService) GetCachedSessionAccountID(ctx context.Context, groupID 
 	if sessionHash == "" || s.cache == nil {
 		return 0, nil
 	}
-	accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
+	accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), adaptiveStickyKey(ctx, derefGroupID(groupID), sessionHash))
 	if err != nil {
 		return 0, err
 	}

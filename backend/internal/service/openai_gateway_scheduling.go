@@ -1336,11 +1336,15 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 			if err == nil && account != nil && !compositePoolPlatformDenied(ctx, account.Platform) {
 				// composite pool denied 平台：sticky 账号暂时排除——不 delete、
 				// 不计 spillover，直接落 Layer 2。
+				bypass := adaptiveSelectionFromContext(ctx).bypassModelSticky(account)
+				if bypass {
+					stickyAccountID = 0
+				}
 				clearSticky := shouldClearStickySession(account, requestedModel)
 				if clearSticky {
 					_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 				}
-				if !clearSticky && !shouldBypassChannelMonitorSticky(ctx, channelMonitorHealthMode(ctx, s.settingService), groupID, account.ID, platform, requestedModel) && isOpenAICompatibleAccountEligibleForRequest(ctx, account, platform, requestedModel, false, requiredCapability) {
+				if !bypass && !clearSticky && !shouldBypassChannelMonitorSticky(ctx, channelMonitorHealthMode(ctx, s.settingService), groupID, account.ID, platform, requestedModel) && isOpenAICompatibleAccountEligibleForRequest(ctx, account, platform, requestedModel, false, requiredCapability) {
 					account = s.recheckSelectedOpenAIAccountFromDB(ctx, account, groupID, platform, requestedModel, requireCompact, requiredCapability)
 					if account == nil {
 						_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)

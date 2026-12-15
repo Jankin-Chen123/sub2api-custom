@@ -54,6 +54,17 @@ func (c *gatewayCache) SetSessionAccountID(ctx context.Context, groupID int64, s
 	return c.rdb.Set(ctx, key, accountID, ttl).Err()
 }
 
+// SetSessionAccountIDWithHint keeps both keys in one Redis round trip.
+// The review hint is advisory and cannot override the ordinary model binding.
+func (c *gatewayCache) SetSessionAccountIDWithHint(ctx context.Context, groupID int64, session, hint string, accountID int64, ttl time.Duration) error {
+	_, err := c.rdb.Pipelined(ctx, func(pipe redis.Pipeliner) error {
+		pipe.Set(ctx, buildSessionKey(groupID, session), accountID, ttl)
+		pipe.Set(ctx, buildSessionKey(groupID, hint), accountID, ttl)
+		return nil
+	})
+	return err
+}
+
 func (c *gatewayCache) RefreshSessionTTL(ctx context.Context, groupID int64, sessionHash string, ttl time.Duration) error {
 	key := buildSessionKey(groupID, sessionHash)
 	return c.rdb.Expire(ctx, key, ttl).Err()

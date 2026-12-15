@@ -348,7 +348,7 @@ func TestAdaptiveSchedulerNativeClaudeLoadSelection(t *testing.T) {
 
 	for range adaptiveSchedulerMinSamples {
 		for id, latency := range map[int64]int64{1: 3500, 2: 800} {
-			key := adaptiveSchedulerStatsKey{accountID: id, platform: PlatformAnthropic, model: upstreamModel, features: features}
+			key := adaptiveSchedulerStatsKey{groupID: groupID, accountID: id, platform: PlatformAnthropic, model: upstreamModel, features: features}
 			settings.adaptiveScheduler.stats.record(time.Now(), key, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, semanticTTFTMs: latency})
 		}
 	}

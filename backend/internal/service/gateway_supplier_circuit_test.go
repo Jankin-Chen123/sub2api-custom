@@ -236,7 +236,7 @@ func TestGatewaySupplierCircuitOpenAIScheduling(t *testing.T) {
 				for range adaptiveSchedulerMinSamples {
 					for id, duration := range map[int64]int64{1: 4500, 2: 500} {
 						settings.adaptiveScheduler.stats.record(time.Now(), adaptiveSchedulerStatsKey{
-							accountID: id, platform: PlatformOpenAI, model: supplierCircuitTestModel, features: features,
+							groupID: groupID, accountID: id, platform: PlatformOpenAI, model: supplierCircuitTestModel, features: features,
 						}, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, durationMs: duration})
 					}
 				}

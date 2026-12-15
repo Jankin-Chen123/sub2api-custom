@@ -96,18 +96,6 @@ func (s *OpenAIGatewayService) openAISessionCacheKey(sessionHash string) string 
 	return "openai:" + normalized
 }
 
-func (s *OpenAIGatewayService) openAILegacySessionCacheKey(ctx context.Context, sessionHash string) string {
-	legacyHash := openAILegacySessionHashFromContext(ctx)
-	if legacyHash == "" {
-		return ""
-	}
-	legacyKey := "openai:" + legacyHash
-	if legacyKey == s.openAISessionCacheKey(sessionHash) {
-		return ""
-	}
-	return legacyKey
-}
-
 func (s *OpenAIGatewayService) openAIStickyLegacyTTL(ttl time.Duration) time.Duration {
 	legacyTTL := ttl
 	if legacyTTL <= 0 {
@@ -119,12 +107,27 @@ func (s *OpenAIGatewayService) openAIStickyLegacyTTL(ttl time.Duration) time.Dur
 	return legacyTTL
 }
 
+func (s *OpenAIGatewayService) adaptiveSessionCacheKeys(ctx context.Context, groupID *int64, sessionHash string) (string, string) {
+	sessionHash = strings.TrimSpace(sessionHash)
+	if sessionHash == "" {
+		return "", ""
+	}
+	prefix := adaptiveStickyPrefix(ctx, derefGroupID(groupID), sessionHash)
+	primary := s.openAISessionCacheKey(prefix + sessionHash)
+	// Both migration hashes must use the primary hash's rollout cohort.
+	legacy := openAILegacySessionHashFromContext(ctx)
+	if legacy == "" || legacy == sessionHash {
+		return primary, ""
+	}
+	return primary, s.openAISessionCacheKey(prefix + legacy)
+}
+
 func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string) (int64, error) {
 	if s == nil || s.cache == nil {
 		return 0, nil
 	}
 
-	primaryKey := s.openAISessionCacheKey(sessionHash)
+	primaryKey, legacyKey := s.adaptiveSessionCacheKeys(ctx, groupID, sessionHash)
 	if primaryKey == "" {
 		return 0, nil
 	}
@@ -137,7 +140,6 @@ func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, gr
 		return accountID, err
 	}
 
-	legacyKey := s.openAILegacySessionCacheKey(ctx, sessionHash)
 	if legacyKey == "" {
 		return accountID, err
 	}
@@ -155,19 +157,25 @@ func (s *OpenAIGatewayService) setStickySessionAccountID(ctx context.Context, gr
 	if s == nil || s.cache == nil || accountID <= 0 {
 		return nil
 	}
-	primaryKey := s.openAISessionCacheKey(sessionHash)
+	primaryKey, legacyKey := s.adaptiveSessionCacheKeys(ctx, groupID, sessionHash)
 	if primaryKey == "" {
 		return nil
 	}
 
-	if err := s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), primaryKey, accountID, ttl); err != nil {
+	var err error
+	request := adaptiveRequestFromContext(ctx)
+	if batch, ok := s.cache.(guardianHintWriter); ok && request != nil && request.features.protocol == AdaptiveSchedulerResponses && adaptiveStickyPrefix(ctx, derefGroupID(groupID), sessionHash) != "" {
+		err = batch.SetSessionAccountIDWithHint(ctx, derefGroupID(groupID), primaryKey, guardianHintKey(sessionHash), accountID, ttl)
+	} else {
+		err = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), primaryKey, accountID, ttl)
+	}
+	if err != nil {
 		return err
 	}
 
 	if !s.openAISessionHashDualWriteOldEnabled() {
 		return nil
 	}
-	legacyKey := s.openAILegacySessionCacheKey(ctx, sessionHash)
 	if legacyKey == "" {
 		return nil
 	}
@@ -182,7 +190,7 @@ func (s *OpenAIGatewayService) refreshStickySessionTTL(ctx context.Context, grou
 	if s == nil || s.cache == nil {
 		return nil
 	}
-	primaryKey := s.openAISessionCacheKey(sessionHash)
+	primaryKey, legacyKey := s.adaptiveSessionCacheKeys(ctx, groupID, sessionHash)
 	if primaryKey == "" {
 		return nil
 	}
@@ -192,7 +200,6 @@ func (s *OpenAIGatewayService) refreshStickySessionTTL(ctx context.Context, grou
 		return err
 	}
 
-	legacyKey := s.openAILegacySessionCacheKey(ctx, sessionHash)
 	if legacyKey != "" {
 		_ = s.cache.RefreshSessionTTL(ctx, derefGroupID(groupID), legacyKey, s.openAIStickyLegacyTTL(ttl))
 	}
@@ -203,7 +210,7 @@ func (s *OpenAIGatewayService) deleteStickySessionAccountID(ctx context.Context,
 	if s == nil || s.cache == nil {
 		return nil
 	}
-	primaryKey := s.openAISessionCacheKey(sessionHash)
+	primaryKey, legacyKey := s.adaptiveSessionCacheKeys(ctx, groupID, sessionHash)
 	if primaryKey == "" {
 		return nil
 	}
@@ -213,7 +220,6 @@ func (s *OpenAIGatewayService) deleteStickySessionAccountID(ctx context.Context,
 		return err
 	}
 
-	legacyKey := s.openAILegacySessionCacheKey(ctx, sessionHash)
 	if legacyKey != "" {
 		_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), legacyKey)
 	}

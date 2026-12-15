@@ -271,10 +271,11 @@ func adaptiveSchedulerRecordAttempt(ctx context.Context, account *Account, model
 	if attempt.warm {
 		features = features.broader()
 	}
+	observation.requestID = request.sequence
 	observation.firstEventMs = attempt.firstEvent.Load()
 	observation.semanticTTFTMs = attempt.semantic.Load()
 	request.settings.adaptiveScheduler.stats.record(time.Now(), adaptiveSchedulerStatsKey{
-		accountID: account.ID, platform: account.Platform, model: adaptiveSchedulerModel(model), features: features,
+		groupID: request.groupID.Load(), accountID: account.ID, platform: account.Platform, model: adaptiveSchedulerModel(model), features: features,
 	}, observation)
 }
 

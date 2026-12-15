@@ -66,3 +66,21 @@ func TestGatewayCacheCompareAndBindSessionAccountID(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayCacheModelBindingsAndReviewHint(t *testing.T) {
+	mr := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = client.Close() })
+	cache := &gatewayCache{rdb: client}
+	ctx := context.Background()
+	require.NoError(t, cache.SetSessionAccountIDWithHint(ctx, 7, "a", "hint", 1, time.Minute))
+	require.NoError(t, cache.SetSessionAccountIDWithHint(ctx, 7, "b", "hint", 2, time.Minute))
+	for key, want := range map[string]int64{"a": 1, "b": 2, "hint": 2} {
+		id, err := cache.GetSessionAccountID(ctx, 7, key)
+		require.NoError(t, err)
+		require.Equal(t, want, id)
+		_, err = cache.GetSessionAccountID(ctx, 8, key)
+		require.ErrorIs(t, err, service.ErrStickySessionNotFound)
+		require.Equal(t, time.Minute, mr.TTL(buildSessionKey(7, key)))
+	}
+}

@@ -989,7 +989,7 @@ func (s *AntigravityGatewayService) clearStickySession(ctx context.Context, grou
 	if s == nil || s.cache == nil || strings.TrimSpace(sessionHash) == "" {
 		return
 	}
-	if err := s.cache.DeleteSessionAccountID(ctx, groupID, sessionHash); err != nil {
+	if err := s.cache.DeleteSessionAccountID(ctx, groupID, adaptiveStickyKey(ctx, groupID, sessionHash)); err != nil {
 		logger.LegacyPrintf("service.antigravity_gateway", "[antigravity-Forward] sticky_session_clear_failed group_id=%d session=%s err=%v", groupID, shortSessionHash(sessionHash), err)
 	}
 }
@@ -1254,7 +1254,7 @@ func (s *AntigravityGatewayService) setModelRateLimitAndClearSession(p *handleMo
 
 	// 清除粘性会话绑定
 	if p.cache != nil && p.sessionHash != "" {
-		_ = p.cache.DeleteSessionAccountID(p.ctx, p.groupID, p.sessionHash)
+		_ = p.cache.DeleteSessionAccountID(p.ctx, p.groupID, adaptiveStickyKey(p.ctx, p.groupID, p.sessionHash))
 	}
 }
 

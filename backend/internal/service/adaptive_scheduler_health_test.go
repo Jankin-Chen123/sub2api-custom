@@ -133,7 +133,7 @@ func TestUnifiedHealthSelection(t *testing.T) {
 			// Early real failures must override a healthy probe even before
 			// five usable requests exist. Use a separate request runtime below.
 			for range 2 {
-				settings.adaptiveScheduler.stats.record(now, adaptiveSchedulerStatsKey{
+				settings.adaptiveScheduler.stats.record(now, adaptiveSchedulerStatsKey{groupID: group,
 					accountID: 2, platform: platform, model: "model-a", features: request.features,
 				}, adaptiveSchedulerObservation{outcome: adaptiveSchedulerFailed})
 			}
@@ -143,7 +143,7 @@ func TestUnifiedHealthSelection(t *testing.T) {
 			request.settings = settings
 			for range adaptiveSchedulerMinSamples {
 				for account, ms := range map[int64]int64{1: 3000, 2: 500} {
-					settings.adaptiveScheduler.stats.record(now, adaptiveSchedulerStatsKey{accountID: account, platform: platform, model: "model-a", features: request.features}, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, semanticTTFTMs: ms})
+					settings.adaptiveScheduler.stats.record(now, adaptiveSchedulerStatsKey{groupID: group, accountID: account, platform: platform, model: "model-a", features: request.features}, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, semanticTTFTMs: ms})
 				}
 			}
 			put(1, ChannelMonitorHealthStateHealthy, now.Add(time.Minute))
@@ -172,7 +172,7 @@ func TestUnifiedHealthDoesNotStackFailures(t *testing.T) {
 	var pool []adaptiveSchedulerCandidate
 	for _, id := range []int64{1, 2} {
 		pool = append(pool, adaptiveSchedulerCandidate{account: &Account{ID: id, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, RateMultiplier: &rate}, load: &AccountLoadInfo{}})
-		key := adaptiveSchedulerStatsKey{accountID: id, platform: PlatformOpenAI, model: "gpt-test", features: request.features}
+		key := adaptiveSchedulerStatsKey{groupID: group, accountID: id, platform: PlatformOpenAI, model: "gpt-test", features: request.features}
 		for range adaptiveSchedulerMinSamples {
 			settings.adaptiveScheduler.stats.record(now, key, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, semanticTTFTMs: 800})
 		}

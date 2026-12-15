@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -116,6 +117,16 @@ func preserveOpenAIGuardianParentBinding(ctx context.Context, sessionHash string
 	return sessionHash != "" && (sessionHash == affinity.currentSessionHash || sessionHash == affinity.legacySessionHash)
 }
 
+// A review subagent knows the parent thread but not its model. Keep a
+// separate best-effort hint, never consulted for ordinary session affinity.
+type guardianHintWriter interface {
+	SetSessionAccountIDWithHint(context.Context, int64, string, string, int64, time.Duration) error
+}
+
+func guardianHintKey(session string) string {
+	return "openai:review-parent:" + strings.TrimSpace(session)
+}
+
 func (s *OpenAIGatewayService) resolveOpenAIGuardianParentAccountID(ctx context.Context, groupID *int64) int64 {
 	if s == nil || s.cache == nil {
 		return 0
@@ -123,6 +134,13 @@ func (s *OpenAIGatewayService) resolveOpenAIGuardianParentAccountID(ctx context.
 	affinity, ok := openAIGuardianParentAffinityFromContext(ctx)
 	if !ok {
 		return 0
+	}
+	if adaptiveStickyPrefix(ctx, derefGroupID(groupID), affinity.currentSessionHash) != "" {
+		if id, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), guardianHintKey(affinity.currentSessionHash)); err == nil && id > 0 {
+			return id
+		}
+		// Pre-rollout parents still have an unscoped binding.
+		ctx = context.WithValue(ctx, adaptiveSchedulerRequestKey{}, (*adaptiveSchedulerRequest)(nil))
 	}
 	lookupCtx := withOpenAILegacySessionHash(ctx, affinity.legacySessionHash)
 	accountID, err := s.getStickySessionAccountID(lookupCtx, groupID, affinity.currentSessionHash)

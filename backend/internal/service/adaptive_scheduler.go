@@ -5,11 +5,13 @@ import (
 	"encoding/binary"
 	"hash/fnv"
 	"math"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	"github.com/cespare/xxhash/v2"
 )
 
 type AdaptiveSchedulerProtocol string
@@ -22,13 +24,14 @@ const (
 )
 
 type adaptiveSchedulerFeatures struct {
-	protocol AdaptiveSchedulerProtocol
-	stream   bool
-	warm     bool
-	exact    bool
-	size     uint8
-	effort   string
-	tier     string
+	routeOnly bool
+	protocol  AdaptiveSchedulerProtocol
+	stream    bool
+	warm      bool
+	exact     bool
+	size      uint8
+	effort    string
+	tier      string
 }
 
 func (f adaptiveSchedulerFeatures) broader() adaptiveSchedulerFeatures {
@@ -38,7 +41,11 @@ func (f adaptiveSchedulerFeatures) broader() adaptiveSchedulerFeatures {
 type adaptiveSchedulerRequestKey struct{}
 type adaptiveSchedulerSelectionKey struct{}
 
+var adaptiveRequestSequence atomic.Uint64
+
 type adaptiveSchedulerRequest struct {
+	sequence          uint64
+	stickyPrefix      string
 	probeHealth       bool
 	settings          *SettingService
 	config            AdaptiveSchedulerConfig
@@ -76,7 +83,18 @@ func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, pr
 
 	features := adaptiveSchedulerRequestFeatures(protocol, body, stream)
 	request := &adaptiveSchedulerRequest{
-		settings: s, config: cached.config, features: features, probeHealth: cached.probeHealth,
+		sequence: adaptiveRequestSequence.Add(1), settings: s, config: cached.config, features: features, probeHealth: cached.probeHealth,
+	}
+	// Only ordinary HTTP affinity is model-scoped. Keep the original session
+	// identifier for cohort, concurrency, billing and continuation ownership.
+	if protocol != AdaptiveSchedulerWS {
+		model := parseRawJSONView(body).Get("model").String()
+		if public, ok := RequestedPublicModelFromContext(ctx); ok && public != "" {
+			model = public
+		}
+		if model = strings.TrimSpace(model); model != "" && len(model) <= 128 {
+			request.stickyPrefix = "m1:" + strconv.FormatUint(xxhash.Sum64String(model), 16) + ":"
+		}
 	}
 	if cached.config.SupplierCircuit.active() && (protocol == AdaptiveSchedulerResponses || protocol == AdaptiveSchedulerMessages) {
 		if requestID, _ := ctx.Value(ctxkey.ClientRequestID).(string); requestID != "" {
@@ -84,6 +102,30 @@ func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, pr
 		}
 	}
 	return context.WithValue(ctx, adaptiveSchedulerRequestKey{}, request)
+}
+
+// Namespace only the sticky cache key. An old, unscoped binding may belong
+// to any model, so let it expire rather than importing it on a cold miss.
+func adaptiveStickyKey(ctx context.Context, groupID int64, session string) string {
+	return adaptiveStickyPrefix(ctx, groupID, session) + session
+}
+
+func adaptiveStickyPrefix(ctx context.Context, groupID int64, session string) string {
+	request := adaptiveRequestFromContext(ctx)
+	if request == nil || request.stickyPrefix == "" || session == "" || strings.HasPrefix(session, "gemini:") {
+		return ""
+	}
+	policy := request.config.forGroup(groupID)
+	if policy.Mode != AdaptiveSchedulerEnforce || policy.RolloutPercent <= 0 {
+		return ""
+	}
+	if policy.RolloutPercent < 100 {
+		cohort, _, _ := adaptiveSchedulerCohort(groupID, 0, session)
+		if cohort%10000 >= uint64(policy.RolloutPercent)*100 {
+			return ""
+		}
+	}
+	return request.stickyPrefix
 }
 
 func adaptiveSchedulerRequestFeatures(protocol AdaptiveSchedulerProtocol, body []byte, stream bool) adaptiveSchedulerFeatures {
@@ -304,7 +346,7 @@ func (s *adaptiveSchedulerSelection) choose(ctx context.Context, baseline adapti
 		s.decision.Reason = "exploration"
 	} else if bestID > 0 {
 		s.decision.ProposedAccountID = bestID
-		if s.decision.Reason != "probe_health" {
+		if s.decision.Reason != "probe_health" && s.decision.Reason != "model_failures" {
 			s.decision.Reason = "ranked"
 		}
 	}
@@ -371,15 +413,14 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 	s.decision.Reason = "insufficient_evidence"
 
 	stats := &s.request.settings.adaptiveScheduler.stats
-	stats.mu.Lock()
-	defer stats.mu.Unlock()
-	stats.pruneExpired(now)
+	stats.mu.RLock()
+	defer stats.mu.RUnlock()
 
 	key := adaptiveSchedulerStatsKey{
-		accountID: baseline.account.ID, platform: baseline.account.Platform, model: s.costModel,
+		groupID: s.decision.GroupID, accountID: baseline.account.ID, platform: baseline.account.Platform, model: s.costModel,
 		features: s.request.features,
 	}
-	baseEvidence := stats.evidenceLocked(key)
+	baseEvidence := stats.evidenceLocked(now, key)
 	canExplore := !retry && s.stable && s.seed%10000 < 500
 	bestScore := 0.08
 	var bestID, exploreID int64
@@ -388,7 +429,24 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 	for _, candidate := range comparable {
 		accountID := candidate.item.account.ID
 		key.accountID = accountID
-		evidence := stats.evidenceLocked(key)
+		evidence := stats.evidenceLocked(now, key)
+		if now.Before(evidence.avoidUntil) {
+			continue
+		}
+		// A recent failure streak is sufficient to try an eligible peer even
+		// when neither route has enough latency samples for normal ranking.
+		// Keep the original baseline as fallback if no better route is ready.
+		if now.Before(baseEvidence.avoidUntil) {
+			if evidence.reliability.value > 0.25 {
+				continue
+			}
+			score := adaptiveSchedulerScore(s.policy.Profile, baseEvidence, evidence, baselineRate, candidate.rate, baseline.load, candidate.item.load)
+			if bestID == 0 || score > bestScore {
+				bestID, bestScore = accountID, score
+				s.decision.Reason = "model_failures"
+			}
+			continue
+		}
 		if evidence.reliability.samples < adaptiveSchedulerMinSamples || baseEvidence.reliability.samples < adaptiveSchedulerMinSamples {
 			// A probe-only promotion must not cross a priority tier, raise cost,
 			// or displace a proven reliable baseline with a known poor candidate.
@@ -500,6 +558,44 @@ func adaptiveSchedulerScore(profile AdaptiveSchedulerProfile, baseline, candidat
 	waitTerm := math.Max(-1, math.Min(1, waitDelta/4))
 	return 1.8*(baseline.reliability.value-candidate.reliability.value) +
 		speedWeight*speedTerm + costWeight*costTerm + 0.20*loadDelta + 0.15*waitTerm
+}
+
+// Never let an unrelated model's account-wide TTFT or error EWMA drive
+// an enforced HTTP decision. Cold routes start neutral until sampled.
+func (s *adaptiveSchedulerSelection) usesModelSignals() bool {
+	return s != nil && s.enforce && !s.pinned && !s.supplierPinned && s.request.features.protocol != AdaptiveSchedulerWS && s.request.features.tier != "fast"
+}
+
+func (s *adaptiveSchedulerSelection) modelSignals(account *Account, now time.Time, warm bool) (bad, ttft float64, avoid bool) {
+	if account == nil || account.Platform != s.decision.Platform {
+		return
+	}
+	key := adaptiveSchedulerStatsKey{groupID: s.decision.GroupID, accountID: account.ID, platform: account.Platform, model: s.accountModel(account), features: s.request.features}
+	key.features.warm = warm
+	stats := &s.request.settings.adaptiveScheduler.stats
+	stats.mu.RLock()
+	evidence := stats.evidenceLocked(now, key)
+	stats.mu.RUnlock()
+	if evidence.reliability.samples >= adaptiveSchedulerMinSamples {
+		bad = evidence.reliability.value
+	}
+	if key.features.stream {
+		ttft = evidence.exactLatency
+		if ttft == 0 {
+			ttft = evidence.broadLatency
+		}
+	}
+	avoid = now.Before(evidence.avoidUntil)
+	return
+}
+
+func (s *adaptiveSchedulerSelection) bypassModelSticky(account *Account) bool {
+	if !s.usesModelSignals() || account == nil {
+		return false
+	}
+	now := time.Now()
+	_, _, avoid := s.modelSignals(account, now, true)
+	return avoid || channelMonitorHealthHighConfidenceUnhealthy(s.probeSnapshot(now, account.ID))
 }
 
 func (s *adaptiveSchedulerSelection) accountModel(account *Account) string {

@@ -607,7 +607,21 @@ func (s *defaultOpenAIAccountScheduler) selectBySessionHash(
 		return nil, false, nil
 	}
 	escapeCfg := s.service.openAIStickyEscapeConfig()
-	if reason, errorRate, ttft, shouldEscape := s.shouldEscapeStickyAccount(accountID, escapeCfg); shouldEscape && !req.DisableStickyEscape {
+	var reason string
+	var errorRate, ttft float64
+	var shouldEscape bool
+	if adaptive := adaptiveSelectionFromContext(ctx); adaptive.usesModelSignals() && !req.PreserveStickyBinding && !req.DisableStickyEscape {
+		now := time.Now()
+		var avoid bool
+		errorRate, ttft, avoid = adaptive.modelSignals(account, now, true)
+		if avoid || channelMonitorHealthHighConfidenceUnhealthy(adaptive.probeSnapshot(now, accountID)) {
+			return nil, false, nil
+		}
+		reason, errorRate, ttft, shouldEscape = stickyEscapeForSignals(escapeCfg, errorRate, ttft, ttft > 0)
+	} else {
+		reason, errorRate, ttft, shouldEscape = s.shouldEscapeStickyAccount(accountID, escapeCfg)
+	}
+	if shouldEscape && !req.DisableStickyEscape {
 		slog.Info("sticky_escape_triggered",
 			"account_id", accountID,
 			"reason", reason,
@@ -669,6 +683,13 @@ func (s *defaultOpenAIAccountScheduler) shouldEscapeStickyAccount(accountID int6
 		return "", 0, 0, false
 	}
 	errorRate, ttft, hasTTFT := s.stats.snapshot(accountID)
+	return stickyEscapeForSignals(cfg, errorRate, ttft, hasTTFT)
+}
+
+func stickyEscapeForSignals(cfg openAIStickyEscapeConfig, errorRate, ttft float64, hasTTFT bool) (string, float64, float64, bool) {
+	if !cfg.enabled {
+		return "", 0, 0, false
+	}
 	if hasTTFT && ttft > cfg.ttftMs {
 		return "ttft", errorRate, ttft, true
 	}
@@ -888,6 +909,8 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAIAccountLoadPlan(
 	filtered []*Account,
 	loadMap map[int64]*AccountLoadInfo,
 ) openAIAccountLoadPlan {
+	adaptive := adaptiveSelectionFromContext(ctx)
+	signalsAt := time.Now()
 	allCandidates := make([]openAIAccountCandidateScore, 0, len(filtered))
 	for _, account := range filtered {
 		loadInfo, loadKnown := loadMap[account.ID]
@@ -896,7 +919,10 @@ func (s *defaultOpenAIAccountScheduler) buildOpenAIAccountLoadPlan(
 			loadKnown = false
 		}
 		errorRate, ttft, hasTTFT := 0.0, 0.0, false
-		if s.stats != nil {
+		if adaptive.usesModelSignals() {
+			errorRate, ttft, _ = adaptive.modelSignals(account, signalsAt, account.ID == req.StickyAccountID)
+			hasTTFT = ttft > 0
+		} else if s.stats != nil {
 			errorRate, ttft, hasTTFT = s.stats.snapshot(account.ID)
 		}
 		allCandidates = append(allCandidates, openAIAccountCandidateScore{
@@ -1530,6 +1556,9 @@ func (s *defaultOpenAIAccountScheduler) selectByLoadBalance(
 		if !s.isAccountTransportCompatible(account, req.RequiredTransport) {
 			filterStats.exclude("transport_incompatible")
 			continue
+		}
+		if req.StickyAccountID == account.ID && !req.PreserveStickyBinding && adaptiveSelectionFromContext(ctx).bypassModelSticky(account) {
+			req.StickyAccountID = 0
 		}
 		filtered = append(filtered, account)
 		loadReq = append(loadReq, AccountWithConcurrency{
