@@ -23,8 +23,8 @@ function fixture(): AdaptiveSchedulerState {
     }
   }
 }
-function render() {
-  return mount(AdaptiveSchedulerSettings, { global: { plugins: [createI18n({
+function render(attachTo?: Element) {
+  return mount(AdaptiveSchedulerSettings, { attachTo, global: { plugins: [createI18n({
     legacy: false, locale: 'zh', messages: { zh: { admin: zh, common: { loading: '加载中' } } }
   })] } })
 }
@@ -34,6 +34,49 @@ describe('AdaptiveSchedulerSettings', () => {
     mocks.get.mockResolvedValue(fixture())
     mocks.groups.mockResolvedValue([{ id: 7, name: '开发组' }])
     mocks.update.mockImplementation(async policy => ({ ...fixture(), policy }))
+  })
+  it('默认只显示策略，切换到运行数据再返回保留草稿，不会提交', async ({ onTestFinished }) => {
+    const wrapper = render(document.body)
+    onTestFinished(() => wrapper.unmount())
+    await flushPromises()
+    const editor = wrapper.get('[data-test="policy-editor"]')
+    const stats = wrapper.get('[data-test="scheduler-stats"]')
+    expect(editor.isVisible()).toBe(true)
+    expect(stats.isVisible()).toBe(false)
+    expect(editor.text()).toContain('不改变用户实际使用的账号')
+    expect(wrapper.find('[data-test="adaptive-global-rollout_percent"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="group-settings"]').attributes('open')).toBeUndefined()
+    expect(wrapper.get('[data-test="route-settings"]').attributes('open')).toBeUndefined()
+    await wrapper.get('[data-test="adaptive-global-mode-enforce"]').setValue(true)
+    await wrapper.get('[data-test="adaptive-global-rollout_percent"]').setValue('25')
+    await wrapper.get('[data-test="adaptive-global-max_cost_premium_percent"]').setValue('10')
+    expect(editor.text()).toContain('1.10×')
+    expect(editor.text()).toContain('25%')
+    await wrapper.get('[data-test="show-stats"]').trigger('click')
+    expect(stats.isVisible()).toBe(true)
+    expect(editor.isVisible()).toBe(false)
+    await wrapper.get('[data-test="show-policy"]').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('[data-test="adaptive-global-rollout_percent"]').element.value).toBe('25')
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+  it('关闭时收起选号偏好，保留分组例外和单独的线路保护', async () => {
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-test="adaptive-global-mode-off"]').setValue(true)
+    expect(wrapper.find('[data-test="adaptive-global-profile-speed"]').exists()).toBe(false)
+    expect(wrapper.get('[data-test="group-settings"] summary').text()).toContain('1')
+    expect(wrapper.find('[data-test="route-settings"]').exists()).toBe(true)
+    await wrapper.get('[data-test="save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.update.mock.calls[0][0]).toMatchObject({
+      mode: 'off', profile: 'balanced', max_cost_premium_percent: 20,
+      group_overrides: { '99': fixture().policy.group_overrides?.['99'] }
+    })
+    await wrapper.get('[data-test="adaptive-global-mode-shadow"]').setValue(true)
+    expect(wrapper.text()).not.toContain('调度策略已保存')
+    expect(wrapper.text()).toContain('有未保存的修改')
+    await wrapper.get('[data-test="adaptive-global-mode-off"]').setValue(true)
+    expect(wrapper.text()).not.toContain('有未保存的修改')
   })
   it('统一展示探测来源、兼容提示和探测参与的调度记录', async () => {
     const data = fixture()
@@ -45,12 +88,12 @@ describe('AdaptiveSchedulerSettings', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('旧版健康加权')
     expect(wrapper.text()).toContain('V1 主动探测')
-    expect(wrapper.text()).toContain('已参考探测健康度')
-    expect(wrapper.text()).toContain('按探测健康度调整候选')
+    expect(wrapper.text()).not.toContain('同时参考了近期探测结果')
+    expect(wrapper.text()).toContain('根据近期探测结果调整了账号排序')
     await wrapper.setProps({ activeProbes: false })
     expect(wrapper.text()).toContain('仅使用真实请求')
     expect(mocks.update).not.toHaveBeenCalled()
-    await wrapper.get('[data-test="adaptive-global-mode"]').setValue('enforce')
+    await wrapper.get('[data-test="adaptive-global-mode-enforce"]').setValue(true)
     await wrapper.get('[data-test="adaptive-global-rollout_percent"]').setValue('25')
     await wrapper.get('[data-test="save"]').trigger('click')
     await flushPromises()
@@ -70,8 +113,9 @@ describe('AdaptiveSchedulerSettings', () => {
   it('仅观察模式加载不触发保存，缺少有效输出测量显示横线', async () => {
     const wrapper = render()
     await flushPromises()
-    expect(wrapper.text()).toContain('有效输出 —')
-    expect(wrapper.text()).toContain('首个事件 1.00 s')
+    await wrapper.get('[data-test="show-stats"]').trigger('click')
+    expect(wrapper.text()).toContain('首次输出 —')
+    expect(wrapper.text()).toContain('首次事件 1.00 s')
     expect(wrapper.text()).toContain('分组 #99')
     expect(wrapper.text()).toContain('推荐')
     expect(wrapper.text()).toContain('请求编号 fixture-request-id')
@@ -80,13 +124,13 @@ describe('AdaptiveSchedulerSettings', () => {
   it('刷新观测数据保留未保存编辑与未知分组覆盖', async () => {
     const wrapper = render()
     await flushPromises()
-    await wrapper.get('[data-test="adaptive-global-profile"]').setValue('speed')
+    await wrapper.get('[data-test="adaptive-global-profile-speed"]').setValue(true)
     const refreshed = fixture()
     refreshed.telemetry.attempts = 50
     mocks.get.mockResolvedValueOnce(refreshed)
     await wrapper.get('[data-test="refresh"]').trigger('click')
     await flushPromises()
-    expect((wrapper.get('[data-test="adaptive-global-profile"]').element as HTMLSelectElement).value).toBe('speed')
+    expect(wrapper.get<HTMLInputElement>('[data-test="adaptive-global-profile-speed"]').element.checked).toBe(true)
     await wrapper.get('[data-test="save"]').trigger('click')
     await flushPromises()
     expect(mocks.update.mock.calls[0][0]).toMatchObject({ profile: 'speed', group_overrides: { '99': fixture().policy.group_overrides?.['99'] } })
@@ -94,6 +138,7 @@ describe('AdaptiveSchedulerSettings', () => {
   it('非法比例、空输入和成本超限不会提交', async () => {
     const wrapper = render()
     await flushPromises()
+    await wrapper.get('[data-test="adaptive-global-mode-enforce"]').setValue(true)
     for (const value of ['-1', '101', '0.5', '']) {
       await wrapper.get('[data-test="adaptive-global-rollout_percent"]').setValue(value)
       await wrapper.get('[data-test="save"]').trigger('click')
@@ -109,7 +154,7 @@ describe('AdaptiveSchedulerSettings', () => {
     await flushPromises()
     await wrapper.get('[data-test="group-select"]').setValue('7')
     await wrapper.get('[data-test="add-group"]').trigger('click')
-    await wrapper.get('[data-test="adaptive-group-7-mode"]').setValue('enforce')
+    await wrapper.get('[data-test="adaptive-group-7-mode-enforce"]').setValue(true)
     await wrapper.get('[data-test="adaptive-group-7-rollout_percent"]').setValue('10')
     await wrapper.get('[data-test="save"]').trigger('click')
     await flushPromises()
@@ -129,7 +174,7 @@ describe('AdaptiveSchedulerSettings', () => {
     await flushPromises()
     expect(wrapper.get('[data-test="save"]').attributes('disabled')).toBeDefined()
     mocks.get.mockResolvedValueOnce({ ...fixture(), config_error: 'invalid_policy' })
-    await wrapper.get('[data-test="refresh"]').trigger('click')
+    await wrapper.get('[data-test="retry"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-test="save"]').attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).toContain('已保存的调度配置无效')
@@ -140,11 +185,11 @@ describe('AdaptiveSchedulerSettings', () => {
     const wrapper = render()
     await flushPromises()
     expect(wrapper.text()).toContain('分组列表加载失败')
-    await wrapper.get('[data-test="adaptive-global-profile"]').setValue('economy')
+    await wrapper.get('[data-test="adaptive-global-profile-economy"]').setValue(true)
     await wrapper.get('[data-test="save"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('保存调度配置失败')
-    expect((wrapper.get('[data-test="adaptive-global-profile"]').element as HTMLSelectElement).value).toBe('economy')
+    expect(wrapper.get<HTMLInputElement>('[data-test="adaptive-global-profile-economy"]').element.checked).toBe(true)
     expect(wrapper.text()).toContain('分组 #99')
   })
   it('旧配置默认关闭线路保护且不污染分组覆盖', async () => {
