@@ -4,11 +4,11 @@ export default {
       description: 'Manage registration, email verification, default values, and SMTP settings',
       tabs: {
         general: 'General',
-        agreement: 'Agreement',
         features: 'Feature Switches',
         security: 'Security',
         users: 'Users',
         gateway: 'Gateway',
+        monitoring: 'Monitoring & Scheduling',
         imageGeneration: 'Image Generation',
         email: 'Email',
         backup: 'Backup',

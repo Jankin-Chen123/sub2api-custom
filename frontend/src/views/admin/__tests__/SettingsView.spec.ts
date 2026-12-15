@@ -555,8 +555,9 @@ const baseSettingsResponse = {
   },
 };
 
-function mountView() {
+function mountView(attachTo?: Element) {
   return mount(SettingsView, {
+    attachTo,
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
@@ -572,6 +573,7 @@ function mountView() {
         ImageUpload: ImageUploadStub,
         BackupSettings: true,
         ImageGenerationSettings: true,
+        AdaptiveSchedulerSettings: true,
       },
     },
   });
@@ -617,13 +619,13 @@ async function openUsersTab(wrapper: ReturnType<typeof mountView>) {
   await flushPromises();
 }
 
-async function openFeaturesTab(wrapper: ReturnType<typeof mountView>) {
-  const featuresTabButton = wrapper
+async function openMonitoringTab(wrapper: ReturnType<typeof mountView>) {
+  const monitoringTabButton = wrapper
     .findAll("button")
-    .find((node) => node.text().includes("admin.settings.tabs.features"));
+    .find((node) => node.text().includes("admin.settings.tabs.monitoring"));
 
-  expect(featuresTabButton).toBeDefined();
-  await featuresTabButton?.trigger("click");
+  expect(monitoringTabButton).toBeDefined();
+  await monitoringTabButton?.trigger("click");
   await flushPromises();
 }
 
@@ -731,6 +733,59 @@ describe("admin SettingsView payment visible method controls", () => {
     adminSettingsFetch.mockResolvedValue(undefined);
   });
 
+  it("groups login agreement under general and monitoring controls under a dedicated tab", async () => {
+    const wrapper = mountView(document.body);
+    await flushPromises();
+
+    expect(wrapper.findAll('[role="tab"]')).toHaveLength(10);
+    expect(wrapper.find('#settings-tab-agreement').exists()).toBe(false);
+    const agreement = wrapper.get('[data-testid="login-agreement-settings"]');
+    const monitoring = wrapper.get('[data-testid="monitoring-settings"]');
+    expect(agreement.isVisible()).toBe(true);
+    expect(monitoring.isVisible()).toBe(false);
+
+    await openMonitoringTab(wrapper);
+    expect(agreement.isVisible()).toBe(false);
+    expect(monitoring.isVisible()).toBe(true);
+    for (const testId of [
+      "channel-monitor-settings-card",
+      "upstream-billing-probe-settings",
+      "ollama-cloud-usage-global-settings",
+      "openai-low-rate-priority-toggle",
+      "openai-ttft-mode",
+    ]) {
+      expect(wrapper.findAll(`[data-testid="${testId}"]`)).toHaveLength(1);
+      expect(monitoring.get(`[data-testid="${testId}"]`).isVisible()).toBe(true);
+    }
+    expect(monitoring.text()).toContain("admin.settings.overloadCooldown.title");
+    expect(monitoring.text()).toContain("admin.settings.rateLimit429Cooldown.title");
+    expect(monitoring.text()).toContain("admin.settings.streamTimeout.title");
+
+    await openGatewayTab(wrapper);
+    expect(monitoring.isVisible()).toBe(false);
+    await wrapper.get('#settings-tab-features').trigger("click");
+    expect(monitoring.isVisible()).toBe(false);
+    await wrapper.get('#settings-tab-general').trigger("click");
+    expect(agreement.isVisible()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("preserves monitoring drafts across tabs and saves through the existing settings API", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openMonitoringTab(wrapper);
+    const mode = wrapper.get<HTMLSelectElement>('[data-testid="openai-ttft-mode"]');
+    await mode.setValue("visible");
+    await wrapper.get('#settings-tab-general').trigger("click");
+    await openMonitoringTab(wrapper);
+    expect(mode.element.value).toBe("visible");
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({ openai_ttft_mode: "visible" }));
+  });
+
   it("loads and saves the open button visibility for each custom menu", async () => {
     const menuItems = [
       { id: "docs", label: "Docs", url: "https://example.com/docs", icon_svg: "", visibility: "user", sort_order: 0 },
@@ -775,7 +830,7 @@ describe("admin SettingsView payment visible method controls", () => {
   it("loads and saves the channel monitor health routing mode", async () => {
     const wrapper = mountView();
     await flushPromises();
-    await openFeaturesTab(wrapper);
+    await openMonitoringTab(wrapper);
 
     const shadow = wrapper.get('[data-testid="channel-monitor-health-mode-shadow"]');
     expect(shadow.attributes("aria-pressed")).toBe("true");
@@ -1506,7 +1561,7 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(summary.text()).not.toContain("透传");
   });
 
-  it("loads and saves upstream billing probe settings from the gateway tab", async () => {
+  it("loads and saves upstream billing probe settings from the monitoring tab", async () => {
     getUpstreamBillingProbeSettings.mockResolvedValueOnce({
       enabled: false,
       interval_minutes: 45,
@@ -1515,7 +1570,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
 
     await flushPromises();
-    await openGatewayTab(wrapper);
+    await openMonitoringTab(wrapper);
 
     const card = wrapper.get('[data-testid="upstream-billing-probe-settings"]');
     expect(card.isVisible()).toBe(true);
@@ -1574,7 +1629,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
 
     await flushPromises();
-    await openGatewayTab(wrapper);
+    await openMonitoringTab(wrapper);
 
     const modeSelect = wrapper.get('[data-testid="openai-ttft-mode"]');
     expect((modeSelect.element as HTMLSelectElement).value).toBe("visible");
@@ -1591,7 +1646,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
 
     await flushPromises();
-    await openGatewayTab(wrapper);
+    await openMonitoringTab(wrapper);
 
     const card = wrapper.get('[data-testid="ollama-cloud-usage-global-settings"]');
     expect(card.isVisible()).toBe(true);

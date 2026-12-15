@@ -4,11 +4,11 @@ export default {
       description: '管理注册、邮箱验证、默认值和 SMTP 设置',
       tabs: {
         general: '通用设置',
-        agreement: '登录条款',
         features: '功能开关',
         security: '安全与认证',
         users: '用户默认值',
         gateway: '网关服务',
+        monitoring: '监测与调度',
         imageGeneration: '生图设置',
         email: '邮件设置',
         backup: '数据备份',
