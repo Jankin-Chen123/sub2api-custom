@@ -38,7 +38,6 @@ const (
 	channelMonitorHealthUnhealthyExitScore  = 45.0
 	channelMonitorHealthFailureHysteresis   = 2
 	channelMonitorHealthStaleTTL            = 15 * time.Minute
-	channelMonitorHealthModeCacheTTL        = 5 * time.Second
 	// Advanced OpenAI scheduling may use health only as a bounded nudge inside
 	// one static Priority tier; it never becomes a replacement priority.
 	channelMonitorHealthOpenAIScoreInfluence    = 0.20
@@ -310,10 +309,6 @@ func resetChannelMonitorHealthCacheForTest() {
 	channelMonitorHealthCache.Lock()
 	channelMonitorHealthCache.items = make(map[channelMonitorHealthCacheKey]*ChannelMonitorAccountHealthSnapshot)
 	channelMonitorHealthCache.Unlock()
-	channelMonitorHealthModeCache.Range(func(key, _ any) bool {
-		channelMonitorHealthModeCache.Delete(key)
-		return true
-	})
 }
 
 type channelMonitorHealthModeContextKey struct{}
@@ -322,43 +317,22 @@ func withChannelMonitorHealthMode(ctx context.Context, mode ChannelMonitorHealth
 	return context.WithValue(ctx, channelMonitorHealthModeContextKey{}, mode)
 }
 
-type channelMonitorHealthModeCacheEntry struct {
-	mu      sync.Mutex
-	mode    ChannelMonitorHealthGateMode
-	expires time.Time
-}
-
-var channelMonitorHealthModeCache sync.Map // *SettingService -> *channelMonitorHealthModeCacheEntry
-
+// The legacy draw is exclusively for installations without a saved adaptive
+// policy. A prepared request must never apply health to its baseline as well.
 func channelMonitorHealthMode(ctx context.Context, settings *SettingService) ChannelMonitorHealthGateMode {
+	if adaptiveRequestFromContext(ctx) != nil || isChannelMonitorProbe(ctx) {
+		return ChannelMonitorHealthGateOff
+	}
 	if ctx != nil {
 		if mode, ok := ctx.Value(channelMonitorHealthModeContextKey{}).(ChannelMonitorHealthGateMode); ok {
 			return mode
 		}
 	}
-	if settings == nil || settings.settingRepo == nil {
-		return ChannelMonitorHealthGateOff
+	cached := settings.adaptiveSchedulerConfig()
+	if cached.probeHealth && cached.legacyHealthMode != "" {
+		return cached.legacyHealthMode
 	}
-	entryValue, _ := channelMonitorHealthModeCache.LoadOrStore(settings, &channelMonitorHealthModeCacheEntry{})
-	entry, ok := entryValue.(*channelMonitorHealthModeCacheEntry)
-	if !ok || entry == nil {
-		entry = &channelMonitorHealthModeCacheEntry{}
-		channelMonitorHealthModeCache.Store(settings, entry)
-	}
-	now := time.Now()
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
-	if now.Before(entry.expires) {
-		return entry.mode
-	}
-	raw, err := settings.settingRepo.GetValue(ctx, SettingKeyChannelMonitorHealthMode)
-	if err != nil {
-		entry.mode = ChannelMonitorHealthGateOff
-	} else {
-		entry.mode = normalizeChannelMonitorHealthMode(raw)
-	}
-	entry.expires = now.Add(channelMonitorHealthModeCacheTTL)
-	return entry.mode
+	return ChannelMonitorHealthGateOff
 }
 
 func normalizeChannelMonitorHealthMode(raw string) ChannelMonitorHealthGateMode {

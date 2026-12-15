@@ -73,16 +73,19 @@ type AdaptiveSchedulerPolicyUpdate struct {
 }
 
 type AdaptiveSchedulerStatus struct {
-	Policy      AdaptiveSchedulerConfig    `json:"policy"`
-	Telemetry   AdaptiveSchedulerTelemetry `json:"telemetry"`
-	ConfigError string                     `json:"config_error,omitempty"`
+	LegacyHealthMode ChannelMonitorHealthGateMode `json:"legacy_health_mode,omitempty"`
+	Policy           AdaptiveSchedulerConfig      `json:"policy"`
+	Telemetry        AdaptiveSchedulerTelemetry   `json:"telemetry"`
+	ConfigError      string                       `json:"config_error,omitempty"`
 }
 
 type cachedAdaptiveSchedulerConfig struct {
-	config    AdaptiveSchedulerConfig
-	active    bool
-	loadError string
-	expiresAt time.Time
+	legacyHealthMode ChannelMonitorHealthGateMode
+	probeHealth      bool
+	config           AdaptiveSchedulerConfig
+	active           bool
+	loadError        string
+	expiresAt        time.Time
 }
 
 type gatewayAdaptiveScheduler struct {
@@ -238,13 +241,34 @@ func (s *SettingService) readAdaptiveSchedulerConfig(ctx context.Context) cached
 		if err != nil {
 			c.loadError = "invalid_policy"
 		}
-	case !errors.Is(err, ErrSettingNotFound):
+	case errors.Is(err, ErrSettingNotFound):
+		// Only installations that never saved an adaptive policy can still run
+		// the standalone health draw. Even an explicit off policy supersedes it.
+		if legacy, legacyErr := s.settingRepo.GetValue(readCtx, SettingKeyChannelMonitorHealthMode); legacyErr == nil {
+			if mode := normalizeChannelMonitorHealthMode(legacy); mode != ChannelMonitorHealthGateOff {
+				c.legacyHealthMode = mode
+			}
+		}
+	default:
 		c.loadError = "unavailable"
 		ttl = adaptiveSchedulerSettingsErrorTTL
 	}
 	c.expiresAt = time.Now().Add(ttl)
 	c.active = c.config.active()
+	if c.active || c.legacyHealthMode != "" {
+		c.probeHealth = s.activeProbeHealthAvailable(readCtx)
+	}
 	return c
+}
+
+// Called only on settings refresh/save. Inference reads the cached flag.
+func (s *SettingService) activeProbeHealthAvailable(ctx context.Context) bool {
+	enabled, err := s.settingRepo.GetValue(ctx, SettingKeyChannelMonitorEnabled)
+	if (err != nil && !errors.Is(err, ErrSettingNotFound)) || isFalseSettingValue(enabled) {
+		return false
+	}
+	mode, err := s.settingRepo.GetValue(ctx, SettingKeyChannelMonitorMode)
+	return (err == nil || errors.Is(err, ErrSettingNotFound)) && normalizeChannelMonitorMode(mode) == ChannelMonitorModeV1
 }
 
 func (s *SettingService) GetAdaptiveSchedulerStatus(ctx context.Context) AdaptiveSchedulerStatus {
@@ -260,7 +284,7 @@ func (s *SettingService) GetAdaptiveSchedulerStatus(ctx context.Context) Adaptiv
 	policy := cached.config
 	policy.GroupOverrides = maps.Clone(policy.GroupOverrides)
 	return AdaptiveSchedulerStatus{
-		Policy: policy, ConfigError: cached.loadError,
+		Policy: policy, ConfigError: cached.loadError, LegacyHealthMode: cached.legacyHealthMode,
 		Telemetry: runtime.telemetry(time.Now()),
 	}
 }
@@ -329,7 +353,13 @@ func (s *SettingService) UpdateAdaptiveSchedulerPolicy(ctx context.Context, patc
 			continue
 		}
 		now := time.Now()
-		runtime.config.Store(&cachedAdaptiveSchedulerConfig{config: config, active: config.active(), expiresAt: now.Add(adaptiveSchedulerSettingsTTL)})
+		cached := &cachedAdaptiveSchedulerConfig{config: config, active: config.active(), expiresAt: now.Add(adaptiveSchedulerSettingsTTL)}
+		if cached.active {
+			readCtx, cancel := context.WithTimeout(ctx, adaptiveSchedulerSettingsReadTimeout)
+			cached.probeHealth = s.activeProbeHealthAvailable(readCtx)
+			cancel()
+		}
+		runtime.config.Store(cached)
 		config.GroupOverrides = maps.Clone(config.GroupOverrides)
 		return AdaptiveSchedulerStatus{Policy: config, Telemetry: runtime.telemetry(now)}, nil
 	}

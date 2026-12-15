@@ -35,6 +35,29 @@ describe('AdaptiveSchedulerSettings', () => {
     mocks.groups.mockResolvedValue([{ id: 7, name: '开发组' }])
     mocks.update.mockImplementation(async policy => ({ ...fixture(), policy }))
   })
+  it('统一展示探测来源、兼容提示和探测参与的调度记录', async () => {
+    const data = fixture()
+    data.legacy_health_mode = 'enabled'
+    data.telemetry.recent_decisions[0].probe_health_used = true
+    data.telemetry.recent_decisions[0].reason = 'probe_health'
+    mocks.get.mockResolvedValueOnce(data)
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.text()).toContain('旧版健康加权')
+    expect(wrapper.text()).toContain('V1 主动探测')
+    expect(wrapper.text()).toContain('已参考探测健康度')
+    expect(wrapper.text()).toContain('按探测健康度调整候选')
+    await wrapper.setProps({ activeProbes: false })
+    expect(wrapper.text()).toContain('仅使用真实请求')
+    expect(mocks.update).not.toHaveBeenCalled()
+    await wrapper.get('[data-test="adaptive-global-mode"]').setValue('enforce')
+    await wrapper.get('[data-test="adaptive-global-rollout_percent"]').setValue('25')
+    await wrapper.get('[data-test="save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.update).toHaveBeenCalledTimes(1)
+    expect(mocks.update.mock.calls[0][0]).toMatchObject({ mode: 'enforce', rollout_percent: 25 })
+    expect(wrapper.text()).not.toContain('旧版健康加权')
+  })
   it('加载失败禁止保存且不显示服务端原始错误', async () => {
     mocks.get.mockRejectedValueOnce(new Error('SECRET_PROVIDER_MARKER'))
     const wrapper = render()

@@ -39,6 +39,7 @@ type adaptiveSchedulerRequestKey struct{}
 type adaptiveSchedulerSelectionKey struct{}
 
 type adaptiveSchedulerRequest struct {
+	probeHealth       bool
 	settings          *SettingService
 	config            AdaptiveSchedulerConfig
 	features          adaptiveSchedulerFeatures
@@ -65,6 +66,9 @@ func (s *GatewayService) PrepareAdaptiveSchedulerRequest(ctx context.Context, pr
 }
 
 func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, protocol AdaptiveSchedulerProtocol, body []byte, stream bool) context.Context {
+	if isChannelMonitorProbe(ctx) {
+		return ctx
+	}
 	cached := s.adaptiveSchedulerConfig()
 	if !cached.active {
 		return ctx
@@ -72,10 +76,9 @@ func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, pr
 
 	features := adaptiveSchedulerRequestFeatures(protocol, body, stream)
 	request := &adaptiveSchedulerRequest{
-		settings: s, config: cached.config, features: features,
+		settings: s, config: cached.config, features: features, probeHealth: cached.probeHealth,
 	}
-	if cached.config.SupplierCircuit.active() && (protocol == AdaptiveSchedulerResponses || protocol == AdaptiveSchedulerMessages) &&
-		!isChannelMonitorProbe(ctx) {
+	if cached.config.SupplierCircuit.active() && (protocol == AdaptiveSchedulerResponses || protocol == AdaptiveSchedulerMessages) {
 		if requestID, _ := ctx.Value(ctxkey.ClientRequestID).(string); requestID != "" {
 			request.supplierRequestID = gatewaySupplierFingerprint(requestID)
 		}
@@ -294,14 +297,16 @@ func (s *adaptiveSchedulerSelection) choose(ctx context.Context, baseline adapti
 	if s.policy.Mode == AdaptiveSchedulerOff {
 		return 0
 	}
-	bestID, exploreID := s.rank(ctx, now, baseline, baselineRate, pool, retry)
+	bestID, exploreID := s.rank(now, baseline, baselineRate, pool, retry)
 	if exploreID > 0 {
 		s.decision.ProposedAccountID = exploreID
 		s.decision.Exploration = true
 		s.decision.Reason = "exploration"
 	} else if bestID > 0 {
 		s.decision.ProposedAccountID = bestID
-		s.decision.Reason = "ranked"
+		if s.decision.Reason != "probe_health" {
+			s.decision.Reason = "ranked"
+		}
 	}
 	if !s.enforce {
 		if s.decision.Mode == AdaptiveSchedulerEnforce && s.decision.ProposedAccountID != baseline.account.ID {
@@ -316,18 +321,19 @@ func (s *adaptiveSchedulerSelection) choose(ctx context.Context, baseline adapti
 	return s.promoted
 }
 
-func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, baseline adaptiveSchedulerCandidate, baselineRate float64, pool []adaptiveSchedulerCandidate, retry bool) (int64, int64) {
+func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedulerCandidate, baselineRate float64, pool []adaptiveSchedulerCandidate, retry bool) (int64, int64) {
 	// Resolve monitor state and rates without holding the telemetry mutex.
 	// Both come from account snapshots or in-process monitor state.
 	type comparableCandidate struct {
 		item              adaptiveSchedulerCandidate
 		rate              float64
 		differentSupplier bool
+		health            *ChannelMonitorAccountHealthSnapshot
 	}
 	lastSupplier := s.request.lastBadSupplier.Load()
 	preferAlternative := retry && lastSupplier != nil && gatewayProviderFingerprint(baseline.account) == *lastSupplier
 	comparable := make([]comparableCandidate, 0, len(pool))
-	mode := channelMonitorHealthMode(ctx, s.request.settings)
+	baseHealth := s.probeSnapshot(now, baseline.account.ID)
 	for _, item := range pool {
 		if !adaptiveSchedulerAccountReady(item) || item.account.ID == baseline.account.ID ||
 			item.account.Platform != baseline.account.Platform ||
@@ -340,13 +346,19 @@ func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, ba
 			s.decision.Reason = "cost_guard"
 			continue
 		}
-		if s.monitorBlocks(ctx, mode, item.account.ID) {
+		health := s.probeSnapshot(now, item.account.ID)
+		if channelMonitorHealthHighConfidenceUnhealthy(health) {
+			s.decision.ProbeHealthUsed = true
+			s.decision.Reason = "probe_health"
 			continue
+		}
+		if health != nil || baseHealth != nil {
+			s.decision.ProbeHealthUsed = true
 		}
 		if s.supplierEnforce && !s.supplierPinned && s.supplierPhase(now, item.account) != gatewaySupplierClosed {
 			continue
 		}
-		candidate := comparableCandidate{item: item, rate: rate}
+		candidate := comparableCandidate{item: item, rate: rate, health: health}
 		if preferAlternative {
 			supplier := gatewayProviderFingerprint(item.account)
 			candidate.differentSupplier = supplier != "" && supplier != *lastSupplier
@@ -371,13 +383,29 @@ func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, ba
 	canExplore := !retry && s.stable && s.seed%10000 < 500
 	bestScore := 0.08
 	var bestID, exploreID int64
+	var probeChoice bool
 	var bestExploreHash uint64
 	for _, candidate := range comparable {
 		accountID := candidate.item.account.ID
 		key.accountID = accountID
 		evidence := stats.evidenceLocked(key)
-		if evidence.reliability.samples < adaptiveSchedulerMinSamples {
-			if canExplore && evidence.previousTries < adaptiveSchedulerMinSamples {
+		if evidence.reliability.samples < adaptiveSchedulerMinSamples || baseEvidence.reliability.samples < adaptiveSchedulerMinSamples {
+			// A probe-only promotion must not cross a priority tier, raise cost,
+			// or displace a proven reliable baseline with a known poor candidate.
+			if baseHealth != nil && candidate.health != nil &&
+				(baseHealth.HealthState == ChannelMonitorHealthStateUnhealthy || baseHealth.HealthState == ChannelMonitorHealthStateDegraded) &&
+				candidate.health.HealthState == ChannelMonitorHealthStateHealthy &&
+				candidate.item.account.Priority == baseline.account.Priority && candidate.rate <= baselineRate &&
+				float64(candidate.item.load.LoadRate-baseline.load.LoadRate) <= channelMonitorHealthLoadBand &&
+				evidence.reliability.value <= 0.10 {
+				score := 1.8 * adaptiveProbeRisk(baseHealth)
+				if score > bestScore {
+					bestScore, bestID, probeChoice = score, accountID, true
+				}
+			}
+			if canExplore && evidence.reliability.samples < adaptiveSchedulerMinSamples &&
+				evidence.previousTries < adaptiveSchedulerMinSamples && evidence.reliability.value <= 0.10 &&
+				adaptiveProbeRisk(candidate.health) == 0 {
 				rng := newOpenAISelectionRNG(s.seed ^ uint64(accountID))
 				tie := rng.nextUint64()
 				if exploreID == 0 || tie > bestExploreHash {
@@ -386,15 +414,19 @@ func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, ba
 			}
 			continue
 		}
-		if baseEvidence.reliability.samples < adaptiveSchedulerMinSamples {
-			continue
-		}
 		bad := evidence.reliability.value
 		baseBad := baseEvidence.reliability.value
 		if bad >= baseBad+0.10 || (bad > 0.25 && bad >= baseBad) {
 			continue
 		}
-		score := adaptiveSchedulerScore(s.policy.Profile, baseEvidence, evidence, baselineRate, candidate.rate, baseline.load, candidate.item.load)
+		// Use the higher risk, never sum a probe failure and a real failure.
+		// Raw traffic still owns the reliability guard and all latency metrics.
+		base := baseEvidence
+		if candidate.item.account.Priority == baseline.account.Priority {
+			base.reliability.value = math.Max(baseBad, adaptiveProbeRisk(baseHealth))
+			evidence.reliability.value = math.Max(bad, adaptiveProbeRisk(candidate.health))
+		}
+		score := adaptiveSchedulerScore(s.policy.Profile, base, evidence, baselineRate, candidate.rate, baseline.load, candidate.item.load)
 		priorityDelta := float64(baseline.account.Priority) - float64(candidate.item.account.Priority)
 		score += 0.04 * math.Max(-5, math.Min(5, priorityDelta))
 		if candidate.differentSupplier {
@@ -402,22 +434,45 @@ func (s *adaptiveSchedulerSelection) rank(ctx context.Context, now time.Time, ba
 		}
 		if score > bestScore {
 			bestScore, bestID = score, accountID
+			probeChoice = base.reliability.value != baseBad || evidence.reliability.value != bad
 		}
 	}
 	// Use an evidenced improvement ahead of spending an exploration slot.
 	if bestID != 0 {
+		if probeChoice {
+			s.decision.Reason = "probe_health"
+		}
 		exploreID = 0
 	}
 	return bestID, exploreID
 }
 
-func (s *adaptiveSchedulerSelection) monitorBlocks(ctx context.Context, mode ChannelMonitorHealthGateMode, accountID int64) bool {
-	if mode != ChannelMonitorHealthGateEnabled || s.decision.GroupID <= 0 {
-		return false
+// Use the requested model (including case) for the per-group probe key.
+// The mapped model remains the key for real traffic and price comparisons.
+func (s *adaptiveSchedulerSelection) probeSnapshot(now time.Time, accountID int64) *ChannelMonitorAccountHealthSnapshot {
+	if !s.request.probeHealth || s.policy.Mode == AdaptiveSchedulerOff || s.decision.GroupID <= 0 {
+		return nil
 	}
-	groupID := s.decision.GroupID
-	snapshot := channelMonitorHealthSnapshotForSelection(ctx, mode, &groupID, accountID, s.decision.Platform, s.decision.Model)
-	return snapshot != nil && channelMonitorHealthHighConfidenceUnhealthy(snapshot)
+	snapshot, ok := cachedChannelMonitorHealthSnapshot(s.decision.GroupID, accountID, s.decision.Platform, s.requestedModel, now)
+	if !ok || snapshot.SampleCount < channelMonitorHealthMinSamples || snapshot.HealthState == ChannelMonitorHealthStateUnknown ||
+		snapshot.ExpiresAt.IsZero() || (!snapshot.LastProbeAt.IsZero() && now.Sub(snapshot.LastProbeAt) > channelMonitorHealthStaleTTL) {
+		return nil
+	}
+	return snapshot
+}
+
+// Conservative risk floors, not additional failure samples. A healthy or
+// unknown probe never cancels a real failure or earns a latency bonus.
+func adaptiveProbeRisk(snapshot *ChannelMonitorAccountHealthSnapshot) float64 {
+	if snapshot != nil {
+		switch snapshot.HealthState {
+		case ChannelMonitorHealthStateDegraded:
+			return 0.06
+		case ChannelMonitorHealthStateUnhealthy:
+			return 0.20
+		}
+	}
+	return 0
 }
 
 func adaptiveSchedulerScore(profile AdaptiveSchedulerProfile, baseline, candidate adaptiveSchedulerEvidence, baseRate, candidateRate float64, baseLoad, candidateLoad *AccountLoadInfo) float64 {

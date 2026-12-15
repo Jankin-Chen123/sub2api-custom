@@ -827,29 +827,18 @@ describe("admin SettingsView payment visible method controls", () => {
     );
   });
 
-  it("loads and saves the channel monitor health routing mode", async () => {
+  it("keeps a single scheduler editor and never writes the retired health mode from general settings", async () => {
     const wrapper = mountView();
     await flushPromises();
     await openMonitoringTab(wrapper);
-
-    const shadow = wrapper.get('[data-testid="channel-monitor-health-mode-shadow"]');
-    expect(shadow.attributes("aria-pressed")).toBe("true");
-
-    await wrapper
-      .get('[data-testid="channel-monitor-health-mode-enabled"]')
-      .trigger("click");
-    expect(
-      wrapper.find('[data-testid="channel-monitor-health-enabled-warning"]').exists(),
-    ).toBe(true);
-
+    const panel = wrapper.get('[data-testid="monitoring-settings"]');
+    expect(panel.findAll("adaptive-scheduler-settings-stub")).toHaveLength(1);
+    expect(panel.find('[data-testid^="channel-monitor-health-mode-"]').exists()).toBe(false);
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
-
-    expect(updateSettings).toHaveBeenCalledWith(
-      expect.objectContaining({
-        channel_monitor_health_mode: "enabled",
-      }),
-    );
+    const payload = updateSettings.mock.calls.at(-1)?.[0];
+    expect(payload).toMatchObject({ channel_monitor_enabled: true, channel_monitor_mode: "v1" });
+    expect(payload).not.toHaveProperty("channel_monitor_health_mode");
   });
 
   it("loads and saves dedicated image runtime switches", async () => {

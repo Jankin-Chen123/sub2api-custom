@@ -537,11 +537,10 @@ func (s *adaptiveSchedulerSelection) planSupplierCircuit(ctx context.Context, no
 		}
 	}
 
-	monitorMode := channelMonitorHealthMode(ctx, s.request.settings)
 	for _, item := range pool {
 		if item.account == nil || item.account.ID == base.accountID || !adaptiveSchedulerAccountReady(item) ||
 			(s.legacyEligibility != nil && !s.legacyEligibility(item.account)) ||
-			s.monitorBlocks(ctx, monitorMode, item.account.ID) {
+			(s.enforce && channelMonitorHealthHighConfidenceUnhealthy(s.probeSnapshot(now, item.account.ID))) {
 			continue
 		}
 		rate, known := adaptiveSchedulerRate(item.account, now)

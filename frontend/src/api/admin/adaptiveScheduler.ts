@@ -40,6 +40,7 @@ export interface AdaptiveDecision {
   proposed_account_id: number
   selected_account_id: number
   applied: boolean
+  probe_health_used?: boolean
   exploration: boolean
   reason: string
 }
@@ -78,6 +79,7 @@ export interface AdaptiveTelemetry {
 export interface AdaptiveSchedulerState {
   policy: AdaptivePolicy
   telemetry: AdaptiveTelemetry
+  legacy_health_mode?: 'enabled' | 'shadow'
   config_error?: 'invalid_policy' | 'unavailable'
 }
 

@@ -10,6 +10,15 @@
     </p>
     <p v-if="!state && busy" role="status">{{ t('common.loading') }}</p>
     <template v-if="state">
+      <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 text-sm dark:border-dark-600 dark:bg-dark-800">
+        <p class="font-medium">{{ t('admin.adaptiveScheduler.signals') }}</p>
+        <p class="mt-1 text-gray-600 dark:text-gray-300">
+          {{ t(activeProbes ? 'admin.adaptiveScheduler.withProbes' : 'admin.adaptiveScheduler.trafficOnly') }}
+        </p>
+        <p v-if="state.legacy_health_mode" class="mt-2 text-amber-700 dark:text-amber-400" role="status">
+          {{ t(state.legacy_health_mode === 'enabled' ? 'admin.adaptiveScheduler.legacyEnabled' : 'admin.adaptiveScheduler.legacyShadow') }}
+        </p>
+      </div>
       <AdaptivePolicyFields v-model="draft" prefix="adaptive-global" :disabled="busy" />
       <fieldset class="space-y-3 border-t border-gray-100 pt-4 dark:border-dark-700" :disabled="busy">
         <legend class="pt-4 font-medium">{{ t('admin.adaptiveScheduler.supplierCircuit.title') }}</legend>
@@ -94,6 +103,7 @@
             <p class="flex flex-wrap gap-x-3"><span class="break-all font-medium">{{ row.model }}</span><span>{{ t('admin.adaptiveScheduler.groupId', { id: row.group_id }) }}</span><time>{{ dateTime(row.at) }}</time></p>
             <p class="flex flex-wrap gap-x-3"><span>{{ t('admin.adaptiveScheduler.baseline') }} {{ account(row.baseline_account_id) }}</span><span>{{ t('admin.adaptiveScheduler.proposed') }} {{ account(row.proposed_account_id) }}</span><span>{{ t('admin.adaptiveScheduler.selected') }} {{ account(row.selected_account_id) }}</span><span>{{ t('admin.adaptiveScheduler.' + (row.applied ? 'enforced' : 'observed')) }}</span></p>
             <p class="break-words text-gray-500 dark:text-gray-400">{{ reasonLabel(row.reason) }}</p>
+            <p v-if="row.probe_health_used" class="text-primary-700 dark:text-primary-300">{{ t('admin.adaptiveScheduler.probeUsed') }}</p>
             <p v-if="row.request_id" class="break-all font-mono text-xs text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.requestId') }} {{ row.request_id }}</p>
           </li>
         </ol>
@@ -110,6 +120,8 @@ import { getAll } from '@/api/admin/groups'
 import type { AdminGroup } from '@/types'
 import AdaptivePolicyFields from './AdaptivePolicyFields.vue'
 
+withDefaults(defineProps<{ activeProbes?: boolean }>(), { activeProbes: true })
+
 const { t } = useI18n()
 const state = ref<AdaptiveSchedulerState | null>(null)
 const draft = ref<AdaptivePolicyRule>({ mode: 'off', profile: 'balanced', rollout_percent: 0, max_cost_premium_percent: 0 })
@@ -124,7 +136,7 @@ const saved = ref(false)
 const metrics = ['decisions', 'differences', 'applied', 'attempts', 'completed', 'failed', 'incomplete', 'canceled'] as const
 const circuitMetrics = ['tracked_routes', 'open_routes', 'half_open_routes', 'opened', 'would_avoid', 'avoided', 'half_open_attempts', 'recovered'] as const
 const availableGroups = computed(() => groups.value.filter(group => !overrides.value[String(group.id)]))
-const reasons = ['ranked', 'exploration', 'insufficient_evidence', 'cost_guard', 'existing_affinity', 'no_comparable_candidates', 'outside_rollout', 'supplier_open', 'supplier_half_open']
+const reasons = ['probe_health', 'ranked', 'exploration', 'insufficient_evidence', 'cost_guard', 'existing_affinity', 'no_comparable_candidates', 'outside_rollout', 'supplier_open', 'supplier_half_open']
 
 function applyPolicy(result: AdaptiveSchedulerState) {
   const { group_overrides, supplier_circuit, ...rule } = result.policy

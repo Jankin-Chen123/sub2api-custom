@@ -28,6 +28,7 @@ type AdaptiveSchedulerTelemetry struct {
 }
 
 type AdaptiveSchedulerDecision struct {
+	ProbeHealthUsed   bool                      `json:"probe_health_used,omitempty"`
 	RequestID         string                    `json:"request_id,omitempty"`
 	At                time.Time                 `json:"at"`
 	GroupID           int64                     `json:"group_id"`
@@ -259,7 +260,9 @@ func (s *adaptiveSchedulerStats) evidenceLocked(key adaptiveSchedulerStatsKey) a
 		if features.protocol == "" {
 			evidence.previousTries = series.counts.Attempts
 		}
-		if evidence.reliability.samples < adaptiveSchedulerMinSamples && series.bad.samples >= adaptiveSchedulerMinSamples {
+		// Keep partial evidence until a sufficiently sampled broader series
+		// replaces it. It can veto a cold promotion but cannot qualify for ranking.
+		if evidence.reliability.samples < adaptiveSchedulerMinSamples && series.bad.samples > evidence.reliability.samples {
 			evidence.reliability = series.bad
 		}
 		// The model aggregate may combine different protocols, streaming modes
