@@ -61,6 +61,7 @@ func isCodexDedicatedImagePlannerContext(c *gin.Context) bool {
 // passthrough logic. It is disabled unless dedicated_image.codex_bridge_enabled
 // is explicitly enabled in addition to the durable worker.
 type CodexDedicatedImageBridge struct {
+	catalog       CangyuanCatalogFunc
 	gateway       *OpenAIGatewayService
 	orchestrator  *ImageGenerationOrchestrator
 	repo          ImageGenerationJobRepository
@@ -107,6 +108,9 @@ func NewCodexDedicatedImageBridge(
 		sseKeepalive: 10 * time.Second,
 		maxReadBytes: 64 << 20,
 		replays:      make(map[string]codexDedicatedImageReplay),
+	}
+	if gateway != nil {
+		b.catalog = gateway.CangyuanCatalogForKey
 	}
 	if gateway != nil && gateway.cache != nil {
 		if store, ok := gateway.cache.(CodexDedicatedImageReplayStore); ok {
@@ -421,11 +425,6 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 		billingType = BillingTypeSubscription
 		subscriptionID = &subscription.ID
 	}
-	tier := CangyuanRequestTier(plan.Model, codexDedicatedImagePlanSize(plan))
-	cost, err := EstimateDedicatedImageCostSnapshot(b.billing, apiKey, plan.Model, tier)
-	if err != nil {
-		return nil, err
-	}
 	request := CangyuanImageRequest{
 		Model: plan.Model, Prompt: plan.Prompt, Size: codexDedicatedImagePlanSize(plan), N: 1,
 		Quality: plan.Quality, ResponseFormat: "b64_json", Async: true,
@@ -433,12 +432,22 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 	if err := ValidateCangyuanImageRequest(CangyuanImageOperationGeneration, request); err != nil {
 		return nil, err
 	}
+	if plan.defaultModel {
+		request.Model = ""
+	}
+	cost, err := QuoteCangyuan(ctx, b.catalog, apiKey, &request, "", b.cfg)
+	if err != nil {
+		return nil, err
+	}
+	if plan.defaultModel {
+		plan.Model = request.Model
+	}
 	idempotencyKey := codexDedicatedImageIdempotencyKey(plan, originalBody)
 	job, _, err := b.orchestrator.Create(ctx, CreateDedicatedImageJobParams{
 		UserID: apiKey.UserID, APIKeyID: apiKey.ID, GroupID: codexDedicatedImageGroupID(apiKey),
 		SubscriptionID: subscriptionID, BillingType: billingType,
 		Source: ImageGenerationJobSourceCodex, Operation: ImageGenerationJobOperationGeneration,
-		PublicModel: plan.Model, Request: request,
+		PublicModel: request.Model, Request: request,
 		IdempotencyKey: idempotencyKey,
 		BaseCost:       cost.BaseCost, RateMultiplier: cost.RateMultiplier, EstimatedCost: cost.ActualCost,
 	})

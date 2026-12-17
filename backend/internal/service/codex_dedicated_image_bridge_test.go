@@ -86,7 +86,7 @@ func TestCodexDedicatedImagePlannerToolUsesCompatibleNonStrictSchema(t *testing.
 	require.Equal(t, int64(1), gjson.GetBytes(raw, "parameters.required.#").Int())
 	require.Equal(t, "prompt", gjson.GetBytes(raw, "parameters.required.0").String())
 	require.Equal(t, int64(6), gjson.GetBytes(raw, "parameters.properties.quality.enum.#").Int())
-	require.Equal(t, int64(5), gjson.GetBytes(raw, "parameters.properties.model.enum.#").Int())
+	require.False(t, gjson.GetBytes(raw, "parameters.properties.model.enum").Exists())
 }
 
 func TestNormalizeCodexDedicatedImagePlanAcceptsOpenAIQualityAliases(t *testing.T) {
@@ -406,6 +406,7 @@ func newCodexDedicatedImageBridgeImageFixture(upstreamResponse string) (*CodexDe
 	}
 	bridge := &CodexDedicatedImageBridge{
 		gateway:      newOpenAIRejectedFieldTestService(upstream),
+		catalog:      testImageCatalog,
 		orchestrator: NewImageGenerationOrchestrator(repo, &imageOrchestratorPayloadStore{}, time.Hour),
 		repo:         repo,
 		results:      codexDedicatedImageBridgeResultReader{},
@@ -446,6 +447,7 @@ func TestCodexDedicatedImageBridgeForward_CompletesImageAndStoresReplay(t *testi
 	payloads := &imageOrchestratorPayloadStore{}
 	bridge := &CodexDedicatedImageBridge{
 		gateway:      newOpenAIRejectedFieldTestService(upstream),
+		catalog:      testImageCatalog,
 		orchestrator: NewImageGenerationOrchestrator(repo, payloads, time.Hour),
 		repo:         repo,
 		results:      codexDedicatedImageBridgeResultReader{},
@@ -514,6 +516,7 @@ func TestCodexDedicatedImageJobRequestsProviderBase64(t *testing.T) {
 	repo := &imageOrchestratorRepo{}
 	payloads := &imageOrchestratorPayloadStore{}
 	bridge := &CodexDedicatedImageBridge{
+		catalog:      testImageCatalog,
 		orchestrator: NewImageGenerationOrchestrator(repo, payloads, time.Hour),
 		billing:      NewBillingService(nil, nil),
 	}

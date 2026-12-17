@@ -15,6 +15,15 @@ export default {
       retentionNotice: '生成图片会按系统保留策略自动清理，请及时下载。'
     },
     form: {
+      channel: '生图渠道',
+      channels: { web: '网页端', upscale: '超分', native: '第三方原生' },
+      extra: '额外参数',
+      resolution: '分辨率',
+      auto: '自动',
+      chooseChannel: '请选择渠道',
+      noModels: '此密钥暂无可用模型，请联系管理员检查分组和模型同步。',
+      maskUnavailable: '请先选择支持蒙版编辑的渠道并确认报价。',
+      webHint: '网页端自动决定画质和尺寸。如需指定参数，请选择超分或第三方原生。',
       dimensions: '尺寸',
       settingsTitle: '生成设置',
       reset: '重置',

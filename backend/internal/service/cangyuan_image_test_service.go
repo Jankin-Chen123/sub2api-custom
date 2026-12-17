@@ -47,7 +47,11 @@ func testCangyuanImageAccountWithClient(
 
 	model = strings.TrimSpace(model)
 	if model == "" {
-		model = CangyuanImageBaseModel
+		for name, target := range account.GetModelMapping() {
+			if name == target && isCangyuanBaseModel(name) && (model == "" || name < model) {
+				model = name
+			}
+		}
 	}
 	model, err := resolveCangyuanImageModel(account, model, true)
 	if err != nil {

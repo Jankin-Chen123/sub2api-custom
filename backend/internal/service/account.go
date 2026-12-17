@@ -711,9 +711,6 @@ func stringMappingFromRaw(raw any) map[string]string {
 
 func (a *Account) GetModelMapping() map[string]string {
 	if typed, ok := a.Credentials["model_mapping"].(map[string]string); ok && a.IsImageOnly() {
-		if isLegacyCangyuanPreset(typed) {
-			return nil
-		}
 		return typed
 	}
 	runtimeVersion := xai.RuntimeModelMappingVersion()
@@ -740,9 +737,6 @@ func (a *Account) GetModelMapping() map[string]string {
 	}
 
 	mapping := a.resolveModelMapping(rawMapping)
-	if a.IsImageOnly() && isLegacyCangyuanPreset(mapping) {
-		mapping = nil
-	}
 	if !rawSigReady {
 		rawSig = modelMappingSignature(rawMapping)
 	}

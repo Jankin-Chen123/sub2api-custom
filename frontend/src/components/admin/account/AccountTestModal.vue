@@ -258,7 +258,7 @@
 </template>
 
 <script setup lang="ts">
-import { IMAGE_WORKBENCH_MODELS } from '@/utils/imageWorkbenchModelCapabilities'
+import { syncedImageModels } from '@/components/account/accountPurpose'
 import { computed, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -329,10 +329,6 @@ const supportsOpenAIImageTest = computed(() => {
 
 const supportsImageTest = computed(() => isDedicatedImageAccount.value || supportsGeminiImageTest.value || supportsOpenAIImageTest.value)
 
-const dedicatedImageModels: ClaudeModel[] = IMAGE_WORKBENCH_MODELS.map(({ value, label }) => ({
-  id: value, type: 'model', display_name: label, created_at: ''
-}))
-
 const sortTestModels = (models: ClaudeModel[]) => {
   const priorityMap = new Map(prioritizedGeminiModels.map((id, index) => [id, index]))
 
@@ -372,8 +368,10 @@ const loadAvailableModels = async () => {
   loadingModels.value = true
   selectedModelId.value = '' // Reset selection before loading
   if (isDedicatedImageAccount.value) {
-    availableModels.value = dedicatedImageModels
-    selectedModelId.value = dedicatedImageModels[0].id
+    availableModels.value = syncedImageModels(props.account?.credentials?.model_mapping as Record<string, unknown>).map(id => ({
+      id, type: 'model', display_name: id, created_at: ''
+    }))
+    selectedModelId.value = availableModels.value[0]?.id || ''
     loadingModels.value = false
     return
   }

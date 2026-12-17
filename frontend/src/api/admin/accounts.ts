@@ -677,6 +677,7 @@ export async function verifyUpstreamModelCatalog(id: number, signal?: AbortSigna
 }
 
 export interface SyncUpstreamPreviewParams {
+  image_only?: boolean
   platform: string
   type: string
   base_url?: string

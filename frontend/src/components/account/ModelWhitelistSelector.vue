@@ -154,7 +154,6 @@ import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
 import { useClipboard } from '@/composables/useClipboard'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { IMAGE_WORKBENCH_MODELS } from '@/utils/imageWorkbenchModelCapabilities'
 import { allModels, getModelsByPlatform } from '@/composables/useModelWhitelist'
 import { supportsUpstreamModelSync } from '@/constants/platformCatalog'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -162,7 +161,6 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
-  imageOnly?: boolean
   modelValue: string[]
   modelMappings?: { from: string; to: string }[]
   platform?: string
@@ -194,7 +192,7 @@ const isSyncingUpstream = ref(false)
 let upstreamSyncVersion = 0
 
 watch(
-  [() => props.accountId, () => props.imageOnly],
+  () => props.accountId,
   () => {
     upstreamSyncVersion += 1
     isSyncingUpstream.value = false
@@ -233,10 +231,7 @@ const canSyncUpstream = computed(() => {
   return false
 })
 
-const imageModels = new Set<string>(IMAGE_WORKBENCH_MODELS.map(model => model.value))
-
 const availableOptions = computed(() => {
-  if (props.imageOnly) return allModels.filter(model => imageModels.has(model.value))
   if (normalizedPlatforms.value.length === 0) {
     return allModels
   }
@@ -305,10 +300,6 @@ const handleEnter = () => {
 }
 
 const fillRelated = () => {
-  if (props.imageOnly) {
-    emit('update:modelValue', [...new Set([...props.modelValue, ...imageModels])])
-    return
-  }
   const newModels = [...props.modelValue]
   for (const platform of normalizedPlatforms.value) {
     for (const model of getModelsByPlatform(platform)) {
@@ -344,9 +335,7 @@ const syncUpstreamModels = async () => {
       return
     }
 
-    const upstreamModels = result.models.map(model => model.trim()).filter(model =>
-      model && (!props.imageOnly || imageModels.has(model))
-    )
+    const upstreamModels = result.models.map(model => model.trim()).filter(Boolean)
     if (upstreamModels.length === 0) {
       appStore.showInfo(t('admin.accounts.syncUpstreamModelsEmpty'))
       return

@@ -310,8 +310,13 @@
         >
           <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
 
+          <CangyuanModelSync
+            v-if="accountPurpose === 'image_only'"
+            v-model="allowedModels"
+            :account-id="account?.id" :api-key="editApiKey" :base-url="editBaseUrl"
+          />
           <div
-            v-if="isOpenAIModelRestrictionDisabled"
+            v-else-if="isOpenAIModelRestrictionDisabled"
             class="mb-3 rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20"
           >
             <p class="text-xs text-amber-700 dark:text-amber-400">
@@ -411,7 +416,6 @@
 
             <ModelWhitelistSelector
               ref="grokApiKeyWhitelistRef"
-              :image-only="accountPurpose === 'image_only'"
               v-show="modelRestrictionMode === 'whitelist'"
               v-model="allowedModels"
               :model-mappings="modelMappings"
@@ -3542,6 +3546,7 @@
 </template>
 
 <script setup lang="ts">
+import CangyuanModelSync from './CangyuanModelSync.vue'
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -3569,7 +3574,7 @@ import type {
 } from '@/types'
 import {
   CANGYUAN_BASE_URL,
-  isLegacyCangyuanPreset,
+  syncedImageModels,
   applyAccountPurpose,
   resolveAccountPurpose
 } from '@/components/account/accountPurpose'
@@ -4796,8 +4801,13 @@ const normalizePoolModeRetryCount = (value: number) => {
 }
 
 const loadModelRestrictionFromMapping = (rawMapping?: Record<string, unknown>) => {
-  const legacy = accountPurpose.value === 'image_only' && isLegacyCangyuanPreset(rawMapping)
-  const parsed = splitModelMappingObject(legacy ? undefined : rawMapping)
+  if (accountPurpose.value === 'image_only') {
+    allowedModels.value = syncedImageModels(rawMapping)
+    modelMappings.value = []
+    modelRestrictionMode.value = 'whitelist'
+    return
+  }
+  const parsed = splitModelMappingObject(rawMapping)
   allowedModels.value = parsed.allowedModels
   modelMappings.value = parsed.modelMappings
   modelRestrictionMode.value =
@@ -5919,6 +5929,10 @@ const submitUpdateAccount = async (accountID: number, updatePayload: Record<stri
 }
 
 const handleSubmit = async () => {
+  if (accountPurpose.value === 'image_only' && !allowedModels.value.length) {
+    appStore.showError(t('admin.accounts.accountPurpose.required'))
+    return
+  }
   if (!props.account) return
   const accountID = props.account.id
 

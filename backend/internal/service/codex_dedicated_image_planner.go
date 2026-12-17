@@ -115,11 +115,9 @@ func codexDedicatedImagePlannerTool() map[string]any {
 				"language":        map[string]any{"type": "string", "enum": []string{"auto", "zh", "zh-cn", "zh-tw", "en", "ja", "ko"}},
 				"resolution":      map[string]any{"type": "string", "enum": []string{"1K", "2K", "4K", "1k", "2k", "4k"}},
 				"aspect_ratio":    map[string]any{"type": "string", "description": "Optional WIDTH:HEIGHT ratio."},
-				"model": map[string]any{"type": "string", "enum": []string{
-					CangyuanImageBaseModel, "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
-				}},
-				"size":    map[string]any{"type": "string", "description": "Optional WIDTHxHEIGHT output dimensions."},
-				"quality": map[string]any{"type": "string", "enum": []string{"auto", "low", "medium", "high", "xhigh", "max"}},
+				"model":           map[string]any{"type": "string", "description": "Only include a base GPT Image model name if explicitly requested. Omit size, aspect_ratio, quality and resolution unless the user specified them."},
+				"size":            map[string]any{"type": "string", "description": "Optional WIDTHxHEIGHT output dimensions."},
+				"quality":         map[string]any{"type": "string", "enum": []string{"auto", "low", "medium", "high", "xhigh", "max"}},
 			},
 			"required": []string{"prompt"},
 		},
@@ -183,6 +181,7 @@ func isCodexClientImageGenerationToolChoice(choice any) bool {
 }
 
 type codexDedicatedImagePlan struct {
+	defaultModel  bool
 	Prompt        string   `json:"prompt"`
 	VisualPrompt  string   `json:"visual_prompt"`
 	Title         string   `json:"title"`
@@ -328,6 +327,7 @@ func normalizeAndValidateCodexDedicatedImagePlan(plan *codexDedicatedImagePlan) 
 	}
 	plan.Quality = normalizeCodexDedicatedImageQuality(plan.Quality)
 	if strings.TrimSpace(plan.Model) == "" {
+		plan.defaultModel = true
 		plan.Model = CangyuanImageBaseModel
 	}
 	plan.Model = normalizeDedicatedImageModel(plan.Model)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   CANGYUAN_BASE_URL,
-  isLegacyCangyuanPreset,
+  syncedImageModels,
   applyAccountPurpose,
   applyCreatedAccountPurpose,
   resolveAccountPurpose
@@ -27,16 +27,12 @@ describe('accountPurpose', () => {
     expect(applyAccountPurpose({ account_purpose: 'image_only' }, 'general')).toBeUndefined()
   })
 
-  it('recognizes only the complete historical preset', () => {
+  it('keeps only identity entries for base image models', () => {
     expect(CANGYUAN_BASE_URL).toBe('https://ai.cangyuansuanli.cn/v1')
-    const preset: Record<string, string> = {}
-    for (const model of ['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']) {
-      for (const tier of ['1k', '2k', '4k']) preset[model + '-' + tier] = model + '-' + tier
-    }
-    expect(isLegacyCangyuanPreset(preset)).toBe(true)
-    delete preset['gpt-image-2-1k']
-    expect(isLegacyCangyuanPreset(preset)).toBe(false)
-    expect(isLegacyCangyuanPreset({ 'gpt-image-2': 'gpt-image-2' })).toBe(false)
+    expect(syncedImageModels({
+      'gpt-image-2-1k': 'gpt-image-2-1k', '*': 'gpt-image-2',
+      'gpt-image-2': 'other', 'gpt-image-9-new': 'gpt-image-9-new'
+    })).toEqual(['gpt-image-9-new'])
   })
 
   it('only writes image-only purpose for OpenAI API-key creation', () => {

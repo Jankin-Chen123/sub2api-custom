@@ -68,6 +68,7 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/api/admin/accounts', () => ({
+  accountsAPI: { syncUpstreamModelsPreview: syncUpstreamModelsMock },
   getAntigravityDefaultModelMapping: vi.fn().mockResolvedValue([]),
 }))
 
@@ -225,7 +226,7 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
-  it('creates a dedicated image account without fetching or mapping models', async () => {
+  it('requires manual sync before creating a dedicated image account', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')
     await selectButtonByText(wrapper, 'API Key')
@@ -233,12 +234,17 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     await wrapper.get('[data-testid="account-purpose-select"]').setValue('image_only')
     await wrapper.get('form input[type="password"]').setValue('synthetic-key')
     await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    expect(createAccountMock).not.toHaveBeenCalled()
+    syncUpstreamModelsMock.mockResolvedValue({ models: ['gpt-image-9-new'] })
+    await selectButtonByText(wrapper, 'admin.accounts.accountPurpose.sync')
+    await flushPromises()
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
     await flushPromises()
     const payload = createAccountMock.mock.calls[0][0]
     expect(payload.extra.account_purpose).toBe('image_only')
     expect(payload.credentials.base_url).toBe('https://ai.cangyuansuanli.cn/v1')
-    expect(payload.credentials.model_mapping).toBeUndefined()
-    expect(syncUpstreamModelsMock).not.toHaveBeenCalled()
+    expect(payload.credentials.model_mapping).toEqual({ 'gpt-image-9-new': 'gpt-image-9-new' })
+    expect(syncUpstreamModelsMock).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 

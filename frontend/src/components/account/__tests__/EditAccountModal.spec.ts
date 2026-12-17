@@ -52,6 +52,7 @@ vi.mock('@/api/admin', () => ({
 }))
 
 vi.mock('@/api/admin/accounts', () => ({
+  accountsAPI: { syncUpstreamModels: vi.fn().mockResolvedValue({ models: ['gpt-image-8', 'gpt-image-8-plus'] }) },
   getAntigravityDefaultModelMapping: vi.fn()
 }))
 
@@ -583,9 +584,28 @@ describe('EditAccountModal', () => {
     expect(wrapper.text()).toContain('admin.accounts.accountPurpose.imageOnlyHint')
 
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-    const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
-    expect(credentials?.base_url).toBe('https://ai.cangyuansuanli.cn/v1')
-    expect(credentials?.model_mapping).toBeUndefined()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+  })
+
+  it('replaces old image mappings with the models selected after manual sync', async () => {
+    const account = buildAccount()
+    account.extra = { account_purpose: 'image_only' }
+    account.credentials.base_url = 'https://ai.cangyuansuanli.cn/v1'
+    account.credentials.model_mapping = { 'gpt-image-2-1k': 'gpt-image-2-1k' }
+    updateAccountMock.mockReset().mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('gpt-image-2-1k')
+    const sync = wrapper.findAll('button').find(button => button.text() === 'admin.accounts.accountPurpose.sync')
+    expect(sync).toBeDefined()
+    await sync!.trigger('click')
+    await flushPromises()
+    const label = wrapper.findAll('label').find(item => item.text() === 'gpt-image-8-plus')
+    await label!.get('input').setValue(false)
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock.mock.calls[0]?.[1].credentials.model_mapping).toEqual({ 'gpt-image-8': 'gpt-image-8' })
+    wrapper.unmount()
   })
 
   it('preserves OpenCode Zen account type and endpoints on submit', async () => {

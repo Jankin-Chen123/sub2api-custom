@@ -15,6 +15,15 @@ export default {
       retentionNotice: 'Generated images are cleaned up according to the system retention policy. Download them in time.'
     },
     form: {
+      channel: 'Channel',
+      channels: { web: 'Web', upscale: 'Upscale', native: 'Third-party native' },
+      extra: 'Extra parameters',
+      resolution: 'Resolution',
+      auto: 'Automatic',
+      chooseChannel: 'Select a channel',
+      noModels: 'No models available for this key. Ask your administrator to check the group and sync models.',
+      maskUnavailable: 'Choose a channel with mask support and confirm its price first.',
+      webHint: 'Web picks quality and size automatically. Choose Upscale or Third-party native to set them.',
       apiKey: 'Image generation key',
       noApiKey: 'No image generation keys available',
       model: 'Model',

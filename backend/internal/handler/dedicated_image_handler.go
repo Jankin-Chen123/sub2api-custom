@@ -17,6 +17,7 @@ import (
 )
 
 type DedicatedImageHandler struct {
+	catalog        service.CangyuanCatalogFunc
 	orchestrator   *service.ImageGenerationOrchestrator
 	repo           service.ImageGenerationJobRepository
 	results        service.ImageGenerationResultReader
@@ -48,6 +49,9 @@ func NewDedicatedImageHandler(
 		orchestrator: orchestrator, repo: repo, results: results, payloads: payloads, billing: billing,
 		worker: worker, openAI: openAI, imageStorage: imageStorage,
 		syncTimeout: 6 * time.Minute, codexHeartbeat: 15 * time.Second, maxReadBytes: 64 << 20,
+	}
+	if openAI != nil && openAI.gatewayService != nil {
+		h.catalog = openAI.gatewayService.CangyuanCatalogForKey
 	}
 	if cfg != nil {
 		h.enabled = cfg.DedicatedImage.Enabled
@@ -101,6 +105,10 @@ func (h *DedicatedImageHandler) Dispatch(c *gin.Context, fallback gin.HandlerFun
 		fallback(c)
 		return
 	}
+	if strings.HasPrefix(strings.ToLower(parsed.Model), "gpt-image-") && strings.Contains(parsed.Model, "@") {
+		h.writeError(c, 400, "image_model_not_allowed", "provider source selection is not allowed")
+		return
+	}
 	codexNativeImage := h.normalizeCodexNativeImageRequest(c, parsed)
 	if _, legacy := service.CangyuanImageModelTier(parsed.Model); legacy {
 		if err := normalizeExplicitDedicatedImageRequest(parsed); err != nil {
@@ -110,7 +118,7 @@ func (h *DedicatedImageHandler) Dispatch(c *gin.Context, fallback gin.HandlerFun
 	} else {
 		matched, normalizeErr := normalizeDedicatedImageAliasRequest(parsed)
 		if normalizeErr != nil {
-			if h.generalFallbackEnabled() {
+			if !codexNativeImage && h.generalFallbackEnabled() {
 				fallback(c)
 				return
 			}
@@ -193,12 +201,6 @@ func (h *DedicatedImageHandler) submit(c *gin.Context, body []byte, parsed *serv
 		subscriptionID = &subscription.ID
 	}
 
-	tier := service.CangyuanRequestTier(parsed.Model, parsed.Size)
-	costEstimate, err := service.EstimateDedicatedImageCostSnapshot(h.billing, apiKey, parsed.Model, tier)
-	if err != nil {
-		h.writeError(c, http.StatusServiceUnavailable, "image_orchestration_unavailable", "image price could not be resolved")
-		return
-	}
 	request, err := dedicatedCangyuanRequest(parsed)
 	if err != nil {
 		h.writeError(c, http.StatusBadRequest, "image_invalid_reference", err.Error())
@@ -221,6 +223,11 @@ func (h *DedicatedImageHandler) submit(c *gin.Context, body []byte, parsed *serv
 		h.writeServiceError(c, err)
 		return
 	}
+	costEstimate, err := service.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &request, "", h.cfg)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
 	source := service.ImageGenerationJobSourceAPI
 	if codexNativeImage {
 		source = service.ImageGenerationJobSourceCodex
@@ -229,7 +236,7 @@ func (h *DedicatedImageHandler) submit(c *gin.Context, body []byte, parsed *serv
 		UserID: apiKey.UserID, APIKeyID: apiKey.ID, GroupID: dedicatedImageGroupID(apiKey),
 		SubscriptionID: subscriptionID, BillingType: billingType,
 		Source: source, Operation: operation,
-		PublicModel: parsed.Model, Request: request,
+		PublicModel: request.Model, Request: request,
 		IdempotencyKey: dedicatedImageIdempotencyKey(c, string(operation)),
 		BaseCost:       costEstimate.BaseCost, RateMultiplier: costEstimate.RateMultiplier, EstimatedCost: costEstimate.ActualCost,
 	})

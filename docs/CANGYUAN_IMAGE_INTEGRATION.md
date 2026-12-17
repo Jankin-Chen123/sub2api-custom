@@ -38,12 +38,12 @@ dedicated_image:
 
 ## 1. 最终用户体验
 
-管理员把沧元 API Key 作为一个现有 OpenAI API Key 账号加入目标组，账号用途选择“生图专用账号（沧元）”，使用预填的 Base URL，模型限制可留空。用户仍只持有自己的 Sub2API API Key。
+管理员把沧元 API Key 作为一个现有 OpenAI API Key 账号加入目标组，账号用途选择“生图专用账号（沧元）”，使用预填的 Base URL，点击“拉取上游模型”，勾选需要的基础模型后保存。用户仍只持有自己的 Sub2API API Key。
 
 - 普通聊天、写代码、工具调用：继续使用组内普通账号。
 - 直接调用 Images API：优先使用组内沧元账号。
 - Codex 明确要求生图：原普通账号先理解当前完整对话并整理图片计划，沧元只执行图片生成，结果回到同一 Codex 任务。
-- 生图工作台：用户选择自己的 Sub2API API Key、基础模型、尺寸和画质，提交后查看进度和下载结果。
+- 生图工作台：用户选择自己的 Sub2API API Key、基础模型和生图渠道，在“额外参数”中按渠道设置尺寸和画质，确认报价后查看进度和下载结果。
 
 这不是把用户对话“切给沧元”。文本会话和图片任务是两条关联但独立的链路。
 
@@ -72,7 +72,7 @@ dedicated_image:
 
 ## 3. 账号配置
 
-管理员账号 CRUD 继续使用现有结构，只扩展：
+以下示例展示管理员手动拉取后仅勾选 GPT Image 2 的保存结果。
 
 ```json
 {
@@ -81,7 +81,8 @@ dedicated_image:
   },
   "credentials": {
     "api_key": "<encrypted by existing account flow>",
-    "base_url": "https://ai.cangyuansuanli.cn/v1"
+    "base_url": "https://ai.cangyuansuanli.cn/v1",
+    "model_mapping": { "gpt-image-2": "gpt-image-2" }
   }
 }
 ```
@@ -92,8 +93,8 @@ dedicated_image:
 - 缺失默认 `general`，因此数据库不需要为旧账号补写数据。
 - `image_only` 第一版必须是 OpenAI API Key 账号；UI 明确标注沧元。
 - Base URL 不应要求管理员手写 `/v1/images/...`。
-- `model_mapping` 可选。仅旧界面生成的完整九条同名档位预设按未限制处理，部分白名单或自定义映射会继续生效。
-- 填写密钥即可，无需同步上游模型。
+- `model_mapping` 仅保存手动勾选的同名基础模型。空白名单、通配符、自定义目标和旧版分辨率后缀都不能作为新配置保存。
+- 首次使用、旧账号迁移、更换密钥或上游新增模型时，手动拉取 `/v1/models`，核对选择并保存。重新拉取会替换当前选择。
 
 ## 4. 路由算法
 
@@ -128,7 +129,7 @@ if stage == image_execution:
 
 过滤之后继续用现有 priority、并发和调度算法。用途过滤必须发生在所有重试和候选重建之前，防止普通请求从旁路进入 image-only。
 
-`fallback_to_general` 同时控制专线任务兜底与标准图片别名的入口兼容行为。对已经进入持久任务的请求，候选普通账号必须同时满足：OpenAI API Key 类型、HTTPS `base_url`、非空 `api_key`，并且明确映射到沧元官方地址的基础模型或旧版档位模型。任务提交时仍会再次校验请求模型和映射；不兼容配置会终态失败，不会无限重试。对 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2` 这类已识别但沧元无法完整表达的 Images 请求，关闭回落时入口直接返回明确的 4xx；显式开启后才保留旧通用 Images 路由。生产环境建议保持关闭，避免不支持生图的普通账号产生连续 403/502。
+`fallback_to_general` 同时控制专线任务兜底与标准图片别名的入口兼容行为。对已经进入持久任务的请求，候选普通账号必须同时满足：OpenAI API Key 类型、HTTPS `base_url`、非空 `api_key`，并且为已锁定线路的任务提供沧元官方地址与同名基础模型白名单。任务提交时仍会再次校验请求模型和映射；不兼容配置会终态失败，不会无限重试。对 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2` 这类已识别但沧元无法完整表达的 Images 请求，关闭回落时入口直接返回明确的 4xx；显式开启后才保留旧通用 Images 路由。生产环境建议保持关闭，避免不支持生图的普通账号产生连续 403/502。
 
 ### 任务粘性
 
@@ -188,13 +189,19 @@ GET  /v1/images/tasks/{task_id}
 
 ### 模型与尺寸
 
-支持 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2.6-flare` 和 `gpt-image-2.6-sunburst`。可用模型与线路仍受上游密钥权限限制。
+管理员拉取的模型与[沧元价格目录](https://direct-api.cangyuansuanli.cn/api/pricing)取交集。用户使用 `GET /api/v1/user/image-workbench/models?api_key_id=…` 查询所属组当前可调度的专用账号。价格目录缓存五分钟。新 GPT Image 基础模型沿用现有计价协议时可通过重新拉取启用；新协议、未知计价公式及官 Key 不开放。公开目录不能证明某个密钥已开通具体线路，仍需在沧元后台启用所需渠道。
 
-- 无尺寸和画质要求时，省略 `size` 和 `quality`，由上游密钥的默认线路执行。自动值同样省略。
-- 在沧元官方地址提交时，若指定任一参数，适配器会按模型追加第三方原生线路 ID。该线路需要在上游开启，费用可能不同。指定线路不自动降级，线路变动时核对 `cangyuan_image_models.go` 与上游价格表。
-- 工作台和 Codex 的 1K、2K、4K 预设分别为 1024×1024、2048×2048、3840×2160。明确像素值优先。最长边不超过 3840，长宽比不超过 3 比 1，宽高为 16 的整数倍，总像素在 655,360 到 8,294,400 之间。单任务生成一张。
-- 新请求按尺寸计算站内价格和并发档位。无明确像素时沿用 1K 预估。站内预估与上游实际扣费可能不同。旧版带档位后缀的请求保留原有校验和计费，提交沧元前转换为基础模型与尺寸。
-- 官方域名自动使用 `direct-api.cangyuansuanli.cn`。通过 `async: true` 提交，优先轮询统一任务接口，仅在 404 或 405 时尝试同账号旧查询接口。不会因查询失败而重新提交。
+| 渠道 | 工作台 | Codex | 默认售价 |
+| --- | --- | --- | --- |
+| 网页端 web | 默认，隐藏高级设置 | 未指定参数 | 成本 × 3 |
+| 超分 upscale | 可选画质、分辨率和尺寸 | 不自动使用 | 成本 × 2.4 |
+| 第三方原生 native | 按目录开放画质、分辨率和尺寸 | 指定尺寸、比例、分辨率或画质 | 成本不超过 0.25 时 × 1.4，以上 × 1.2 |
+
+Codex 未点名模型时，在已同步且支持所需参数的同渠道模型中优先选成本最低的模型，同价优先 GPT Image 2。用户明确点名的模型不做替换。
+
+两站余额按 1∶1 换算。可在 `dedicated_image.markups` 配置 `web`、`upscale`、`native`、`premium`，不叠加分组折扣。网页端和超分按张固定计价。原生按输出像素分档，超过 150 万为 2K，超过 450 万为 4K。只指定比例或画质时按 4K 上限预估。结算使用提交时的价格快照，实际像素档收费更低时释放差额，最高收取用户已确认的报价。实际档位或快照不可用时按预估价结算。上游调价、输出超档、充值折扣和失败成本可能影响利润。
+
+工作台预估和提交共用 `channel`、`model`、`size`、`quality`。提交带上 `expected_cost`，价格漂移返回 409。后端按[单源路由](https://direct-api.cangyuansuanli.cn/docs-static/getting-started/guides/routing.md)锁定 `model@ID…`，禁止官 Key 兜底。只向[图片接口](https://direct-api.cangyuansuanli.cn/docs-static/capabilities/image.md)发送协议参数。网页端省略尺寸和画质，其他线路将 1K、2K、4K 与宽高比转换成像素，`resolution`、`channel`、内部定价和线路字段不直接透传。保留旧客户端档位名称的输入兼容，不再生成旧映射。
 
 ### 参考图与 mask
 
@@ -245,7 +252,7 @@ submission_unknown
 4. 成功转存后原子进入 settling，以实际模型/尺寸结算一次。
 5. 结算暂时失败时只重试结算，不重新生成图片。
 
-任务在创建时持久化 `billing_type`、`subscription_id`、基础价格、用户倍率和预计费用快照：
+任务在创建时持久化 `billing_type`、`subscription_id`、上游基础价格、渠道加价倍率和预计费用快照：
 
 - 余额模式先把预计费用从可用余额转入冻结余额；成功时捕获，明确失败时释放。
 - 订阅模式不冻结现金余额；成功时使用稳定 request ID 增加订阅用量。

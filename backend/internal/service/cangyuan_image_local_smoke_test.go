@@ -117,7 +117,7 @@ func TestLocalCangyuanGenerationAndWorkerSmoke(t *testing.T) {
 	worker.providers = &DefaultImageGenerationProviderFactory{HTTPClient: server.Client()}
 	worker.opts.RetryDelay = time.Millisecond
 	workerJob := repo.job
-	workerJob.PublicModel = CangyuanImageModel4K
+	workerJob.PublicModel = CangyuanImageBaseModel
 	workerJob.Status = ImageGenerationJobStatusQueued
 	workerJob.AccountID = nil
 	workerJob.UpstreamTaskID = nil
@@ -129,10 +129,10 @@ func TestLocalCangyuanGenerationAndWorkerSmoke(t *testing.T) {
 	account := selector.account
 	account.Credentials["base_url"] = server.URL
 	account.Credentials["api_key"] = "local-smoke-key"
-	account.Credentials["model_mapping"] = map[string]any{CangyuanImageModel4K: CangyuanImageModel4K}
+	account.Credentials["model_mapping"] = map[string]any{CangyuanImageBaseModel: CangyuanImageBaseModel}
 	payloads.payload.Request = CangyuanImageRequest{
-		Model: CangyuanImageModel4K, Prompt: "local worker smoke", Size: "3840x2160", N: 1,
-		OutputResolution: "4K", Async: true,
+		Model: CangyuanImageBaseModel, Prompt: "local worker smoke", Size: "3840x2160", N: 1,
+		Async: true,
 	}
 
 	require.NoError(t, worker.RunOnce(context.Background()))
@@ -145,7 +145,7 @@ func TestLocalCangyuanGenerationAndWorkerSmoke(t *testing.T) {
 	defer mu.Unlock()
 	require.GreaterOrEqual(t, seenModels[CangyuanImageModel1K], 1)
 	require.GreaterOrEqual(t, seenModels[CangyuanImageModel2K], 1)
-	require.GreaterOrEqual(t, seenModels[CangyuanImageModel4K], 2)
+	require.GreaterOrEqual(t, seenModels[CangyuanImageBaseModel], 1)
 	require.Contains(t, seenPaths, "/v1/images/generations")
 	require.Contains(t, seenPaths, "/v1/images/edits")
 }

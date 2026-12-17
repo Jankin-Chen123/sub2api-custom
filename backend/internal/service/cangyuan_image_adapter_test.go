@@ -20,6 +20,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	CangyuanImage25FlareModel1K    = "gpt-image-2.5-flare-1k"
+	CangyuanImage25FlareModel2K    = "gpt-image-2.5-flare-2k"
+	CangyuanImage25FlareModel4K    = "gpt-image-2.5-flare-4k"
+	CangyuanImage25SunburstModel1K = "gpt-image-2.5-sunburst-1k"
+	CangyuanImage25SunburstModel2K = "gpt-image-2.5-sunburst-2k"
+	CangyuanImage25SunburstModel4K = "gpt-image-2.5-sunburst-4k"
+)
+
 func TestBuildCangyuanImageEndpointAvoidsDuplicateV1(t *testing.T) {
 	tests := map[string]string{
 		"https://ai.cangyuansuanli.cn":    "https://ai.cangyuansuanli.cn/v1/images/generations",
@@ -50,7 +59,8 @@ func TestCangyuanImageModelTiersIncludeGPTImage25Families(t *testing.T) {
 		require.True(t, ok, model)
 		require.Equal(t, expectedTier, tier, model)
 	}
-	require.False(t, IsCangyuanImageModel("gpt-image-2.5"), "the generic virtual model must not be rewritten to a fixed tier")
+	_, fixed := CangyuanImageModelTier("gpt-image-2.5")
+	require.False(t, fixed)
 }
 
 func TestValidateCangyuanImageRequestSizes(t *testing.T) {
@@ -269,6 +279,7 @@ func TestCangyuanImageAdapterDirectEditAndUnifiedPoll(t *testing.T) {
 	})}
 	adapter, err := NewCangyuanImageAdapter("https://ai.cangyuansuanli.cn/v1", "test-secret", client)
 	require.NoError(t, err)
+	adapter.catalog = testImageCatalog
 	result, err := adapter.SubmitEdit(context.Background(), CangyuanImageRequest{
 		Model: CangyuanImageModel1K, Prompt: "edit", ResponseFormat: "b64_json", Images: []string{png},
 	})
@@ -297,6 +308,7 @@ func TestCangyuanImageAdapterSendsMaskOnOfficialBaseModel(t *testing.T) {
 	})}
 	adapter, err := NewCangyuanImageAdapter("https://direct-api.cangyuansuanli.cn", "test-secret", client)
 	require.NoError(t, err)
+	adapter.catalog = testImageCatalog
 	_, err = adapter.SubmitEdit(context.Background(), CangyuanImageRequest{
 		Model: CangyuanImage25SunburstModel2K, Prompt: "edit", Images: []string{"https://example.com/image.png"}, Mask: "https://example.com/mask.png",
 	})
@@ -345,6 +357,7 @@ func TestCangyuanImageAdapterUploadsLargeReferencesBeforeStartingJob(t *testing.
 			})}
 			adapter, err := NewCangyuanImageAdapter("https://ai.cangyuansuanli.cn", "test-secret", client)
 			require.NoError(t, err)
+			adapter.catalog = testImageCatalog
 			adapter.uploadClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls = append(calls, r.Method+" "+r.URL.Path)
 				require.Equal(t, "upload.example", r.URL.Host)

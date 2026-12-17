@@ -169,7 +169,11 @@ func (w *ImageGenerationWorker) processClaim(ctx context.Context, job *ImageGene
 	case ImageGenerationJobStatusStoring:
 		return w.storeAndSettle(ctx, job)
 	case ImageGenerationJobStatusSettling:
-		return w.settle(ctx, job)
+		payload, err := w.loadPayload(ctx, job)
+		if err != nil && !errors.Is(err, ErrImageGenerationPayloadNotFound) {
+			return w.retry(ctx, job, ImageGenerationJobStatusSettling, "image_settlement_failed", "image price snapshot temporarily unavailable")
+		}
+		return w.settleWithPayload(ctx, job, payload)
 	default:
 		return fmt.Errorf("unsupported claimed image generation status %q", job.Status)
 	}
@@ -223,6 +227,9 @@ func (w *ImageGenerationWorker) submit(ctx context.Context, job *ImageGeneration
 		return w.fail(ctx, job, "image_model_not_allowed", "the selected image account does not map the requested Cangyuan model")
 	}
 	request := payload.Request
+	if request.SourceID != "" && (!isOfficialCangyuanBaseURL(account.GetCredential("base_url")) || upstreamModel != request.Model || account.GetModelMapping()[request.Model] != request.Model) {
+		return w.fail(ctx, job, "image_model_not_allowed", "selected account cannot use this image source")
+	}
 	if tier, legacy := CangyuanImageModelTier(request.Model); legacy && cangyuanBaseModel(upstreamModel) == upstreamModel {
 		request.Size = CangyuanTierSize(tier, request.Size)
 	}
@@ -276,12 +283,8 @@ func resolveCangyuanImageModel(account *Account, requestedModel string, imageOnl
 		return "", errors.New("image account and requested model are required")
 	}
 	upstreamModel, matched := account.ResolveMappedModel(requestedModel)
-	if imageOnly && account.IsImageOnly() && !matched {
-		if len(account.GetModelMapping()) == 0 {
-			upstreamModel, matched = requestedModel, true
-		} else if base := cangyuanBaseModel(requestedModel); base != requestedModel {
-			upstreamModel, matched = account.ResolveMappedModel(base)
-		}
+	if imageOnly && account.IsImageOnly() && !matched && cangyuanBaseModel(requestedModel) != requestedModel {
+		upstreamModel, matched = account.ResolveMappedModel(cangyuanBaseModel(requestedModel))
 	}
 	if !matched || strings.TrimSpace(upstreamModel) == "" {
 		return "", errors.New("requested image model is not mapped")
@@ -420,7 +423,7 @@ func (w *ImageGenerationWorker) storeAndSettle(ctx context.Context, job *ImageGe
 	job.Status = ImageGenerationJobStatusSettling
 	job.ResultObjectRefs = append([]string(nil), refs...)
 	job.ActualSize = stringPointer(actualSize)
-	return w.settle(ctx, job)
+	return w.settleWithPayload(ctx, job, payload)
 }
 
 func (w *ImageGenerationWorker) stageCodexResultAndSettle(ctx context.Context, job *ImageGenerationJob, payload *ImageGenerationPayload) error {
@@ -447,11 +450,11 @@ func (w *ImageGenerationWorker) stageCodexResultAndSettle(ctx context.Context, j
 	job.Status = ImageGenerationJobStatusSettling
 	job.ResultObjectRefs = []string{}
 	job.ActualSize = stringPointer(result.ActualSize)
-	return w.settle(ctx, job)
+	return w.settleWithPayload(ctx, job, payload)
 }
 
-func (w *ImageGenerationWorker) settle(ctx context.Context, job *ImageGenerationJob) error {
-	actualCost, err := w.billing.Settle(ctx, job)
+func (w *ImageGenerationWorker) settleWithPayload(ctx context.Context, job *ImageGenerationJob, payload *ImageGenerationPayload) error {
+	actualCost, err := w.billing.Settle(ctx, cangyuanSettlementJob(job, payload))
 	if err != nil {
 		recordImageGenerationSettlementFailure()
 		return w.retry(ctx, job, ImageGenerationJobStatusSettling, "image_settlement_failed", "image billing settlement is temporarily unavailable")

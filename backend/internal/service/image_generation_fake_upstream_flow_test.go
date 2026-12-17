@@ -67,7 +67,7 @@ func TestImageGenerationOrchestratorWorkerFakeUpstreamCompletesDurableWorkbenchJ
 		ID: 707, Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
 		Extra: map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly},
 		Credentials: map[string]any{
-			"api_key": "fake-cangyuan-key", "base_url": fake.server.URL,
+			"api_key": "fake-cangyuan-key", "base_url": fake.server.URL, "model_mapping": map[string]any{CangyuanImageBaseModel: CangyuanImageBaseModel},
 		},
 	}
 	repo := &imageGenerationFlowRepo{imageWorkerRepo: &imageWorkerRepo{}}

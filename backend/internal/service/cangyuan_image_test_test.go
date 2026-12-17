@@ -41,7 +41,7 @@ func imageOnlyTestAccount() *Account {
 		Platform:    PlatformOpenAI,
 		Type:        AccountTypeAPIKey,
 		Extra:       map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly},
-		Credentials: map[string]any{"base_url": "https://ai.cangyuansuanli.cn/v1", "api_key": "test-key"},
+		Credentials: map[string]any{"base_url": "https://ai.cangyuansuanli.cn/v1", "api_key": "test-key", "model_mapping": map[string]any{CangyuanImageBaseModel: CangyuanImageBaseModel}},
 	}
 }
 
@@ -71,7 +71,7 @@ func TestTestCangyuanImageAccountPollsWithoutExposingProviderBinding(t *testing.
 	result, err := testCangyuanImageAccountWithClient(context.Background(), imageOnlyTestAccount(), CangyuanImageModel2K, "dog", client, time.Millisecond)
 
 	require.NoError(t, err)
-	require.Equal(t, CangyuanImageModel2K, result.Model)
+	require.Equal(t, CangyuanImageBaseModel, result.Model)
 	require.Equal(t, "completed", result.Status)
 	require.GreaterOrEqual(t, result.Duration, time.Duration(0))
 }

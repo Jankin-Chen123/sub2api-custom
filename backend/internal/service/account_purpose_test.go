@@ -151,7 +151,7 @@ func TestNormalizeAccountPurposeExtraValidatesDedicatedCredentials(t *testing.T)
 	}
 }
 
-func TestNormalizeAccountPurposeExtraAcceptsCangyuanTiers(t *testing.T) {
+func TestNormalizeAccountPurposeExtraAcceptsCangyuanBaseModels(t *testing.T) {
 	normalized, err := NormalizeAccountPurposeExtra(
 		PlatformOpenAI,
 		AccountTypeAPIKey,
@@ -228,9 +228,7 @@ func validCangyuanCredentials() map[string]any {
 		"base_url": "https://ai.cangyuansuanli.cn/v1",
 		"api_key":  "secret",
 		"model_mapping": map[string]any{
-			"gpt-image-2-1k": "gpt-image-2-1k",
-			"gpt-image-2-2k": "gpt-image-2-2k",
-			"gpt-image-2-4k": "gpt-image-2-4k",
+			"gpt-image-2": "gpt-image-2",
 		},
 	}
 }

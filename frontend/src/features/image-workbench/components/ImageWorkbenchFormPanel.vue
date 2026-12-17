@@ -28,70 +28,86 @@
         <div>
           <label class="input-label">{{ t('imageWorkbench.form.model') }}</label>
           <select v-model="modelValue" class="input" data-testid="image-model-select">
-            <option v-for="item in models" :key="item.value" :value="item.value">{{ item.label }}</option>
+            <option v-for="item in models" :key="item.model" :value="item.model">{{ item.model }}</option>
           </select>
         </div>
         <div>
-          <label class="input-label">{{ t('imageWorkbench.form.quality') }}</label>
-          <select v-model="qualityModel" class="input" data-testid="image-quality-select">
-            <option v-for="item in availableQualities" :key="item" :value="item">{{ t('imageWorkbench.form.qualityOptions.' + item) }}</option>
+          <label class="input-label">{{ t('imageWorkbench.form.channel') }}</label>
+          <select v-model="selectedRoute" class="input" data-testid="image-channel-select" :disabled="!channels.length">
+            <option v-if="!channels.some(item => item.channel === 'web')" disabled value="web">{{ t('imageWorkbench.form.chooseChannel') }}</option>
+            <option v-for="item in channels" :key="item.channel" :value="item.channel">{{ t('imageWorkbench.form.channels.' + item.channel) }}</option>
           </select>
         </div>
       </div>
-
-      <div>
-        <label class="input-label">{{ t('imageWorkbench.form.dimensions') }}</label>
-        <div class="mb-2 grid grid-cols-3 gap-1.5">
-          <button
-            v-for="preset in sizePresets"
-            :key="preset.size"
-            type="button"
-            :data-testid="'image-size-' + preset.label"
-            :aria-pressed="width + 'x' + height === preset.size"
-            class="rounded-lg border px-1 py-1.5 text-xs font-bold transition aria-pressed:border-[#e39c64] aria-pressed:bg-[#fff1de] aria-pressed:text-[#8a4515] dark:aria-pressed:bg-primary-950"
-            @click="$emit('select-size', preset.size)"
-          >
-            {{ preset.label }}
-            <span class="block text-[11px] font-normal">{{ preset.size.replace('x', '×') }}</span>
-          </button>
-        </div>
-        <div class="grid grid-cols-4 gap-1.5">
-          <button
-            v-for="ratio in availableAspectRatios"
-            :key="ratio || 'auto'"
-            :data-testid="ratio ? `image-ratio-${ratio.replace(':', '-')}` : 'image-ratio-unspecified'"
-            class="rounded-lg border px-2 py-1.5 text-xs font-bold transition"
-            :class="aspectRatio === ratio ? 'border-[#e39c64] bg-[#fff1de] text-[#8a4515] shadow-[0_2px_0_rgba(227,156,100,0.35)] dark:border-primary-500 dark:bg-primary-950/40 dark:text-primary-200' : 'border-[#e3d2b6] bg-[#fffdf8] text-[#6f6252] hover:border-[#d8b482] hover:bg-[#fff8ec] dark:border-dark-700 dark:bg-dark-800 dark:text-gray-300'"
-            type="button"
-            @click="$emit('select-aspect-ratio', ratio)"
-          >
-            {{ ratio || t('imageWorkbench.form.unspecified') }}
-          </button>
-        </div>
-
-        <div class="mt-3 grid grid-cols-2 gap-2">
+      <p v-if="loadingModels" class="input-hint">{{ t('common.loading') }}</p>
+      <p v-else-if="apiKeyId && !models.length" class="input-hint">{{ t('imageWorkbench.form.noModels') }}</p>
+      <details class="rounded-xl border border-[#e3d2b6] p-3 dark:border-dark-700" data-testid="image-extra">
+        <summary class="cursor-pointer text-xs font-semibold">{{ t('imageWorkbench.form.extra') }}</summary>
+        <p v-if="channel === 'web'" class="input-hint">{{ t('imageWorkbench.form.webHint') }}</p>
+        <fieldset v-else class="mt-3 min-w-0 space-y-3">
           <div>
-            <div class="flex items-center justify-between text-xs font-semibold text-[#5a4e3e] dark:text-gray-300">
-              <label>{{ t('imageWorkbench.form.width') }}</label>
-              <span class="font-bold text-[#c26328] dark:text-primary-400">{{ width }}px</span>
-            </div>
-            <input v-model.number="widthModel" class="mt-1.5 w-full accent-[#e5894b]" type="range" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
-            <input v-model.number="widthModel" class="input mt-1.5" type="number" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
+            <label class="input-label">{{ t('imageWorkbench.form.quality') }}</label>
+            <select v-model="qualityModel" class="input" data-testid="image-quality-select">
+              <option v-for="item in availableQualities" :key="item" :value="item">{{ t('imageWorkbench.form.qualityOptions.' + item) }}</option>
+            </select>
           </div>
           <div>
-            <div class="flex items-center justify-between text-xs font-semibold text-[#5a4e3e] dark:text-gray-300">
-              <label>{{ t('imageWorkbench.form.height') }}</label>
-              <span class="font-bold text-[#c26328] dark:text-primary-400">{{ height }}px</span>
+            <label class="input-label">{{ t('imageWorkbench.form.resolution') }}</label>
+            <div class="mb-2 grid grid-cols-3 gap-1.5">
+              <button
+                v-for="preset in sizePresets.filter(item => resolutions.includes(item.label))"
+                :key="preset.size"
+                type="button"
+                :data-testid="'image-size-' + preset.label"
+                :aria-pressed="currentTier === preset.label"
+                class="rounded-lg border px-1 py-1.5 text-xs font-bold transition aria-pressed:border-[#e39c64] aria-pressed:bg-[#fff1de] aria-pressed:text-[#8a4515] dark:aria-pressed:bg-primary-950"
+                @click="$emit('select-size', preset.size)"
+              >
+                {{ preset.label }}
+                <span v-if="!aspectRatio" class="block text-[11px] font-normal">{{ preset.size.replace('x', '×') }}</span>
+              </button>
             </div>
-            <input v-model.number="heightModel" class="mt-1.5 w-full accent-[#e5894b]" type="range" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
-            <input v-model.number="heightModel" class="input mt-1.5" type="number" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
-          </div>
-        </div>
+            <label class="input-label">{{ t('imageWorkbench.form.dimensions') }}</label>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button
+                v-for="ratio in availableAspectRatios"
+                :key="ratio || 'auto'"
+                :data-testid="ratio ? `image-ratio-${ratio.replace(':', '-')}` : 'image-ratio-unspecified'"
+                class="rounded-lg border px-2 py-1.5 text-xs font-bold transition"
+                :class="aspectRatio === ratio ? 'border-[#e39c64] bg-[#fff1de] text-[#8a4515] shadow-[0_2px_0_rgba(227,156,100,0.35)] dark:border-primary-500 dark:bg-primary-950/40 dark:text-primary-200' : 'border-[#e3d2b6] bg-[#fffdf8] text-[#6f6252] hover:border-[#d8b482] hover:bg-[#fff8ec] dark:border-dark-700 dark:bg-dark-800 dark:text-gray-300'"
+                type="button"
+                @click="$emit('select-aspect-ratio', ratio)"
+              >
+                {{ ratio || t('imageWorkbench.form.unspecified') }}
+              </button>
+            </div>
 
-        <p v-if="dimensionErrorMessage" class="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">{{ dimensionErrorMessage }}</p>
-        <p v-else class="input-hint">{{ t('imageWorkbench.form.dimensionLimitsHint', { maxEdge: selectedModelMaxEdge, maxPixels: formatInteger(selectedModelMaxPixels) }) }}</p>
-        <p v-if="experimentalDimensions" class="mt-1 text-xs leading-5 text-amber-600 dark:text-amber-400">{{ t('imageWorkbench.form.experimentalHint') }}</p>
-      </div>
+            <div class="mt-3 grid grid-cols-2 gap-2">
+              <div>
+                <div class="flex items-center justify-between text-xs font-semibold text-[#5a4e3e] dark:text-gray-300">
+                  <label>{{ t('imageWorkbench.form.width') }}</label>
+                  <span class="font-bold text-[#c26328] dark:text-primary-400">{{ width }}px</span>
+                </div>
+                <input v-model.number="widthModel" class="mt-1.5 w-full accent-[#e5894b]" type="range" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
+                <input v-model.number="widthModel" class="input mt-1.5" type="number" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
+              </div>
+              <div>
+                <div class="flex items-center justify-between text-xs font-semibold text-[#5a4e3e] dark:text-gray-300">
+                  <label>{{ t('imageWorkbench.form.height') }}</label>
+                  <span class="font-bold text-[#c26328] dark:text-primary-400">{{ height }}px</span>
+                </div>
+                <input v-model.number="heightModel" class="mt-1.5 w-full accent-[#e5894b]" type="range" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
+                <input v-model.number="heightModel" class="input mt-1.5" type="number" min="16" :max="selectedModelMaxEdge" step="16" @change="$emit('normalize-dimensions')" />
+              </div>
+            </div>
+
+            <p v-if="dimensionErrorMessage" class="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">{{ dimensionErrorMessage }}</p>
+            <p v-else class="input-hint">{{ t('imageWorkbench.form.dimensionLimitsHint', { maxEdge: selectedModelMaxEdge, maxPixels: formatInteger(selectedModelMaxPixels) }) }}</p>
+            <p v-if="experimentalDimensions" class="mt-1 text-xs leading-5 text-amber-600 dark:text-amber-400">{{ t('imageWorkbench.form.experimentalHint') }}</p>
+          </div>
+
+        </fieldset>
+      </details>
 
       <div>
         <label class="input-label">{{ t('imageWorkbench.form.prompt') }}</label>
@@ -156,7 +172,7 @@ import { useI18n } from 'vue-i18n'
 import CraftIcon from '@/components/craft/CraftIcon.vue'
 import type { ImageWorkbenchCostEstimate, ImageWorkbenchModel, ImageWorkbenchQuality } from '@/api'
 import type { ApiKey } from '@/types'
-import type { ImageWorkbenchModelCapabilities } from '@/utils/imageWorkbenchModelCapabilities'
+import type { ImageChannel, ImageChannelOptions, ImageModelOptions } from '@/api'
 import { formatCost } from '../imageWorkbenchFormatters'
 
 const props = defineProps<{
@@ -165,7 +181,11 @@ const props = defineProps<{
   apiKeyId: number
   model: ImageWorkbenchModel
   quality: ImageWorkbenchQuality
-  models: ReadonlyArray<ImageWorkbenchModelCapabilities>
+  models: ReadonlyArray<ImageModelOptions>
+  loadingModels: boolean
+  channel: ImageChannel
+  channels: ImageChannelOptions[]
+  resolutions: string[]
   availableQualities: ReadonlyArray<ImageWorkbenchQuality>
   availableAspectRatios: ReadonlyArray<string>
   aspectRatio: string
@@ -200,6 +220,7 @@ const emit = defineEmits<{
   (e: 'clear-references'): void
   (e: 'update:apiKeyId', value: number): void
   (e: 'update:model', value: ImageWorkbenchModel): void
+  (e: 'update:channel', value: ImageChannel): void
   (e: 'update:quality', value: ImageWorkbenchQuality): void
   (e: 'update:width', value: number): void
   (e: 'update:height', value: number): void
@@ -207,6 +228,10 @@ const emit = defineEmits<{
   (e: 'update:referenceUrlInput', value: string): void
 }>()
 
+const currentTier = computed(() => {
+  const pixels = props.width * props.height
+  return pixels > 4_500_000 ? '4K' : pixels > 1_500_000 ? '2K' : '1K'
+})
 const sizePresets = [
   { label: '1K', size: '1024x1024' },
   { label: '2K', size: '2048x2048' },
@@ -223,6 +248,10 @@ const apiKeyIdModel = computed({
 const modelValue = computed({
   get: () => props.model,
   set: (value: ImageWorkbenchModel) => emit('update:model', value),
+})
+const selectedRoute = computed({
+  get: () => props.channel,
+  set: (value: ImageChannel) => emit('update:channel', value),
 })
 const qualityModel = computed({
   get: () => props.quality,

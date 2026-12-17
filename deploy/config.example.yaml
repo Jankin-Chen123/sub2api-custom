@@ -1365,6 +1365,12 @@ update:
 # image_only account, object storage, billing prices, and a local fake-upstream
 # or paid provider smoke test. Ordinary text traffic never uses image_only.
 dedicated_image:
+  # Cangyuan cost in station credits (1:1). Premium applies above $0.25/image.
+  markups:
+    web: 3.0
+    upscale: 2.4
+    native: 1.4
+    premium: 1.2
   enabled: false
   worker_enabled: false
   codex_bridge_enabled: false

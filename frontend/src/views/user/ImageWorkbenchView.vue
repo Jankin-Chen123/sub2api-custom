@@ -30,6 +30,10 @@
           :loading-keys="loadingKeys"
           :eligible-keys="eligibleKeys"
           :models="models"
+          :loading-models="loadingModels"
+          v-model:channel="form.channel"
+          :channels="channels"
+          :resolutions="selectedChannel?.resolutions || []"
           :available-qualities="availableQualities"
           :available-aspect-ratios="availableAspectRatios"
           :aspect-ratio="form.aspectRatio"
@@ -227,6 +231,7 @@ import type { ApiKey } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import {
+  IMAGE_DIMENSION_MAX_PIXELS,
   IMAGE_DIMENSION_MAX_EDGE,
   IMAGE_DIMENSION_MIN_EDGE,
   IMAGE_DIMENSION_MIN_PIXELS,
@@ -235,10 +240,8 @@ import {
   maxImageDimensionForPixelBudget,
   validateImageDimensions
 } from '@/utils/imageWorkbenchDimensions'
-import {
-  IMAGE_WORKBENCH_MODELS,
-  imageWorkbenchModelCapabilities
-} from '@/utils/imageWorkbenchModelCapabilities'
+import { resolveImageChannel } from '@/utils/imageWorkbenchModelCapabilities'
+import type { ImageChannel, ImageModelOptions } from '@/api'
 import {
   clampDimension as clampImageDimension,
   computeAspectRatioSize,
@@ -270,12 +273,14 @@ const announcementTrackStyle = computed(() => ({
   transform: `translateY(-${announcementIndex.value * 1.25}rem)`
 }))
 
-const models = IMAGE_WORKBENCH_MODELS
+const models = ref<ImageModelOptions[]>([])
+const loadingModels = ref(false)
 const EDITOR_REFERENCE_MAX_BYTES = 10 * 1024 * 1024
 
 const form = reactive({
   apiKeyId: 0,
-  model: 'gpt-image-2' as ImageWorkbenchModel,
+  model: '' as ImageWorkbenchModel,
+  channel: 'web' as ImageChannel,
   quality: 'medium' as ImageWorkbenchQuality,
   size: '1024x1024',
   aspectRatio: '',
@@ -345,15 +350,17 @@ watch(() => editor.open, (isOpen) => {
   if (isOpen && editor.hasMarks) redrawBrushStrokes()
 })
 
-const selectedModel = computed(() => imageWorkbenchModelCapabilities(form.model))
-const availableQualities = computed(() => selectedModel.value.qualities)
-const availableAspectRatios = computed(() => ['', ...selectedModel.value.aspectRatios])
+const channels = computed(() => models.value.find(entry => entry.model === form.model)?.channels || [])
+const selectedChannel = computed(() => resolveImageChannel(models.value, form.model, form.channel))
+const availableQualities = computed(() => selectedChannel.value?.qualities || [])
+const availableAspectRatios = computed(() => ['', ...(selectedChannel.value?.ratios || [])])
+const automatic = computed(() => form.channel === 'web')
 const imageCacheUserId = computed(() => Number(authStore.user?.id || 0))
 const eligibleKeys = computed(() => apiKeys.value.filter(key => key.status === 'active' && key.group?.platform === 'openai' && key.group.allow_image_generation))
 const currentJob = computed(() => jobs.value.find(job => job.id === selectedJobId.value) || null)
 const previewingJob = computed(() => jobs.value.find(job => job.id === previewingJobId.value) || null)
-const headerModel = computed(() => selectedModel.value.value.replace(/-\d+k$/i, ''))
-const headerCanvasSize = computed(() => `${form.width} × ${form.height}`)
+const headerModel = computed(() => form.model || '—')
+const headerCanvasSize = computed(() => automatic.value ? t('imageWorkbench.form.auto') : `${form.width} × ${form.height}`)
 const pendingJobs = computed(() => jobs.value.filter(job => job.status === 'queued' || job.status === 'in_progress'))
 const queueSummary = computed(() => t('imageWorkbench.header.queueValue', { count: pendingJobs.value.length }))
 const interfaceConnected = computed(() => form.apiKeyId > 0 && eligibleKeys.value.some(key => key.id === form.apiKeyId))
@@ -376,7 +383,7 @@ const activeCanvasStatus = computed(() => !blankCanvasOpen.value && currentJob.v
 const completedJobs = computed(() => jobs.value.filter(job => job.status === 'completed'))
 const referenceUrlList = computed(() => form.referenceUrls.split(/\r?\n/).map(value => value.trim()).filter(Boolean))
 const referenceCount = computed(() => referenceUrlList.value.length + referenceDataURLs.value.length)
-const selectedModelMaxPixels = computed(() => selectedModel.value.maxPixels)
+const selectedModelMaxPixels = computed(() => IMAGE_DIMENSION_MAX_PIXELS)
 const selectedModelMaxEdge = computed(() => maxImageDimensionForPixelBudget(selectedModelMaxPixels.value))
 const {
   restoreDraft,
@@ -442,13 +449,63 @@ const dimensionErrorMessage = computed(() => {
   })
 })
 const experimentalDimensions = computed(() => dimensionValidation.value.code === null && isExperimentalImageDimensions(form.width, form.height))
-const canSubmit = computed(() => form.apiKeyId > 0 && form.prompt.trim().length > 0 && eligibleKeys.value.some(key => key.id === form.apiKeyId) && dimensionValidation.value.code === null)
+const canSubmit = computed(() => !!costEstimate.value && !!selectedChannel.value && interfaceConnected.value &&
+  !!form.prompt.trim() && (!referenceCount.value || selectedChannel.value.references) &&
+  (automatic.value || dimensionValidation.value.code === null))
 const editorStageStyle = computed(() => ({ aspectRatio: editor.width + ' / ' + editor.height }))
 
 watch([() => form.width, () => form.height], () => {
   form.size = clampDimension(Number(form.width)) + 'x' + clampDimension(Number(form.height))
 })
-watch([() => form.apiKeyId, () => form.model, () => form.size, () => interfaceConnected.value], () => { void loadCostEstimate() }, { immediate: true })
+watch([() => form.apiKeyId, interfaceConnected], async ([key, connected], previous, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  models.value = []
+  loadingModels.value = connected
+  if (!connected) return
+  if (previous?.[1] && previous[0] !== key) form.channel = 'web'
+  try {
+    const options = await imageWorkbenchAPI.listModels(key)
+    if (!active) return
+    models.value = options
+    if (!options.some(entry => entry.model === form.model)) form.model = options[0]?.model || ''
+  } catch (error) {
+    if (active) appStore.showError(extractErrorMessage(error, t('imageWorkbench.form.noModels')))
+  } finally {
+    if (active) loadingModels.value = false
+  }
+}, { immediate: true })
+
+watch(channels, options => {
+  if (options.length && !options.some(item => item.channel === form.channel)) form.channel = 'web'
+})
+watch(selectedChannel, channel => {
+  if (!channel || channel.channel === 'web') return
+  if (!channel.qualities?.some(q => q === form.quality)) form.quality = channel.qualities?.[0] || 'medium'
+  if (!channel.ratios?.includes(form.aspectRatio)) form.aspectRatio = ''
+})
+
+const quoteRefresh = ref(0)
+const quoteRequest = computed(() => ({
+  api_key_id: form.apiKeyId, model: form.model, channel: form.channel,
+  ...(automatic.value ? {} : { size: form.size, quality: form.quality })
+}))
+watch([quoteRequest, selectedChannel, interfaceConnected, quoteRefresh], async ([params, channel, connected], _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  costEstimate.value = null
+  loadingEstimate.value = false
+  if (!connected || !channel || (!automatic.value && dimensionValidation.value.code)) return
+  loadingEstimate.value = true
+  try {
+    const estimate = await imageWorkbenchAPI.estimateCost(params)
+    if (active) costEstimate.value = estimate
+  } catch {
+    if (active) costEstimate.value = null
+  } finally {
+    if (active) loadingEstimate.value = false
+  }
+}, { immediate: true })
 
 async function loadKeys() {
   loadingKeys.value = true
@@ -463,25 +520,7 @@ async function loadKeys() {
   }
 }
 
-async function loadCostEstimate() {
-  const apiKeyId = form.apiKeyId
-  const model = form.model
-  const size = form.size
-  if (apiKeyId <= 0 || !eligibleKeys.value.some(key => key.id === apiKeyId)) {
-    costEstimate.value = null
-    loadingEstimate.value = false
-    return
-  }
-  loadingEstimate.value = true
-  try {
-    const estimate = await imageWorkbenchAPI.estimateCost({ api_key_id: apiKeyId, model, size })
-    if (form.apiKeyId === apiKeyId && form.model === model && form.size === size) costEstimate.value = estimate
-  } catch {
-    if (form.apiKeyId === apiKeyId && form.model === model && form.size === size) costEstimate.value = null
-  } finally {
-    if (form.apiKeyId === apiKeyId && form.model === model && form.size === size) loadingEstimate.value = false
-  }
-}
+
 
 async function restoreCachedLibrary() {
   const restored = await restoreCachedPreviewLibrary()
@@ -516,7 +555,7 @@ async function loadJobs() {
 
 async function submitJob() {
   normalizeDimensionValues(false)
-  if (dimensionValidation.value.code) {
+  if (!automatic.value && dimensionValidation.value.code) {
     appStore.showError(dimensionErrorMessage.value)
     return
   }
@@ -528,13 +567,10 @@ async function submitJob() {
     const images = [...urls, ...referenceDataURLs.value]
     const operation = images.length > 0 ? 'edit' : 'generation'
     const job = await imageWorkbenchAPI.createJob({
-      api_key_id: form.apiKeyId,
+      ...quoteRequest.value,
+      expected_cost: costEstimate.value?.estimated_cost,
       operation,
-      model: form.model,
       prompt: form.prompt.trim(),
-      size: form.size || selectedModel.value.defaultSize,
-      aspect_ratio: undefined,
-      quality: form.quality,
       images: images.length ? images : undefined
     })
     jobs.value = [job, ...jobs.value.filter(item => item.id !== job.id)]
@@ -548,6 +584,7 @@ async function submitJob() {
     clearDraft()
     appStore.showSuccess(t('imageWorkbench.messages.submitted'))
   } catch (error: unknown) {
+    quoteRefresh.value++
     appStore.showError(extractErrorMessage(error, t('imageWorkbench.errors.submit')))
   } finally {
     submitting.value = false
@@ -581,12 +618,12 @@ function normalizeDimensions() {
 
 function resetForm() {
   form.apiKeyId = eligibleKeys.value[0]?.id || 0
-  form.model = 'gpt-image-2'
-  const defaultModel = imageWorkbenchModelCapabilities(form.model)
-  form.quality = defaultModel.defaultQuality
-  form.size = defaultModel.defaultSize
+  form.model = models.value[0]?.model || ''
+  form.channel = 'web'
+  form.quality = 'medium'
+  form.size = '1024x1024'
   form.aspectRatio = ''
-  const [defaultWidth, defaultHeight] = parseSize(defaultModel.defaultSize)
+  const [defaultWidth, defaultHeight] = parseSize(form.size)
   form.width = defaultWidth
   form.height = defaultHeight
   form.prompt = ''
@@ -600,14 +637,19 @@ function selectSize(size: string) {
   const [width, height] = parseSize(size)
   form.width = width
   form.height = height
-  form.aspectRatio = ''
-  updateFormSize()
+  if (form.aspectRatio) selectAspectRatio(form.aspectRatio)
+  else updateFormSize()
 }
 
 function selectAspectRatio(value: string) {
   form.aspectRatio = value
   if (!value) return
-  const resolved = computeAspectRatioSize(Number(form.width), value, selectedModelMaxEdge.value, selectedModelMaxPixels.value)
+  // Preserve the selected pixel tier when switching from landscape to portrait.
+  const pixels = form.width * form.height
+  const budget = pixels > 4_500_000 ? 8_294_400 : pixels > 1_500_000 ? 4_194_304 : 1_048_576
+  const [w, h] = value.split(':').map(Number)
+  const targetWidth = Math.min(Math.sqrt(budget * w / h), selectedModelMaxEdge.value * Math.min(1, w / h))
+  const resolved = computeAspectRatioSize(targetWidth, value, selectedModelMaxEdge.value, selectedModelMaxPixels.value)
   if (!resolved) return
   form.width = resolved[0]
   form.height = resolved[1]
@@ -750,6 +792,10 @@ function setCurrentAsReference() {
 
 async function submitEditFromEditor() {
   if (!editor.job || !editor.originalDataURL || !editor.prompt.trim() || !editor.hasMarks || editingSubmitting.value) return
+  if (!selectedChannel.value?.mask || !selectedChannel.value.references || !costEstimate.value) {
+    appStore.showError(t('imageWorkbench.form.maskUnavailable'))
+    return
+  }
   const maskCanvas = editorMaskCanvasRef.value
   if (!maskCanvas) return
   editingSubmitting.value = true
@@ -760,12 +806,10 @@ async function submitEditFromEditor() {
       return
     }
     const job = await imageWorkbenchAPI.createJob({
-      api_key_id: form.apiKeyId,
+      ...quoteRequest.value,
+      expected_cost: costEstimate.value.estimated_cost,
       operation: 'edit',
-      model: editor.job.model,
       prompt: editor.prompt.trim(),
-      size: editor.job.actual_size || editor.job.requested_size || undefined,
-      quality: form.quality,
       images: [editor.originalDataURL],
       mask
     })
@@ -775,6 +819,7 @@ async function submitEditFromEditor() {
     closeEditor()
     appStore.showSuccess(t('imageWorkbench.editor.submitted'))
   } catch (error: unknown) {
+    quoteRefresh.value++
     appStore.showError(extractErrorMessage(error, t('imageWorkbench.errors.submit')))
   } finally {
     editingSubmitting.value = false

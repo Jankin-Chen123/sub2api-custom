@@ -153,7 +153,8 @@ func (s *ImageGenerationOrchestrator) Create(ctx context.Context, params CreateD
 		return nil, false, err
 	}
 	payloadRef := ImageGenerationPayloadRef(jobID)
-	payload := &ImageGenerationPayload{Request: params.Request}
+	payload := &ImageGenerationPayload{Request: params.Request, TierQuotes: params.Request.TierQuotes}
+	payload.Request.TierQuotes = nil
 	if err := s.payloads.Save(ctx, payloadRef, payload, s.ttl); err != nil {
 		return nil, false, err
 	}
@@ -255,6 +256,7 @@ func imageAssetDataURL(contentType string, data []byte) string {
 }
 
 func hashDedicatedImageJobRequest(operation, publicModel string, request CangyuanImageRequest) (string, error) {
+	request.SourceID = "" // Source IDs rotate independently from the user-selected channel.
 	raw, err := json.Marshal(struct {
 		Operation   string               `json:"operation"`
 		PublicModel string               `json:"public_model"`

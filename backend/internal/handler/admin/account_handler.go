@@ -3171,7 +3171,11 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 		return
 	}
 
-	catalog, err := h.accountTestService.SyncUpstreamModelCatalog(c.Request.Context(), account)
+	syncCatalog := h.accountTestService.SyncUpstreamModelCatalog
+	if account.IsImageOnly() {
+		syncCatalog = h.accountTestService.SyncCangyuanModels
+	}
+	catalog, err := syncCatalog(c.Request.Context(), account)
 	if err != nil {
 		var syncErr *service.UpstreamModelSyncError
 		if errors.As(err, &syncErr) {
@@ -3239,6 +3243,7 @@ func (h *AccountHandler) VerifyUpstreamModelCatalog(c *gin.Context) {
 // POST /api/v1/admin/accounts/models/sync-upstream-preview
 func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 	var req struct {
+		ImageOnly    bool              `json:"image_only"`
 		Platform     string            `json:"platform" binding:"required"`
 		Type         string            `json:"type" binding:"required"`
 		BaseURL      string            `json:"base_url"`
@@ -3269,7 +3274,11 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 		return
 	}
 
-	catalog, err := h.accountTestService.SyncUpstreamModelCatalog(c.Request.Context(), tempAccount)
+	syncCatalog := h.accountTestService.SyncUpstreamModelCatalog
+	if req.ImageOnly {
+		syncCatalog = h.accountTestService.SyncCangyuanModels
+	}
+	catalog, err := syncCatalog(c.Request.Context(), tempAccount)
 	if err != nil {
 		var syncErr *service.UpstreamModelSyncError
 		if errors.As(err, &syncErr) {

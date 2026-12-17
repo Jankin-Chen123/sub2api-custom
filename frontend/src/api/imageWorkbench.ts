@@ -1,21 +1,31 @@
 import { apiClient } from './client'
 
-export type ImageWorkbenchModel =
-  | 'gpt-image-2'
-  | 'gpt-image-2.5-flare'
-  | 'gpt-image-2.5-sunburst'
-  | 'gpt-image-2.6-flare'
-  | 'gpt-image-2.6-sunburst'
-  // Historical jobs and cached drafts can still have fixed-tier model IDs.
-  | 'gpt-image-2-1k'
-  | 'gpt-image-2-2k'
-  | 'gpt-image-2-4k'
-  | 'gpt-image-2.5-flare-1k'
-  | 'gpt-image-2.5-flare-2k'
-  | 'gpt-image-2.5-flare-4k'
-  | 'gpt-image-2.5-sunburst-1k'
-  | 'gpt-image-2.5-sunburst-2k'
-  | 'gpt-image-2.5-sunburst-4k'
+export type ImageWorkbenchModel = string
+export type ImageChannel = 'web' | 'upscale' | 'native'
+export interface ImageChannelOptions {
+  channel: ImageChannel
+  qualities: Exclude<ImageWorkbenchQuality, 'auto'>[] | null
+  ratios: string[] | null
+  resolutions: string[] | null
+  references: boolean
+  mask: boolean
+}
+export interface ImageModelOptions {
+  model: string
+  channels: ImageChannelOptions[]
+}
+export interface ImageQuoteRequest {
+  api_key_id: number
+  model: string
+  channel?: ImageChannel
+  size?: string
+  quality?: ImageWorkbenchQuality
+}
+
+export async function listModels(apiKeyId: number): Promise<ImageModelOptions[]> {
+  const { data } = await apiClient.get<{ models: ImageModelOptions[] }>('/user/image-workbench/models', { params: { api_key_id: apiKeyId } })
+  return data.models
+}
 export type ImageWorkbenchQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ImageWorkbenchStatus = 'queued' | 'in_progress' | 'completed' | 'failed' | 'submission_unknown'
 
@@ -36,14 +46,11 @@ export interface ImageWorkbenchJob {
   error?: { code: string; message: string }
 }
 
-export interface CreateImageWorkbenchJobRequest {
-  api_key_id: number
+export interface CreateImageWorkbenchJobRequest extends ImageQuoteRequest {
+  expected_cost?: number
   operation: 'generation' | 'edit'
-  model: ImageWorkbenchModel
   prompt: string
-  size?: string
   aspect_ratio?: string
-  quality?: ImageWorkbenchQuality
   response_format?: 'url' | 'b64_json'
   images?: string[]
   mask?: string
@@ -52,8 +59,7 @@ export interface CreateImageWorkbenchJobRequest {
 export interface ImageWorkbenchCostEstimate {
   model: ImageWorkbenchModel
   size_tier: '1K' | '2K' | '4K'
-  base_cost: number
-  rate_multiplier: number
+  channel: ImageChannel
   estimated_cost: number
 }
 
@@ -70,7 +76,7 @@ export async function createJob(payload: CreateImageWorkbenchJobRequest, idempot
   return data
 }
 
-export async function estimateCost(payload: { api_key_id: number; model: ImageWorkbenchModel; size?: string }): Promise<ImageWorkbenchCostEstimate> {
+export async function estimateCost(payload: ImageQuoteRequest): Promise<ImageWorkbenchCostEstimate> {
   const { data } = await apiClient.post<ImageWorkbenchCostEstimate>('/user/image-workbench/estimate', payload)
   return data
 }
@@ -103,4 +109,4 @@ export async function deleteJob(id: string): Promise<void> {
   await apiClient.delete(`/user/image-workbench/jobs/${encodeURIComponent(id)}`)
 }
 
-export const imageWorkbenchAPI = { createJob, estimateCost, listJobs, getJob, getContent, renameJob, deleteJob }
+export const imageWorkbenchAPI = { listModels, createJob, estimateCost, listJobs, getJob, getContent, renameJob, deleteJob }

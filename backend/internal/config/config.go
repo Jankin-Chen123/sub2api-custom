@@ -357,25 +357,33 @@ type BatchImageConfig struct {
 	VertexGCSBaseURL             string `mapstructure:"vertex_gcs_base_url"`
 }
 
+type CangyuanMarkups struct {
+	Web     float64 `mapstructure:"web"`
+	Upscale float64 `mapstructure:"upscale"`
+	Native  float64 `mapstructure:"native"`
+	Premium float64 `mapstructure:"premium"`
+}
+
 // DedicatedImageConfig controls the durable Cangyuan-only execution path.
 // Every switch defaults to false so upgrading cannot route existing text or
 // image traffic to a newly classified account without an explicit rollout.
 type DedicatedImageConfig struct {
-	Enabled                 bool   `mapstructure:"enabled"`
-	WorkerEnabled           bool   `mapstructure:"worker_enabled"`
-	CodexBridgeEnabled      bool   `mapstructure:"codex_bridge_enabled"`
-	FallbackToGeneral       bool   `mapstructure:"fallback_to_general"`
-	LeaseDurationSeconds    int    `mapstructure:"lease_duration_seconds"`
-	PollIntervalSeconds     int    `mapstructure:"poll_interval_seconds"`
-	RetryDelaySeconds       int    `mapstructure:"retry_delay_seconds"`
-	IdleDelayMilliseconds   int    `mapstructure:"idle_delay_milliseconds"`
-	RecoveryIntervalSeconds int    `mapstructure:"recovery_interval_seconds"`
-	SyncWaitTimeoutSeconds  int    `mapstructure:"sync_wait_timeout_seconds"`
-	PayloadTTLHours         int    `mapstructure:"payload_ttl_hours"`
-	MaxSubmitAttempts       int    `mapstructure:"max_submit_attempts"`
-	RecoveryLimit           int    `mapstructure:"recovery_limit"`
-	ResultPrefix            string `mapstructure:"result_prefix"`
-	MaxOutputBytes          int64  `mapstructure:"max_output_bytes"`
+	Markups                 CangyuanMarkups `mapstructure:"markups"`
+	Enabled                 bool            `mapstructure:"enabled"`
+	WorkerEnabled           bool            `mapstructure:"worker_enabled"`
+	CodexBridgeEnabled      bool            `mapstructure:"codex_bridge_enabled"`
+	FallbackToGeneral       bool            `mapstructure:"fallback_to_general"`
+	LeaseDurationSeconds    int             `mapstructure:"lease_duration_seconds"`
+	PollIntervalSeconds     int             `mapstructure:"poll_interval_seconds"`
+	RetryDelaySeconds       int             `mapstructure:"retry_delay_seconds"`
+	IdleDelayMilliseconds   int             `mapstructure:"idle_delay_milliseconds"`
+	RecoveryIntervalSeconds int             `mapstructure:"recovery_interval_seconds"`
+	SyncWaitTimeoutSeconds  int             `mapstructure:"sync_wait_timeout_seconds"`
+	PayloadTTLHours         int             `mapstructure:"payload_ttl_hours"`
+	MaxSubmitAttempts       int             `mapstructure:"max_submit_attempts"`
+	RecoveryLimit           int             `mapstructure:"recovery_limit"`
+	ResultPrefix            string          `mapstructure:"result_prefix"`
+	MaxOutputBytes          int64           `mapstructure:"max_output_bytes"`
 	// TerminalRetentionHours controls how long completed/failed image jobs
 	// remain queryable for audit and user history. A value of zero disables
 	// automatic terminal-job deletion.
@@ -2506,6 +2514,10 @@ func setDefaults() {
 
 	// Durable dedicated Cangyuan image routing. Keep both routing and worker
 	// disabled until schema, object storage, and a test group are ready.
+	viper.SetDefault("dedicated_image.markups.web", 3.0)
+	viper.SetDefault("dedicated_image.markups.upscale", 2.4)
+	viper.SetDefault("dedicated_image.markups.native", 1.4)
+	viper.SetDefault("dedicated_image.markups.premium", 1.2)
 	viper.SetDefault("dedicated_image.enabled", false)
 	viper.SetDefault("dedicated_image.worker_enabled", false)
 	viper.SetDefault("dedicated_image.codex_bridge_enabled", false)
@@ -3588,6 +3600,12 @@ func (c *Config) Validate() error {
 	}
 	if c.Idempotency.DefaultTTLSeconds <= 0 {
 		return fmt.Errorf("idempotency.default_ttl_seconds must be positive")
+	}
+	p := c.DedicatedImage.Markups
+	for name, value := range map[string]float64{"web": p.Web, "upscale": p.Upscale, "native": p.Native, "premium": p.Premium} {
+		if value != 0 && (value < 1 || math.IsNaN(value) || math.IsInf(value, 0)) {
+			return fmt.Errorf("dedicated_image.markups.%s must be at least 1", name)
+		}
 	}
 	if c.DedicatedImage.TerminalRetentionHours < 0 {
 		return fmt.Errorf("dedicated_image.terminal_retention_hours must be non-negative")

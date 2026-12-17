@@ -7,6 +7,7 @@ const DRAFT_FALLBACK_MAX_CHARS = 1_500_000
 
 export type ImageWorkbenchDraftForm = {
   apiKeyId: number
+  channel?: string
   model: string
   quality: string
   size: string

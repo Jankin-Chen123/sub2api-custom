@@ -121,11 +121,11 @@ func validateCangyuanImageOnlyCredentials(credentials map[string]any) error {
 		)
 	}
 
-	rawMapping, ok := credentials["model_mapping"]
-	if !ok || rawMapping == nil {
-		return nil
-	}
+	rawMapping := credentials["model_mapping"]
 	mapping := normalizedStringMap(rawMapping)
+	if len(mapping) == 0 {
+		return infraerrors.BadRequest("IMAGE_ONLY_MODEL_MAPPING_INVALID", "sync and select at least one Cangyuan image model")
+	}
 	var count int
 	switch values := rawMapping.(type) {
 	case map[string]any:
@@ -139,14 +139,7 @@ func validateCangyuanImageOnlyCredentials(credentials map[string]any) error {
 		return infraerrors.BadRequest("IMAGE_ONLY_MODEL_MAPPING_INVALID", "image_only model_mapping must contain non-empty model names")
 	}
 	for publicModel, upstreamModel := range mapping {
-		// The dashboard may include this family name alongside the two
-		// concrete variants. Preserve an identity whitelist entry, but never
-		// send it upstream as an inferred variant.
-		if publicModel == "gpt-image-2.5" && upstreamModel == publicModel {
-			continue
-		}
-		upstreamModel = strings.TrimSpace(upstreamModel)
-		if !IsCangyuanImageModel(upstreamModel) {
+		if publicModel != upstreamModel || !isCangyuanBaseModel(publicModel) {
 			return infraerrors.BadRequest(
 				"IMAGE_ONLY_MODEL_MAPPING_INVALID",
 				"image_only model_mapping targets must be supported Cangyuan GPT Image models",

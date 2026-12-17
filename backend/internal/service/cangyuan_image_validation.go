@@ -18,15 +18,9 @@ import (
 )
 
 const (
-	CangyuanImageModel1K           = "gpt-image-2-1k"
-	CangyuanImageModel2K           = "gpt-image-2-2k"
-	CangyuanImageModel4K           = "gpt-image-2-4k"
-	CangyuanImage25FlareModel1K    = "gpt-image-2.5-flare-1k"
-	CangyuanImage25FlareModel2K    = "gpt-image-2.5-flare-2k"
-	CangyuanImage25FlareModel4K    = "gpt-image-2.5-flare-4k"
-	CangyuanImage25SunburstModel1K = "gpt-image-2.5-sunburst-1k"
-	CangyuanImage25SunburstModel2K = "gpt-image-2.5-sunburst-2k"
-	CangyuanImage25SunburstModel4K = "gpt-image-2.5-sunburst-4k"
+	CangyuanImageModel1K = "gpt-image-2-1k"
+	CangyuanImageModel2K = "gpt-image-2-2k"
+	CangyuanImageModel4K = "gpt-image-2-4k"
 
 	cangyuanMinPixels              int64 = 655360
 	cangyuanMaxEdge                      = 3840
@@ -47,18 +41,7 @@ type cangyuanImageModelCapabilities struct {
 
 var (
 	cangyuanFixedImageQualities = stringSet("low", "medium", "high", "xhigh", "max")
-	cangyuanFixedImageRatios    = stringSet("1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9", "9:21", "5:4", "4:5", "7:6", "1:3", "3:1")
-	cangyuanImageModels         = map[string]cangyuanImageModelCapabilities{
-		CangyuanImageModel1K:           fixedCangyuanImageCapabilities("1K", 1048576),
-		CangyuanImageModel2K:           fixedCangyuanImageCapabilities("2K", 4194304),
-		CangyuanImageModel4K:           fixedCangyuanImageCapabilities("4K", 8294400),
-		CangyuanImage25FlareModel1K:    fixedCangyuanImageCapabilities("1K", 1048576),
-		CangyuanImage25FlareModel2K:    fixedCangyuanImageCapabilities("2K", 4194304),
-		CangyuanImage25FlareModel4K:    fixedCangyuanImageCapabilities("4K", 8294400),
-		CangyuanImage25SunburstModel1K: fixedCangyuanImageCapabilities("1K", 1048576),
-		CangyuanImage25SunburstModel2K: fixedCangyuanImageCapabilities("2K", 4194304),
-		CangyuanImage25SunburstModel4K: fixedCangyuanImageCapabilities("4K", 8294400),
-	}
+	cangyuanFixedImageRatios    = stringSet("2:1", "1:2", "1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9", "9:21", "5:4", "4:5", "7:6", "1:3", "3:1")
 )
 
 const (
@@ -67,9 +50,12 @@ const (
 )
 
 type CangyuanImageRequest struct {
-	Model  string `json:"model"`
-	Prompt string `json:"prompt"`
-	Size   string `json:"size,omitempty"`
+	TierQuotes map[string]DedicatedImageCostEstimate `json:"-"`
+	Channel    string                                `json:"channel,omitempty"`
+	SourceID   string                                `json:"source_id,omitempty"`
+	Model      string                                `json:"model"`
+	Prompt     string                                `json:"prompt"`
+	Size       string                                `json:"size,omitempty"`
 	// AspectRatio, ImageSize, and OutputResolution are compatibility-only
 	// inputs accepted from older Sub2API callers. Cangyuan's documented Images
 	// API exposes geometry through size; canonicalization folds the ratio into
@@ -214,11 +200,22 @@ func cangyuanImageTier(model string) (string, int64, bool) {
 
 func cangyuanImageCapabilities(model string) (cangyuanImageModelCapabilities, bool) {
 	model = strings.TrimSpace(model)
-	if _, ok := cangyuanNativeRoutes[model]; ok {
+	if isCangyuanBaseModel(model) {
 		return fixedCangyuanImageCapabilities("", 8294400), true
 	}
-	capabilities, ok := cangyuanImageModels[model]
-	return capabilities, ok
+	// Decode historical client suffixes without maintaining a model registry.
+	suffix := cyLegacySuffix.FindString(model)
+	if suffix != "" && isCangyuanBaseModel(strings.TrimSuffix(model, suffix)) {
+		switch suffix {
+		case "-1k":
+			return fixedCangyuanImageCapabilities("1K", 1048576), true
+		case "-2k":
+			return fixedCangyuanImageCapabilities("2K", 4194304), true
+		case "-4k":
+			return fixedCangyuanImageCapabilities("4K", 8294400), true
+		}
+	}
+	return cangyuanImageModelCapabilities{}, false
 }
 
 func fixedCangyuanImageCapabilities(tier string, maxPixels int64) cangyuanImageModelCapabilities {

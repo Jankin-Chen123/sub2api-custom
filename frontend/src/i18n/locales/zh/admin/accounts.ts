@@ -89,7 +89,10 @@ export default {
         general: '普通账号',
         imageOnly: '生图专用账号（沧元）',
         generalHint: '用于聊天、代码、工具调用和普通兼容请求。',
-        imageOnlyHint: '只参与图片执行，不会接收聊天或 Responses 对话请求。填入沧元 API Key 即可。模型限制可选，指定尺寸或画质时会走第三方原生线路，费用可能不同。'
+        sync: '拉取上游模型',
+        required: '请拉取上游模型并至少选择一个。重新拉取会替换当前选择。',
+        syncFailed: '拉取失败，请检查沧元地址、密钥和上游价格目录。',
+        imageOnlyHint: '仅执行生图任务。填入沧元密钥后手动拉取并选择基础模型。新模型需重新拉取后保存。'
       },
       // Filter options
       allPlatforms: '全部平台',

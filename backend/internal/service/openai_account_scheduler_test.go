@@ -913,18 +913,17 @@ func TestOpenAIGatewayService_AccountPurposeIsolation(t *testing.T) {
 		require.Equal(t, imageOnly.ID, selection.Account.ID)
 	})
 
-	t.Run("base model schedules without a mapping", func(t *testing.T) {
+	t.Run("base model requires manual sync", func(t *testing.T) {
 		base := imageOnly
 		base.Credentials = map[string]any{"base_url": "https://ai.cangyuansuanli.cn/v1", "api_key": "test-key"}
 		selection, _, err := newSvc([]Account{general, base}).SelectAccountWithSchedulerForDedicatedImages(ctx, &groupID, "", "gpt-image-2.6-sunburst", nil, OpenAIImagesCapabilityNative, false)
-		require.NoError(t, err)
-		require.NotNil(t, selection)
-		require.Equal(t, base.ID, selection.Account.ID)
+		require.Error(t, err)
+		require.Nil(t, selection)
 	})
 	t.Run("worker routes explicit pixels to an account that accepts 4K", func(t *testing.T) {
 		small, large := imageOnly, imageOnly
-		small.Credentials = nil
-		large.Credentials = nil
+		small.Credentials = validCangyuanCredentials()
+		large.Credentials = validCangyuanCredentials()
 		small.Extra = map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly, AccountExtraOpenAIImageSizeTiers: []string{"1K"}}
 		large.Extra = map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly, AccountExtraOpenAIImageSizeTiers: []string{"4K"}}
 		large.ID = 37103

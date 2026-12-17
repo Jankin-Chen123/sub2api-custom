@@ -4,7 +4,7 @@ import {
   IMAGE_DIMENSION_MIN_PIXELS,
   IMAGE_DIMENSION_STEP,
 } from '@/utils/imageWorkbenchDimensions'
-import { isImageWorkbenchQualityAllowed } from '@/utils/imageWorkbenchModelCapabilities'
+import { isImageWorkbenchQuality } from '@/utils/imageWorkbenchModelCapabilities'
 
 export function parseSize(value: string): [number, number] {
   const match = value.trim().match(/^(\d+)x(\d+)$/i)
@@ -62,7 +62,7 @@ export function jobResolution(job: Pick<ImageWorkbenchJob, 'model'> & Partial<Pi
 }
 
 export function jobQualityOption(job: Pick<ImageWorkbenchJob, 'model' | 'quality'>): string {
-  return job.quality && isImageWorkbenchQualityAllowed(job.model, job.quality)
+  return job.quality && isImageWorkbenchQuality(job.quality)
     ? job.quality
     : 'auto'
 }

@@ -1760,8 +1760,13 @@
         <div class="border-t border-gray-200 pt-4 dark:border-dark-600">
           <label class="input-label">{{ t('admin.accounts.modelRestriction') }}</label>
 
+          <CangyuanModelSync
+            v-if="accountPurpose === 'image_only'"
+            v-model="allowedModels"
+            :api-key="apiKeyValue" :base-url="apiKeyBaseUrl"
+          />
           <div
-            v-if="isOpenAIModelRestrictionDisabled"
+            v-else-if="isOpenAIModelRestrictionDisabled"
             class="mb-3 rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20"
           >
             <p class="text-xs text-amber-700 dark:text-amber-400">
@@ -1830,7 +1835,6 @@
                 v-model="allowedModels"
                 :model-mappings="modelMappings"
                 :platform="form.platform"
-                :image-only="accountPurpose === 'image_only'"
                 :sync-credentials="syncPreviewCredentials"
                 @upstream-synced="upstreamModelsPreviewed = true"
               />
@@ -4371,6 +4375,7 @@
 </template>
 
 <script setup lang="ts">
+import CangyuanModelSync from './CangyuanModelSync.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -5949,7 +5954,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
       Object.values(modelMapping).some((target) =>
         typeof target === 'string' && target.trim() !== '' && !target.includes('*')
       )
-    if (upstreamModelsPreviewed.value || hasConcreteMappedTarget) {
+    if (accountPurpose.value !== 'image_only' && (upstreamModelsPreviewed.value || hasConcreteMappedTarget)) {
       try {
         const result = await adminAPI.accounts.syncUpstreamModels(account.id)
         const warnings = result.warnings ?? []
@@ -6517,6 +6522,10 @@ const handleSubmit = async () => {
     return
   }
 
+  if (accountPurpose.value === 'image_only' && !allowedModels.value.length) {
+    appStore.showError(t('admin.accounts.accountPurpose.required'))
+    return
+  }
   // Determine default base URL based on platform
   const defaultBaseUrl =
     form.platform === 'openai'

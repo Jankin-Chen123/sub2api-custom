@@ -2,12 +2,8 @@ import { nextTick, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import type { ImageWorkbenchModel, ImageWorkbenchQuality } from '@/api'
 import { validateImageDimensions } from '@/utils/imageWorkbenchDimensions'
-import {
-  IMAGE_WORKBENCH_MODELS,
-  imageWorkbenchModelCapabilities,
-  isImageWorkbenchAspectRatioAllowed,
-  isImageWorkbenchQualityAllowed,
-} from '@/utils/imageWorkbenchModelCapabilities'
+import { isImageWorkbenchQuality } from '@/utils/imageWorkbenchModelCapabilities'
+import type { ImageChannel } from '@/api'
 import type { ImageWorkbenchDraft, ImageWorkbenchDraftReference } from '@/utils/imageWorkbenchDraft'
 import {
   clearImageWorkbenchDraft,
@@ -18,6 +14,7 @@ import { clampDimension, parseSize } from './imageWorkbenchFormatters'
 
 export interface ImageWorkbenchFormState {
   apiKeyId: number
+  channel?: ImageChannel
   model: ImageWorkbenchModel
   quality: ImageWorkbenchQuality
   size: string
@@ -75,6 +72,7 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
       form: {
         apiKeyId: Number(form.apiKeyId) || 0,
         model: form.model,
+        channel: form.channel,
         quality: form.quality,
         size: form.size,
         aspectRatio: form.aspectRatio,
@@ -109,20 +107,16 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
         const savedForm = draft.form || ({} as ImageWorkbenchDraft['form'])
         form.apiKeyId = Number(savedForm.apiKeyId) || 0
         const baseModel = String(savedForm.model ?? '').replace(/-[124]k$/i, '')
-        form.model = IMAGE_WORKBENCH_MODELS.find(model => model.value === baseModel)?.value ?? 'gpt-image-2'
-        const modelCapabilities = imageWorkbenchModelCapabilities(form.model)
-        form.quality = isImageWorkbenchQualityAllowed(form.model, savedForm.quality)
-          ? savedForm.quality
-          : modelCapabilities.defaultQuality
-        form.aspectRatio = isImageWorkbenchAspectRatioAllowed(form.model, savedForm.aspectRatio)
-          ? savedForm.aspectRatio
-          : ''
+        form.model = baseModel
+        form.channel = savedForm.channel === 'native' || savedForm.channel === 'upscale' ? savedForm.channel : 'web'
+        form.quality = isImageWorkbenchQuality(savedForm.quality) ? savedForm.quality : 'medium'
+        form.aspectRatio = savedForm.aspectRatio || ''
         await nextTick()
         const maxEdge = selectedModelMaxEdge.value
         form.width = clampDimension(Number(savedForm.width) || 1024, maxEdge)
         form.height = clampDimension(Number(savedForm.height) || 1024, maxEdge)
         if (validateImageDimensions(form.width, form.height, selectedModelMaxPixels.value).code) {
-          const [defaultWidth, defaultHeight] = parseSize(modelCapabilities.defaultSize)
+          const [defaultWidth, defaultHeight] = parseSize('1024x1024')
           form.width = defaultWidth
           form.height = defaultHeight
           form.aspectRatio = ''

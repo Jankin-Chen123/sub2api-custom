@@ -445,7 +445,24 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	defer runtime.Stop()
 	h := NewDedicatedImageHandler(orchestrator, repo, nil, payloads, billing, runtime, openAI, nil, cfg)
 
-	estimateReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/estimate", bytes.NewReader([]byte(`{"api_key_id":22,"model":"gpt-image-2.6-sunburst","size":"3840x2160"}`)))
+	h.catalog = func(context.Context, *service.APIKey) ([]service.CangyuanModel, error) {
+		return []service.CangyuanModel{{Model: "gpt-image-2.6-sunburst", Channels: []service.CangyuanChannel{{Channel: "native", Code: "ID123", Qualities: []string{"max"}, Resolutions: []string{"4K"}, Prices: map[string]float64{"1K": .18, "2K": .2, "4K": .22, "4K xhigh": .44}}}}}, nil
+	}
+	for _, uid := range []int64{userID, userID + 1} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/user/image-workbench/models?api_key_id=22", nil)
+		setWorkbenchSubject(ctx, uid)
+		h.WorkbenchModels(ctx)
+		if uid == userID {
+			require.Equal(t, 200, rec.Code)
+			require.Contains(t, rec.Body.String(), "native")
+			require.NotContains(t, rec.Body.String(), "ID123")
+		} else {
+			require.Equal(t, 404, rec.Code)
+		}
+	}
+	estimateReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/estimate", bytes.NewReader([]byte(`{"api_key_id":22,"channel":"native","model":"gpt-image-2.6-sunburst","size":"3840x2160","quality":"max"}`)))
 	estimateReq.Header.Set("Content-Type", "application/json")
 	estimateRec := httptest.NewRecorder()
 	estimateCtx, _ := gin.CreateTestContext(estimateRec)
@@ -457,9 +474,24 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	require.NoError(t, json.Unmarshal(estimateRec.Body.Bytes(), &estimateResponse))
 	require.Equal(t, "gpt-image-2.6-sunburst", estimateResponse["model"])
 	require.Equal(t, "4K", estimateResponse["size_tier"])
-	require.Equal(t, 0.1, estimateResponse["estimated_cost"])
+	require.Equal(t, 0.528, estimateResponse["estimated_cost"])
+	require.NotContains(t, estimateResponse, "base_cost")
+	for _, tc := range []struct {
+		channel string
+		status  int
+	}{{"web", 400}, {"official", 400}, {"native", 409}} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		body, _ := json.Marshal(gin.H{"api_key_id": 22, "model": "gpt-image-2.6-sunburst", "channel": tc.channel, "prompt": "test", "size": "3840x2160", "quality": "max", "expected_cost": .01})
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/jobs", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		setWorkbenchSubject(ctx, userID)
+		h.CreateWorkbenchJob(ctx)
+		require.Equal(t, tc.status, rec.Code)
+		require.Empty(t, repo.jobs)
+	}
 
-	body := []byte(`{"api_key_id":22,"model":"gpt-image-2.6-sunburst","prompt":"draw a small orange puppy","size":"3840x2160","quality":"max"}`)
+	body := []byte(`{"api_key_id":22,"channel":"native","model":"gpt-image-2.6-sunburst","prompt":"draw a small orange puppy","size":"3840x2160","quality":"max"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/jobs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -481,6 +513,7 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	stored := payloads.saved[*job.PayloadObjectRef]
 	require.NotNil(t, stored)
 	require.Equal(t, "draw a small orange puppy", stored.Request.Prompt)
+	require.Equal(t, "ID123", stored.Request.SourceID)
 	require.Equal(t, "max", stored.Request.Quality)
 	require.Equal(t, "3840x2160", stored.Request.Size)
 	require.True(t, stored.Request.Async)

@@ -21,7 +21,13 @@ const saveImageWorkbenchDraft = vi.hoisted(() => vi.fn())
 const clearImageWorkbenchDraft = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api', () => ({
-  imageWorkbenchAPI: { createJob, estimateCost, listJobs, getJob, getContent, renameJob, deleteJob },
+  imageWorkbenchAPI: { listModels: async () => ['gpt-image-2', 'gpt-image-2.6-sunburst'].map(model => ({
+    model, channels: [
+      { channel: 'web', references: true, mask: true },
+      { channel: 'upscale', references: true, mask: true, qualities: ['medium', 'high'], ratios: ['1:1'], resolutions: ['1K','2K','4K'] },
+      { channel: 'native', references: true, mask: true, qualities: ['low', 'medium', 'high', 'xhigh', 'max'], ratios: ['1:1','21:9','16:9'], resolutions: ['1K','2K','4K'] }
+    ]
+  })), createJob, estimateCost, listJobs, getJob, getContent, renameJob, deleteJob },
   keysAPI: { list: listKeys }
 }))
 
@@ -196,12 +202,14 @@ describe('ImageWorkbenchView', () => {
 
     const wrapper = await mountWorkbench()
 
-    expect(estimateCost).toHaveBeenCalledWith({ api_key_id: 7, model: 'gpt-image-2', size: '1024x1024' })
+    expect(estimateCost).toHaveBeenCalledWith({ api_key_id: 7, model: 'gpt-image-2', channel: 'web' })
     wrapper.unmount()
   })
 
   it('matches quality, ratio, and pixel controls to the selected model profile', async () => {
     const wrapper = await mountWorkbench()
+    expect(wrapper.find('[data-testid="image-quality-select"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="image-channel-select"]').setValue('native')
     const quality = wrapper.find('[data-testid="image-quality-select"]')
 
     expect(quality.findAll('option').map(option => option.attributes('value'))).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
@@ -212,9 +220,10 @@ describe('ImageWorkbenchView', () => {
 
     await wrapper.find('[data-testid="image-model-select"]').setValue('gpt-image-2.6-sunburst')
     await wrapper.get('[data-testid="image-size-4K"]').trigger('click')
+    await wrapper.get('[data-testid="image-ratio-16-9"]').trigger('click')
     await quality.setValue('max')
     await flushPromises()
-    expect(estimateCost).toHaveBeenLastCalledWith({ api_key_id: 7, model: 'gpt-image-2.6-sunburst', size: '3840x2160' })
+    expect(estimateCost).toHaveBeenLastCalledWith({ api_key_id: 7, model: 'gpt-image-2.6-sunburst', size: '3840x2160', channel: 'native', quality: 'max' })
     await wrapper.get('textarea').setValue('a lake')
     await wrapper.get('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
     await flushPromises()
@@ -277,6 +286,8 @@ describe('ImageWorkbenchView', () => {
 
     ;(wrapper.vm as any).form.width = 1024
     ;(wrapper.vm as any).form.height = 768
+    await wrapper.get('[data-testid="image-channel-select"]').setValue('native')
+    await flushPromises()
     ;(wrapper.vm as any).form.prompt = 'a bird on a branch'
     await (wrapper.vm as any).submitJob()
     await flushPromises()
@@ -310,7 +321,10 @@ describe('ImageWorkbenchView', () => {
   it('submits from the prompt with Ctrl/⌘ + Enter and uses the eligible key', async () => {
     const wrapper = await mountWorkbench()
     const prompt = wrapper.find('textarea')
-
+    await wrapper.get('[data-testid="image-channel-select"]').setValue('upscale')
+    await wrapper.get('[data-testid="image-size-4K"]').trigger('click')
+    await wrapper.get('[data-testid="image-channel-select"]').setValue('web')
+    await flushPromises()
     await prompt.setValue('a dog under a blue sky')
     await prompt.trigger('keydown', { key: 'Enter', ctrlKey: true })
     await flushPromises()
@@ -321,6 +335,9 @@ describe('ImageWorkbenchView', () => {
       prompt: 'a dog under a blue sky',
       operation: 'generation'
     }))
+    expect(createJob.mock.calls[0][0].channel).toBe('web')
+    expect(createJob.mock.calls[0][0]).not.toHaveProperty('size')
+    expect(createJob.mock.calls[0][0]).not.toHaveProperty('quality')
     expect(showSuccess).toHaveBeenCalled()
     wrapper.unmount()
   })

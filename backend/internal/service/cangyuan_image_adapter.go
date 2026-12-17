@@ -62,6 +62,7 @@ func (e *CangyuanAdapterError) Unwrap() error {
 }
 
 type CangyuanImageAdapter struct {
+	catalog          CangyuanCatalogFunc
 	baseURL          string
 	officialDirect   bool
 	apiKey           string
@@ -147,8 +148,24 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 	if err := ValidateCangyuanImageRequest(operation, request); err != nil {
 		return nil, err
 	}
+	if request.SourceID != "" && (a == nil || !a.officialDirect) {
+		return nil, cyRequestError("image_invalid_channel", "image source requires the official Cangyuan endpoint")
+	}
 	if a != nil && a.officialDirect {
-		request.useCangyuanDirectRoute()
+		if request.SourceID == "" {
+			load := a.catalog
+			if load == nil {
+				load = func(ctx context.Context, _ *APIKey) ([]CangyuanModel, error) { return cyPublicCatalog.load(ctx) }
+			}
+			if _, err := QuoteCangyuan(ctx, load, nil, &request, request.Channel, nil); err != nil {
+				return nil, err
+			}
+		}
+		if !cySourceID.MatchString(request.SourceID) || !isCangyuanBaseModel(request.Model) {
+			return nil, cyRequestError("image_invalid_channel", "invalid image source")
+		}
+		request.Model += "@" + request.SourceID
+		request.SourceID, request.Channel = "", ""
 		// Upstream async tasks deliver the result URL. The public API and
 		// Codex can still encode the downloaded image locally when requested.
 		request.ResponseFormat = "url"

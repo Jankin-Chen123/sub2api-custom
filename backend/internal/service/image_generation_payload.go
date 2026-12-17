@@ -13,8 +13,9 @@ var ErrImageGenerationPayloadNotFound = errors.New("image generation payload not
 // Prompts, reference images, masks, base64 output, and temporary upstream URLs
 // must stay here instead of the PostgreSQL job row or application logs.
 type ImageGenerationPayload struct {
-	Request       CangyuanImageRequest `json:"request"`
-	PendingResult *CangyuanImageResult `json:"pending_result,omitempty"`
+	TierQuotes    map[string]DedicatedImageCostEstimate `json:"tier_quotes,omitempty"`
+	Request       CangyuanImageRequest                  `json:"request"`
+	PendingResult *CangyuanImageResult                  `json:"pending_result,omitempty"`
 	// CodexResult is the normalized, validated image payload returned by the
 	// dedicated Codex bridge. It deliberately remains in the encrypted,
 	// short-lived payload store instead of PostgreSQL job metadata or object

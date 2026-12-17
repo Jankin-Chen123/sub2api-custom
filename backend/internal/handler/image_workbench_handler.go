@@ -16,6 +16,8 @@ import (
 )
 
 type imageWorkbenchCreateRequest struct {
+	Channel        string   `json:"channel"`
+	ExpectedCost   *float64 `json:"expected_cost"`
 	APIKeyID       int64    `json:"api_key_id" binding:"required"`
 	Operation      string   `json:"operation"`
 	Model          string   `json:"model" binding:"required"`
@@ -29,6 +31,8 @@ type imageWorkbenchCreateRequest struct {
 }
 
 type imageWorkbenchEstimateRequest struct {
+	Channel  string `json:"channel"`
+	Quality  string `json:"quality"`
 	Size     string `json:"size"`
 	APIKeyID int64  `json:"api_key_id" binding:"required"`
 	Model    string `json:"model" binding:"required"`
@@ -38,9 +42,35 @@ type imageWorkbenchRenameRequest struct {
 	Name string `json:"name"`
 }
 
-// EstimateWorkbenchCost returns the current non-binding price snapshot for a
-// workbench submission. It never creates a job, holds balance, or contacts the
-// upstream image provider.
+func (h *DedicatedImageHandler) WorkbenchModels(c *gin.Context) {
+	subject, ok := middleware2.GetAuthSubjectFromContext(c)
+	if !ok || subject.UserID <= 0 {
+		h.writeError(c, 401, "authentication_error", "User not authenticated")
+		return
+	}
+	if h == nil || !h.runtimeEnabled() || h.catalog == nil || h.openAI == nil || h.openAI.apiKeyService == nil {
+		h.writeError(c, 503, "image_orchestration_unavailable", "image workbench is not enabled")
+		return
+	}
+	id, err := strconv.ParseInt(c.Query("api_key_id"), 10, 64)
+	if err != nil || id <= 0 {
+		h.writeError(c, 400, "invalid_request_error", "invalid API key ID")
+		return
+	}
+	key, err := h.openAI.apiKeyService.GetByID(c.Request.Context(), id)
+	if err != nil || !workbenchAPIKeyEligible(subject.UserID, key) {
+		h.writeError(c, 404, "image_task_not_found", "API key is not available for image generation")
+		return
+	}
+	models, err := h.catalog(c.Request.Context(), key)
+	if err != nil {
+		h.writeError(c, 503, "image_price_unavailable", "image catalog unavailable")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(200, gin.H{"models": models})
+}
+
 func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 	subject, ok := middleware2.GetAuthSubjectFromContext(c)
 	if !ok || subject.UserID <= 0 {
@@ -66,19 +96,25 @@ func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 		h.writeError(c, http.StatusNotFound, "image_task_not_found", "API key is not available for image generation")
 		return
 	}
-	tier := service.CangyuanRequestTier(input.Model, input.Size)
-	estimate, err := service.EstimateDedicatedImageCostSnapshot(h.billing, apiKey, input.Model, tier)
+	req := service.CangyuanImageRequest{Model: input.Model, Prompt: "estimate", Size: input.Size, Quality: input.Quality, N: 1}
+	if err := service.ValidateCangyuanImageRequest(service.CangyuanImageOperationGeneration, req); err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	if input.Channel == "" {
+		input.Channel = service.CangyuanWeb
+	}
+	estimate, err := service.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &req, input.Channel, h.cfg)
 	if err != nil {
-		h.writeError(c, http.StatusServiceUnavailable, "image_orchestration_unavailable", "image price could not be resolved")
+		h.writeServiceError(c, err)
 		return
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{
-		"model":           input.Model,
-		"size_tier":       tier,
-		"base_cost":       estimate.BaseCost,
-		"rate_multiplier": estimate.RateMultiplier,
-		"estimated_cost":  estimate.ActualCost,
+		"model":          input.Model,
+		"size_tier":      estimate.Tier,
+		"channel":        req.Channel,
+		"estimated_cost": estimate.ActualCost,
 	})
 }
 
@@ -192,16 +228,23 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 			}
 		}()
 	}
-	costEstimate, err := service.EstimateDedicatedImageCostSnapshot(h.billing, apiKey, input.Model, tier)
+	if input.Channel == "" {
+		input.Channel = service.CangyuanWeb
+	}
+	costEstimate, err := service.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &request, input.Channel, h.cfg)
 	if err != nil {
-		h.writeError(c, http.StatusServiceUnavailable, "image_orchestration_unavailable", "image price could not be resolved")
+		h.writeServiceError(c, err)
+		return
+	}
+	if input.ExpectedCost != nil && *input.ExpectedCost != costEstimate.ActualCost {
+		h.writeError(c, 409, "image_price_changed", "image price changed, refresh the estimate")
 		return
 	}
 	job, _, err := h.orchestrator.Create(c.Request.Context(), service.CreateDedicatedImageJobParams{
 		UserID: subject.UserID, APIKeyID: apiKey.ID, GroupID: dedicatedImageGroupID(apiKey),
 		SubscriptionID: imageWorkbenchSubscriptionID(subscription), BillingType: imageWorkbenchBillingType(subscription),
 		Source: service.ImageGenerationJobSourceWorkbench, Operation: operation,
-		PublicModel: input.Model, DisplayName: input.Prompt, Request: request,
+		PublicModel: request.Model, DisplayName: input.Prompt, Request: request,
 		IdempotencyKey: dedicatedImageIdempotencyKey(c, operation),
 		BaseCost:       costEstimate.BaseCost, RateMultiplier: costEstimate.RateMultiplier, EstimatedCost: costEstimate.ActualCost,
 	})
