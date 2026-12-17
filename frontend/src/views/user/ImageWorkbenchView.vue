@@ -35,7 +35,7 @@
           :aspect-ratio="form.aspectRatio"
           :selected-model-max-edge="selectedModelMaxEdge"
           :selected-model-max-pixels="selectedModelMaxPixels"
-          :selected-model-tier="selectedModel.tier"
+          @select-size="selectSize"
           :dimension-error-message="dimensionErrorMessage"
           :experimental-dimensions="experimentalDimensions"
           :reference-count="referenceCount"
@@ -237,8 +237,7 @@ import {
 } from '@/utils/imageWorkbenchDimensions'
 import {
   IMAGE_WORKBENCH_MODELS,
-  imageWorkbenchModelCapabilities,
-  isImageWorkbenchQualityAllowed
+  imageWorkbenchModelCapabilities
 } from '@/utils/imageWorkbenchModelCapabilities'
 import {
   clampDimension as clampImageDimension,
@@ -276,7 +275,7 @@ const EDITOR_REFERENCE_MAX_BYTES = 10 * 1024 * 1024
 
 const form = reactive({
   apiKeyId: 0,
-  model: 'gpt-image-2-1k' as ImageWorkbenchModel,
+  model: 'gpt-image-2' as ImageWorkbenchModel,
   quality: 'medium' as ImageWorkbenchQuality,
   size: '1024x1024',
   aspectRatio: '',
@@ -446,18 +445,10 @@ const experimentalDimensions = computed(() => dimensionValidation.value.code ===
 const canSubmit = computed(() => form.apiKeyId > 0 && form.prompt.trim().length > 0 && eligibleKeys.value.some(key => key.id === form.apiKeyId) && dimensionValidation.value.code === null)
 const editorStageStyle = computed(() => ({ aspectRatio: editor.width + ' / ' + editor.height }))
 
-watch(() => form.model, () => {
-  const [width, height] = parseSize(selectedModel.value.defaultSize)
-  if (!isImageWorkbenchQualityAllowed(form.model, form.quality)) form.quality = selectedModel.value.defaultQuality
-  form.width = width
-  form.height = height
-  form.size = selectedModel.value.defaultSize
-  form.aspectRatio = ''
-})
 watch([() => form.width, () => form.height], () => {
   form.size = clampDimension(Number(form.width)) + 'x' + clampDimension(Number(form.height))
 })
-watch([() => form.apiKeyId, () => form.model, () => interfaceConnected.value], () => { void loadCostEstimate() }, { immediate: true })
+watch([() => form.apiKeyId, () => form.model, () => form.size, () => interfaceConnected.value], () => { void loadCostEstimate() }, { immediate: true })
 
 async function loadKeys() {
   loadingKeys.value = true
@@ -475,6 +466,7 @@ async function loadKeys() {
 async function loadCostEstimate() {
   const apiKeyId = form.apiKeyId
   const model = form.model
+  const size = form.size
   if (apiKeyId <= 0 || !eligibleKeys.value.some(key => key.id === apiKeyId)) {
     costEstimate.value = null
     loadingEstimate.value = false
@@ -482,12 +474,12 @@ async function loadCostEstimate() {
   }
   loadingEstimate.value = true
   try {
-    const estimate = await imageWorkbenchAPI.estimateCost({ api_key_id: apiKeyId, model })
-    if (form.apiKeyId === apiKeyId && form.model === model) costEstimate.value = estimate
+    const estimate = await imageWorkbenchAPI.estimateCost({ api_key_id: apiKeyId, model, size })
+    if (form.apiKeyId === apiKeyId && form.model === model && form.size === size) costEstimate.value = estimate
   } catch {
-    if (form.apiKeyId === apiKeyId && form.model === model) costEstimate.value = null
+    if (form.apiKeyId === apiKeyId && form.model === model && form.size === size) costEstimate.value = null
   } finally {
-    if (form.apiKeyId === apiKeyId && form.model === model) loadingEstimate.value = false
+    if (form.apiKeyId === apiKeyId && form.model === model && form.size === size) loadingEstimate.value = false
   }
 }
 
@@ -589,7 +581,7 @@ function normalizeDimensions() {
 
 function resetForm() {
   form.apiKeyId = eligibleKeys.value[0]?.id || 0
-  form.model = 'gpt-image-2-1k'
+  form.model = 'gpt-image-2'
   const defaultModel = imageWorkbenchModelCapabilities(form.model)
   form.quality = defaultModel.defaultQuality
   form.size = defaultModel.defaultSize
@@ -602,6 +594,14 @@ function resetForm() {
   blankCanvasOpen.value = false
   selectedJobId.value = ''
   clearDraft()
+}
+
+function selectSize(size: string) {
+  const [width, height] = parseSize(size)
+  form.width = width
+  form.height = height
+  form.aspectRatio = ''
+  updateFormSize()
 }
 
 function selectAspectRatio(value: string) {

@@ -1830,6 +1830,7 @@
                 v-model="allowedModels"
                 :model-mappings="modelMappings"
                 :platform="form.platform"
+                :image-only="accountPurpose === 'image_only'"
                 :sync-credentials="syncPreviewCredentials"
                 @upstream-synced="upstreamModelsPreviewed = true"
               />
@@ -4411,7 +4412,6 @@ import type {
 } from '@/types'
 import {
   CANGYUAN_BASE_URL,
-  CANGYUAN_IMAGE_MODEL_MAPPINGS,
   applyCreatedAccountPurpose,
   applyAccountPurpose
 } from '@/components/account/accountPurpose'
@@ -5647,10 +5647,11 @@ watch(
 
 watch(accountPurpose, (purpose) => {
   if (purpose !== 'image_only') return
+  upstreamModelsPreviewed.value = false
   apiKeyBaseUrl.value = CANGYUAN_BASE_URL
-  modelRestrictionMode.value = 'mapping'
+  modelRestrictionMode.value = 'whitelist'
   allowedModels.value = []
-  modelMappings.value = CANGYUAN_IMAGE_MODEL_MAPPINGS.map(mapping => ({ ...mapping }))
+  modelMappings.value = []
   openaiPassthroughEnabled.value = false
   upstreamBillingAutoProbeEnabled.value = false
 })
@@ -5667,7 +5668,7 @@ const handleSelectGeminiOAuthType = (oauthType: 'code_assist' | 'google_one' | '
 watch(
   [modelRestrictionMode, () => form.platform],
   ([newMode]) => {
-    if (newMode === 'whitelist') {
+    if (newMode === 'whitelist' && accountPurpose.value !== 'image_only') {
       allowedModels.value = [...getModelsByPlatform(form.platform)]
     }
   }

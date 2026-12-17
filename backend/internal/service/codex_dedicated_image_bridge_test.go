@@ -86,7 +86,7 @@ func TestCodexDedicatedImagePlannerToolUsesCompatibleNonStrictSchema(t *testing.
 	require.Equal(t, int64(1), gjson.GetBytes(raw, "parameters.required.#").Int())
 	require.Equal(t, "prompt", gjson.GetBytes(raw, "parameters.required.0").String())
 	require.Equal(t, int64(6), gjson.GetBytes(raw, "parameters.properties.quality.enum.#").Int())
-	require.Equal(t, int64(9), gjson.GetBytes(raw, "parameters.properties.model.enum.#").Int())
+	require.Equal(t, int64(5), gjson.GetBytes(raw, "parameters.properties.model.enum.#").Int())
 }
 
 func TestNormalizeCodexDedicatedImagePlanAcceptsOpenAIQualityAliases(t *testing.T) {
@@ -238,7 +238,8 @@ func TestExtractCodexDedicatedImagePlanStructuredKnowledgeMap(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, CangyuanImageModel2K, plan.Model)
 	require.Equal(t, "2K", plan.Resolution)
-	require.Equal(t, "16:9", plan.AspectRatio)
+	require.Equal(t, "2048x1152", plan.Size)
+	require.Empty(t, plan.AspectRatio)
 	require.Equal(t, "mind_map", plan.Layout)
 	require.Contains(t, plan.Prompt, "叶绿体")
 	require.Contains(t, plan.Prompt, "不得添加未讨论的实验数据")
@@ -650,7 +651,7 @@ func TestExtractCodexDedicatedImagePlanDeduplicatesExactRepeatedToolCall(t *test
 }
 
 func TestNormalizeDedicatedImageModel_UnknownIsRejected(t *testing.T) {
-	require.Empty(t, normalizeDedicatedImageModel("gpt-image-2"))
+	require.Empty(t, normalizeDedicatedImageModel("gpt-image-2@ID12345"))
 }
 
 func TestNormalizeCodexDedicatedImagePlanRemovesProviderConflictingSize(t *testing.T) {
@@ -661,8 +662,8 @@ func TestNormalizeCodexDedicatedImagePlanRemovesProviderConflictingSize(t *testi
 		Resolution:  "1K",
 	}
 	require.NoError(t, normalizeAndValidateCodexDedicatedImagePlan(plan))
-	require.Empty(t, plan.Size)
-	require.Equal(t, CangyuanImageModel1K, plan.Model)
+	require.Equal(t, "1024x1024", plan.Size)
+	require.Equal(t, CangyuanImageBaseModel, plan.Model)
 
 	plannerTier := &codexDedicatedImagePlan{
 		Prompt:     "draw a blue circle",
@@ -670,8 +671,8 @@ func TestNormalizeCodexDedicatedImagePlanRemovesProviderConflictingSize(t *testi
 		Resolution: "1K",
 	}
 	require.NoError(t, normalizeAndValidateCodexDedicatedImagePlan(plannerTier))
-	require.Empty(t, plannerTier.Size)
-	require.Equal(t, CangyuanImageModel1K, plannerTier.Model)
+	require.Equal(t, "1024x1024", plannerTier.Size)
+	require.Equal(t, CangyuanImageBaseModel, plannerTier.Model)
 }
 
 func TestCodexDedicatedImageReplayReplacesSyntheticPreviousResponse(t *testing.T) {

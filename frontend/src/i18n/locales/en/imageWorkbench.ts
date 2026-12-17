@@ -17,7 +17,7 @@ export default {
     form: {
       apiKey: 'Image generation key',
       noApiKey: 'No image generation keys available',
-      model: 'Model & resolution tier',
+      model: 'Model',
       quality: 'Quality',
       qualityOptions: { auto: 'Auto (legacy)', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Maximum' },
       dimensionMode: 'Dimension mode',
@@ -30,7 +30,7 @@ export default {
       unspecified: 'Any',
       width: 'Width',
       height: 'Height',
-      dimensionLimitsHint: 'Each edge must be a multiple of 16 and within the 3:1 ratio. The {tier} tier allows up to {maxEdge}px on one edge and {maxPixels} pixels in total.',
+      dimensionLimitsHint: 'Each edge must be a multiple of 16 and within the 3:1 ratio. Allow up to {maxEdge}px on one edge and {maxPixels} pixels in total.',
       experimentalHint: 'Above 2560×1440 is experimental and may be less stable.',
       dimensionErrors: {
         invalid: 'Enter a valid image size.',

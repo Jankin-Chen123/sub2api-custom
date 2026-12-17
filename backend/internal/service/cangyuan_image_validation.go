@@ -47,7 +47,7 @@ type cangyuanImageModelCapabilities struct {
 
 var (
 	cangyuanFixedImageQualities = stringSet("low", "medium", "high", "xhigh", "max")
-	cangyuanFixedImageRatios    = stringSet("1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9", "9:21", "5:4", "4:5", "7:6")
+	cangyuanFixedImageRatios    = stringSet("1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "21:9", "9:21", "5:4", "4:5", "7:6", "1:3", "3:1")
 	cangyuanImageModels         = map[string]cangyuanImageModelCapabilities{
 		CangyuanImageModel1K:           fixedCangyuanImageCapabilities("1K", 1048576),
 		CangyuanImageModel2K:           fixedCangyuanImageCapabilities("2K", 4194304),
@@ -103,7 +103,7 @@ func ValidateCangyuanImageRequest(operation CangyuanImageOperation, request Cang
 		return &CangyuanAdapterError{Code: "image_prompt_too_long", HTTPStatus: http.StatusBadRequest, Err: fmt.Errorf("prompt must not exceed %d characters", cangyuanMaxPromptRunes)}
 	}
 	if request.N != 0 && request.N != 1 {
-		return &CangyuanAdapterError{Code: "image_invalid_count", HTTPStatus: http.StatusBadRequest, Err: errors.New("cangyuan image tier models require n=1")}
+		return &CangyuanAdapterError{Code: "image_invalid_count", HTTPStatus: http.StatusBadRequest, Err: errors.New("cangyuan image jobs require n=1")}
 	}
 	if request.ResponseFormat != "" && request.ResponseFormat != "url" && request.ResponseFormat != "b64_json" {
 		return &CangyuanAdapterError{Code: "image_invalid_response_format", HTTPStatus: http.StatusBadRequest, Err: errors.New("response_format must be url or b64_json")}
@@ -167,7 +167,10 @@ func NormalizeCangyuanImageRequest(request CangyuanImageRequest) (CangyuanImageR
 		return request, &CangyuanAdapterError{Code: "image_model_not_allowed", HTTPStatus: http.StatusBadRequest, Err: errors.New("unsupported Cangyuan image model")}
 	}
 	request.Model = strings.TrimSpace(request.Model)
-	request.Size = strings.TrimSpace(request.Size)
+	request.Size = strings.ToLower(strings.TrimSpace(request.Size))
+	if request.Size == "auto" {
+		request.Size = ""
+	}
 	request.AspectRatio = strings.TrimSpace(request.AspectRatio)
 	if request.Size != "" && request.AspectRatio != "" {
 		return request, &CangyuanAdapterError{Code: "image_invalid_size", HTTPStatus: http.StatusBadRequest, Err: errors.New("size and aspect_ratio cannot both be set")}
@@ -210,7 +213,11 @@ func cangyuanImageTier(model string) (string, int64, bool) {
 }
 
 func cangyuanImageCapabilities(model string) (cangyuanImageModelCapabilities, bool) {
-	capabilities, ok := cangyuanImageModels[strings.TrimSpace(model)]
+	model = strings.TrimSpace(model)
+	if _, ok := cangyuanNativeRoutes[model]; ok {
+		return fixedCangyuanImageCapabilities("", 8294400), true
+	}
+	capabilities, ok := cangyuanImageModels[model]
 	return capabilities, ok
 }
 
@@ -238,7 +245,7 @@ func IsCangyuanImageModel(model string) bool {
 
 func CangyuanImageModelTier(model string) (string, bool) {
 	tier, _, ok := cangyuanImageTier(model)
-	return tier, ok
+	return tier, ok && tier != ""
 }
 
 func parseCangyuanImageSize(value string) (int, int, error) {

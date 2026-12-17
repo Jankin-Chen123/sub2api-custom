@@ -223,6 +223,9 @@ func (w *ImageGenerationWorker) submit(ctx context.Context, job *ImageGeneration
 		return w.fail(ctx, job, "image_model_not_allowed", "the selected image account does not map the requested Cangyuan model")
 	}
 	request := payload.Request
+	if tier, legacy := CangyuanImageModelTier(request.Model); legacy && cangyuanBaseModel(upstreamModel) == upstreamModel {
+		request.Size = CangyuanTierSize(tier, request.Size)
+	}
 	request.Model = upstreamModel
 	client, err := w.providers.ForAccount(account, lease.ImageOnly)
 	if err != nil {
@@ -273,9 +276,13 @@ func resolveCangyuanImageModel(account *Account, requestedModel string, imageOnl
 		return "", errors.New("image account and requested model are required")
 	}
 	upstreamModel, matched := account.ResolveMappedModel(requestedModel)
-	// Both image_only accounts and the explicit general fallback must use an
-	// account-level mapping. This prevents a normal OpenAI account with no
-	// mapping from accidentally receiving Cangyuan-only model names.
+	if imageOnly && account.IsImageOnly() && !matched {
+		if len(account.GetModelMapping()) == 0 {
+			upstreamModel, matched = requestedModel, true
+		} else if base := cangyuanBaseModel(requestedModel); base != requestedModel {
+			upstreamModel, matched = account.ResolveMappedModel(base)
+		}
+	}
 	if !matched || strings.TrimSpace(upstreamModel) == "" {
 		return "", errors.New("requested image model is not mapped")
 	}
@@ -283,7 +290,7 @@ func resolveCangyuanImageModel(account *Account, requestedModel string, imageOnl
 		return "", errors.New("general fallback account is not Cangyuan-compatible")
 	}
 	if !IsCangyuanImageModel(upstreamModel) {
-		return "", errors.New("mapped model is not a supported Cangyuan image tier")
+		return "", errors.New("mapped model is not a supported Cangyuan image model")
 	}
 	return strings.TrimSpace(upstreamModel), nil
 }
@@ -297,9 +304,6 @@ func (w *ImageGenerationWorker) handleSubmitError(ctx context.Context, job *Imag
 		}
 		if adapterErr.Retryable && job.AttemptCount < w.opts.MaxSubmitAttempts {
 			return w.retry(ctx, job, ImageGenerationJobStatusQueued, adapterErr.Code, "image provider temporarily rejected the submission")
-		}
-		if adapterErr.Code == cangyuanMaskUnsupportedCode {
-			return w.fail(ctx, job, adapterErr.Code, cangyuanMaskUnsupportedMessage)
 		}
 		return w.fail(ctx, job, adapterErr.Code, "image provider rejected the submission")
 	}

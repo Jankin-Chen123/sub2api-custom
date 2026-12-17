@@ -225,6 +225,23 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('creates a dedicated image account without fetching or mapping models', async () => {
+    const wrapper = mountModal()
+    await selectButtonByText(wrapper, 'OpenAI')
+    await selectButtonByText(wrapper, 'API Key')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('image account')
+    await wrapper.get('[data-testid="account-purpose-select"]').setValue('image_only')
+    await wrapper.get('form input[type="password"]').setValue('synthetic-key')
+    await wrapper.get('form#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    const payload = createAccountMock.mock.calls[0][0]
+    expect(payload.extra.account_purpose).toBe('image_only')
+    expect(payload.credentials.base_url).toBe('https://ai.cangyuansuanli.cn/v1')
+    expect(payload.credentials.model_mapping).toBeUndefined()
+    expect(syncUpstreamModelsMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('fills the name and notes from the unsaved API key and its adaptive Chat URL', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'Kimi')

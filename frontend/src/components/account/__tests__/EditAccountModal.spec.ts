@@ -568,7 +568,7 @@ describe('EditAccountModal', () => {
     })
   })
 
-	it('fills the Cangyuan endpoint and tier mapping when switching an API-key account to image-only', async () => {
+	it('fills the Cangyuan endpoint without adding model mappings when switching an API-key account to image-only', async () => {
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
     checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
@@ -585,18 +585,8 @@ describe('EditAccountModal', () => {
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
     const credentials = updateAccountMock.mock.calls[0]?.[1]?.credentials
     expect(credentials?.base_url).toBe('https://ai.cangyuansuanli.cn/v1')
-		expect(credentials?.model_mapping).toEqual({
-			'gpt-image-2-1k': 'gpt-image-2-1k',
-			'gpt-image-2-2k': 'gpt-image-2-2k',
-			'gpt-image-2-4k': 'gpt-image-2-4k',
-			'gpt-image-2.5-flare-1k': 'gpt-image-2.5-flare-1k',
-			'gpt-image-2.5-flare-2k': 'gpt-image-2.5-flare-2k',
-			'gpt-image-2.5-flare-4k': 'gpt-image-2.5-flare-4k',
-			'gpt-image-2.5-sunburst-1k': 'gpt-image-2.5-sunburst-1k',
-			'gpt-image-2.5-sunburst-2k': 'gpt-image-2.5-sunburst-2k',
-			'gpt-image-2.5-sunburst-4k': 'gpt-image-2.5-sunburst-4k'
-		})
-	})
+    expect(credentials?.model_mapping).toBeUndefined()
+  })
 
   it('preserves OpenCode Zen account type and endpoints on submit', async () => {
     const account = buildAccount()

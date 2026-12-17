@@ -7,17 +7,10 @@ import {
 } from './imageWorkbenchModelCapabilities'
 
 describe('image workbench model capabilities', () => {
-  it('registers all fixed GPT Image 2 and GPT Image 2.5 resolution models', () => {
+  it('offers the base models independently of size', () => {
     expect(IMAGE_WORKBENCH_MODELS.map(model => model.value)).toEqual([
-      'gpt-image-2-1k',
-      'gpt-image-2-2k',
-      'gpt-image-2-4k',
-      'gpt-image-2.5-flare-1k',
-      'gpt-image-2.5-flare-2k',
-      'gpt-image-2.5-flare-4k',
-      'gpt-image-2.5-sunburst-1k',
-      'gpt-image-2.5-sunburst-2k',
-      'gpt-image-2.5-sunburst-4k'
+      'gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst',
+      'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'
     ])
   })
 
@@ -31,9 +24,7 @@ describe('image workbench model capabilities', () => {
     expect(isImageWorkbenchAspectRatioAllowed(model.value, '5:4')).toBe(false)
   })
 
-  it('changes the pixel budget with the selected resolution tier', () => {
-    expect(imageWorkbenchModelCapabilities('gpt-image-2.5-flare-1k').maxPixels).toBe(1_048_576)
-    expect(imageWorkbenchModelCapabilities('gpt-image-2.5-flare-2k').maxPixels).toBe(4_194_304)
-    expect(imageWorkbenchModelCapabilities('gpt-image-2.5-flare-4k').maxPixels).toBe(8_294_400)
+  it.each(IMAGE_WORKBENCH_MODELS)('allows 4K for $value', model => {
+    expect(imageWorkbenchModelCapabilities(model.value).maxPixels).toBe(8_294_400)
   })
 })

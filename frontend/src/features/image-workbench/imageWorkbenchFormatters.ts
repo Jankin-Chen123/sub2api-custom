@@ -52,7 +52,12 @@ export function statusClass(status: ImageWorkbenchStatus): string {
   return 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
 }
 
-export function jobResolution(job: Pick<ImageWorkbenchJob, 'model'>): string {
+export function jobResolution(job: Pick<ImageWorkbenchJob, 'model'> & Partial<Pick<ImageWorkbenchJob, 'requested_size' | 'actual_size'>>): string {
+  const size = job.actual_size || job.requested_size || ''
+  if (/^\d+x\d+$/i.test(size)) {
+    const edge = Math.max(...parseSize(size))
+    return edge <= 1024 ? '1K' : edge <= 2048 ? '2K' : '4K'
+  }
   return job.model.match(/-(\d+k)$/i)?.[1]?.toUpperCase() || '—'
 }
 

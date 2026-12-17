@@ -50,7 +50,10 @@ func (a *Account) SupportsCangyuanImageFallback() bool {
 		return false
 	}
 	for _, upstreamModel := range a.GetModelMapping() {
-		if IsCangyuanImageModel(upstreamModel) {
+		// A generic OpenAI whitelist may also contain base image names.
+		// Only the legacy tiers unambiguously opt a non-Cangyuan host in.
+		_, legacy := CangyuanImageModelTier(upstreamModel)
+		if legacy || (isOfficialCangyuanBaseURL(baseURL) && IsCangyuanImageModel(upstreamModel)) {
 			return true
 		}
 	}
@@ -60,7 +63,7 @@ func (a *Account) SupportsCangyuanImageFallback() bool {
 // NormalizeAccountPurposeExtra validates the administrator-controlled account
 // purpose and returns a cloned map. image_only is intentionally narrow in the
 // first release: it is an OpenAI API-key account configured for Cangyuan's
-// dedicated fixed-resolution GPT Image tiers.
+// dedicated GPT Image models.
 func NormalizeAccountPurposeExtra(platform, accountType string, credentials, extra map[string]any) (map[string]any, error) {
 	normalized := maps.Clone(extra)
 	if normalized == nil {
@@ -119,25 +122,34 @@ func validateCangyuanImageOnlyCredentials(credentials map[string]any) error {
 	}
 
 	rawMapping, ok := credentials["model_mapping"]
-	if !ok {
-		return infraerrors.BadRequest(
-			"IMAGE_ONLY_MODEL_MAPPING_REQUIRED",
-			"image_only accounts require a non-empty model_mapping",
-		)
+	if !ok || rawMapping == nil {
+		return nil
 	}
 	mapping := normalizedStringMap(rawMapping)
-	if len(mapping) == 0 {
-		return infraerrors.BadRequest(
-			"IMAGE_ONLY_MODEL_MAPPING_REQUIRED",
-			"image_only accounts require a non-empty model_mapping",
-		)
+	var count int
+	switch values := rawMapping.(type) {
+	case map[string]any:
+		count = len(values)
+	case map[string]string:
+		count = len(values)
+	default:
+		count = -1
 	}
-	for _, upstreamModel := range mapping {
+	if count != len(mapping) {
+		return infraerrors.BadRequest("IMAGE_ONLY_MODEL_MAPPING_INVALID", "image_only model_mapping must contain non-empty model names")
+	}
+	for publicModel, upstreamModel := range mapping {
+		// The dashboard may include this family name alongside the two
+		// concrete variants. Preserve an identity whitelist entry, but never
+		// send it upstream as an inferred variant.
+		if publicModel == "gpt-image-2.5" && upstreamModel == publicModel {
+			continue
+		}
 		upstreamModel = strings.TrimSpace(upstreamModel)
 		if !IsCangyuanImageModel(upstreamModel) {
 			return infraerrors.BadRequest(
 				"IMAGE_ONLY_MODEL_MAPPING_INVALID",
-				"image_only model_mapping targets must be gpt-image-2-1k/2k/4k, gpt-image-2.5-flare-1k/2k/4k, or gpt-image-2.5-sunburst-1k/2k/4k",
+				"image_only model_mapping targets must be supported Cangyuan GPT Image models",
 			)
 		}
 	}

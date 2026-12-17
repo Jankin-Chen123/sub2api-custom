@@ -127,21 +127,13 @@ func TestNormalizeAccountPurposeExtraValidatesDedicatedCredentials(t *testing.T)
 			errorText: "API key",
 		},
 		{
-			name: "mapping",
-			credentials: map[string]any{
-				"base_url": "https://ai.cangyuansuanli.cn",
-				"api_key":  "secret",
-			},
-			errorText: "model_mapping",
-		},
-		{
 			name: "unsupported target",
 			credentials: map[string]any{
 				"base_url":      "https://ai.cangyuansuanli.cn",
 				"api_key":       "secret",
 				"model_mapping": map[string]any{"image": "other-image-model"},
 			},
-			errorText: "gpt-image-2-1k",
+			errorText: "supported Cangyuan GPT Image models",
 		},
 	}
 

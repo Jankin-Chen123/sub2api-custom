@@ -6,7 +6,6 @@ export type SelectableImageWorkbenchQuality = Exclude<ImageWorkbenchQuality, 'au
 export interface ImageWorkbenchModelCapabilities {
   value: ImageWorkbenchModel
   label: string
-  tier: '1K' | '2K' | '4K'
   defaultSize: string
   defaultQuality: SelectableImageWorkbenchQuality
   maxPixels: number
@@ -14,42 +13,25 @@ export interface ImageWorkbenchModelCapabilities {
   aspectRatios: readonly string[]
 }
 
-// Cangyuan's fixed-resolution GPT Image models currently share the same
-// documented quality and ratio sets. Keep these capabilities attached to each
-// model so the workbench remains correct if a model family diverges later.
-const FIXED_MODEL_QUALITIES = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-const FIXED_MODEL_ASPECT_RATIOS = ['1:1', '16:9', '9:16', '3:2', '2:3', '4:3', '3:4', '21:9'] as const
-
 export const IMAGE_WORKBENCH_MODELS: readonly ImageWorkbenchModelCapabilities[] = [
-  imageModel('gpt-image-2-1k', '1K · gpt-image-2-1k', '1K', '1024x1024', 1_048_576),
-  imageModel('gpt-image-2-2k', '2K · gpt-image-2-2k', '2K', '2048x2048', 4_194_304),
-  imageModel('gpt-image-2-4k', '4K · gpt-image-2-4k', '4K', '3840x2160', IMAGE_DIMENSION_MAX_PIXELS),
-  imageModel('gpt-image-2.5-flare-1k', '1K · GPT Image 2.5 Flare', '1K', '1024x1024', 1_048_576),
-  imageModel('gpt-image-2.5-flare-2k', '2K · GPT Image 2.5 Flare', '2K', '2048x2048', 4_194_304),
-  imageModel('gpt-image-2.5-flare-4k', '4K · GPT Image 2.5 Flare', '4K', '3840x2160', IMAGE_DIMENSION_MAX_PIXELS),
-  imageModel('gpt-image-2.5-sunburst-1k', '1K · GPT Image 2.5 Sunburst', '1K', '1024x1024', 1_048_576),
-  imageModel('gpt-image-2.5-sunburst-2k', '2K · GPT Image 2.5 Sunburst', '2K', '2048x2048', 4_194_304),
-  imageModel('gpt-image-2.5-sunburst-4k', '4K · GPT Image 2.5 Sunburst', '4K', '3840x2160', IMAGE_DIMENSION_MAX_PIXELS)
+  imageModel('gpt-image-2', 'GPT Image 2'),
+  imageModel('gpt-image-2.5-flare', 'GPT Image 2.5 Flare'),
+  imageModel('gpt-image-2.5-sunburst', 'GPT Image 2.5 Sunburst'),
+  imageModel('gpt-image-2.6-flare', 'GPT Image 2.6 Flare'),
+  imageModel('gpt-image-2.6-sunburst', 'GPT Image 2.6 Sunburst')
 ]
 
 const MODEL_CAPABILITIES = new Map(IMAGE_WORKBENCH_MODELS.map(model => [model.value, model]))
 
-function imageModel(
-  value: ImageWorkbenchModel,
-  label: string,
-  tier: ImageWorkbenchModelCapabilities['tier'],
-  defaultSize: string,
-  maxPixels: number
-): ImageWorkbenchModelCapabilities {
+function imageModel(value: ImageWorkbenchModel, label: string): ImageWorkbenchModelCapabilities {
   return {
     value,
     label,
-    tier,
-    defaultSize,
+    defaultSize: '1024x1024',
     defaultQuality: 'medium',
-    maxPixels,
-    qualities: FIXED_MODEL_QUALITIES,
-    aspectRatios: FIXED_MODEL_ASPECT_RATIOS
+    maxPixels: IMAGE_DIMENSION_MAX_PIXELS,
+    qualities: ['low', 'medium', 'high', 'xhigh', 'max'],
+    aspectRatios: ['1:1', '16:9', '9:16', '3:2', '2:3', '4:3', '3:4', '21:9']
   }
 }
 

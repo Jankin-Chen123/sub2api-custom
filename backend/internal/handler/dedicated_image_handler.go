@@ -47,7 +47,7 @@ func NewDedicatedImageHandler(
 	h := &DedicatedImageHandler{
 		orchestrator: orchestrator, repo: repo, results: results, payloads: payloads, billing: billing,
 		worker: worker, openAI: openAI, imageStorage: imageStorage,
-		syncTimeout: 3 * time.Minute, codexHeartbeat: 15 * time.Second, maxReadBytes: 64 << 20,
+		syncTimeout: 6 * time.Minute, codexHeartbeat: 15 * time.Second, maxReadBytes: 64 << 20,
 	}
 	if cfg != nil {
 		h.enabled = cfg.DedicatedImage.Enabled
@@ -102,7 +102,7 @@ func (h *DedicatedImageHandler) Dispatch(c *gin.Context, fallback gin.HandlerFun
 		return
 	}
 	codexNativeImage := h.normalizeCodexNativeImageRequest(c, parsed)
-	if isDedicatedCangyuanModel(parsed.Model) {
+	if _, legacy := service.CangyuanImageModelTier(parsed.Model); legacy {
 		if err := normalizeExplicitDedicatedImageRequest(parsed); err != nil {
 			h.writeServiceError(c, err)
 			return
@@ -155,7 +155,7 @@ func (h *DedicatedImageHandler) submit(c *gin.Context, body []byte, parsed *serv
 		h.openAI.openAISecurityAuditError(c, decision)
 		return
 	}
-	imageRelease, acquired := h.openAI.acquireImageGenerationSlot(c, false, parsed.Model)
+	imageRelease, acquired := h.openAI.acquireImageGenerationSlot(c, false, service.CangyuanRequestTier(parsed.Model, parsed.Size))
 	if !acquired {
 		return
 	}
@@ -193,7 +193,7 @@ func (h *DedicatedImageHandler) submit(c *gin.Context, body []byte, parsed *serv
 		subscriptionID = &subscription.ID
 	}
 
-	tier := dedicatedImageModelTier(parsed.Model)
+	tier := service.CangyuanRequestTier(parsed.Model, parsed.Size)
 	costEstimate, err := service.EstimateDedicatedImageCostSnapshot(h.billing, apiKey, parsed.Model, tier)
 	if err != nil {
 		h.writeError(c, http.StatusServiceUnavailable, "image_orchestration_unavailable", "image price could not be resolved")

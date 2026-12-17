@@ -108,9 +108,8 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
       if (draft) {
         const savedForm = draft.form || ({} as ImageWorkbenchDraft['form'])
         form.apiKeyId = Number(savedForm.apiKeyId) || 0
-        form.model = IMAGE_WORKBENCH_MODELS.some(model => model.value === savedForm.model)
-          ? (savedForm.model as ImageWorkbenchModel)
-          : 'gpt-image-2-1k'
+        const baseModel = String(savedForm.model ?? '').replace(/-[124]k$/i, '')
+        form.model = IMAGE_WORKBENCH_MODELS.find(model => model.value === baseModel)?.value ?? 'gpt-image-2'
         const modelCapabilities = imageWorkbenchModelCapabilities(form.model)
         form.quality = isImageWorkbenchQualityAllowed(form.model, savedForm.quality)
           ? savedForm.quality

@@ -41,6 +41,20 @@
 
       <div>
         <label class="input-label">{{ t('imageWorkbench.form.dimensions') }}</label>
+        <div class="mb-2 grid grid-cols-3 gap-1.5">
+          <button
+            v-for="preset in sizePresets"
+            :key="preset.size"
+            type="button"
+            :data-testid="'image-size-' + preset.label"
+            :aria-pressed="width + 'x' + height === preset.size"
+            class="rounded-lg border px-1 py-1.5 text-xs font-bold transition aria-pressed:border-[#e39c64] aria-pressed:bg-[#fff1de] aria-pressed:text-[#8a4515] dark:aria-pressed:bg-primary-950"
+            @click="$emit('select-size', preset.size)"
+          >
+            {{ preset.label }}
+            <span class="block text-[11px] font-normal">{{ preset.size.replace('x', '×') }}</span>
+          </button>
+        </div>
         <div class="grid grid-cols-4 gap-1.5">
           <button
             v-for="ratio in availableAspectRatios"
@@ -75,7 +89,7 @@
         </div>
 
         <p v-if="dimensionErrorMessage" class="mt-2 text-xs leading-5 text-red-600 dark:text-red-400">{{ dimensionErrorMessage }}</p>
-        <p v-else class="input-hint">{{ t('imageWorkbench.form.dimensionLimitsHint', { tier: selectedModelTier, maxEdge: selectedModelMaxEdge, maxPixels: formatInteger(selectedModelMaxPixels) }) }}</p>
+        <p v-else class="input-hint">{{ t('imageWorkbench.form.dimensionLimitsHint', { maxEdge: selectedModelMaxEdge, maxPixels: formatInteger(selectedModelMaxPixels) }) }}</p>
         <p v-if="experimentalDimensions" class="mt-1 text-xs leading-5 text-amber-600 dark:text-amber-400">{{ t('imageWorkbench.form.experimentalHint') }}</p>
       </div>
 
@@ -159,7 +173,6 @@ const props = defineProps<{
   height: number
   selectedModelMaxEdge: number
   selectedModelMaxPixels: number
-  selectedModelTier: string
   dimensionErrorMessage: string
   experimentalDimensions: boolean
   prompt: string
@@ -178,6 +191,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'submit'): void
   (e: 'reset'): void
+  (e: 'select-size', size: string): void
   (e: 'select-aspect-ratio', ratio: string): void
   (e: 'normalize-dimensions'): void
   (e: 'reference-files', event: Event): void
@@ -193,6 +207,11 @@ const emit = defineEmits<{
   (e: 'update:referenceUrlInput', value: string): void
 }>()
 
+const sizePresets = [
+  { label: '1K', size: '1024x1024' },
+  { label: '2K', size: '2048x2048' },
+  { label: '4K', size: '3840x2160' }
+]
 const { t } = useI18n()
 const isReferenceDragOver = ref(false)
 const referenceInputRef = ref<HTMLInputElement | null>(null)

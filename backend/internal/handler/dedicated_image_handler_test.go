@@ -87,7 +87,7 @@ func TestDedicatedImageDispatchDisabledPreservesFallbackBody(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, rec.Code)
 }
 
-func TestNormalizeCodexNativeImageRequestUsesDedicated1KAndBase64(t *testing.T) {
+func TestNormalizeCodexNativeImageRequestUsesBaseModelAndBase64(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
@@ -98,7 +98,7 @@ func TestNormalizeCodexNativeImageRequestUsesDedicated1KAndBase64(t *testing.T) 
 	}
 
 	require.True(t, (&DedicatedImageHandler{}).normalizeCodexNativeImageRequest(c, parsed))
-	require.Equal(t, service.CangyuanImageModel1K, parsed.Model)
+	require.Equal(t, service.CangyuanImageBaseModel, parsed.Model)
 	require.Empty(t, parsed.Size)
 	require.False(t, parsed.ExplicitSize)
 	require.Equal(t, "b64_json", parsed.ResponseFormat)
@@ -134,7 +134,7 @@ func TestNormalizeCodexNativeImageRequestDoesNotAliasOrdinaryClients(t *testing.
 	require.Equal(t, "auto", parsed.Size)
 }
 
-func TestNormalizeDedicatedImageAliasRequestSelectsSmallestCompatibleTier(t *testing.T) {
+func TestNormalizeDedicatedImageAliasRequestUsesIndependentDimensions(t *testing.T) {
 	tests := []struct {
 		name      string
 		model     string
@@ -143,13 +143,13 @@ func TestNormalizeDedicatedImageAliasRequestSelectsSmallestCompatibleTier(t *tes
 		wantModel string
 		wantSize  string
 	}{
-		{name: "legacy 1K", model: "gpt-image-1", size: "1024x1024", wantModel: service.CangyuanImageModel1K, wantSize: "1024x1024"},
-		{name: "legacy 1.5 2K", model: "gpt-image-1.5", size: "1536x1024", wantModel: service.CangyuanImageModel2K, wantSize: "1536x1024"},
-		{name: "current 4K", model: "gpt-image-2", size: "3840x2160", wantModel: service.CangyuanImageModel4K, wantSize: "3840x2160"},
-		{name: "auto defaults to 1K", model: "gpt-image-2", size: "auto", wantModel: service.CangyuanImageModel1K},
-		{name: "tier size alias", model: "gpt-image-2", size: "2K", wantModel: service.CangyuanImageModel2K},
-		{name: "image size tier hint", model: "gpt-image-2", imageSize: "4k", wantModel: service.CangyuanImageModel4K},
-		{name: "image size dimension hint", model: "gpt-image-2", imageSize: "1536x1024", wantModel: service.CangyuanImageModel2K, wantSize: "1536x1024"},
+		{name: "legacy 1K", model: "gpt-image-1", size: "1024x1024", wantModel: service.CangyuanImageBaseModel, wantSize: "1024x1024"},
+		{name: "legacy 1.5 2K", model: "gpt-image-1.5", size: "1536x1024", wantModel: service.CangyuanImageBaseModel, wantSize: "1536x1024"},
+		{name: "current 4K", model: "gpt-image-2", size: "3840x2160", wantModel: service.CangyuanImageBaseModel, wantSize: "3840x2160"},
+		{name: "auto defaults to 1K", model: "gpt-image-2", size: "auto", wantModel: service.CangyuanImageBaseModel},
+		{name: "tier size alias", model: "gpt-image-2", size: "2K", wantModel: service.CangyuanImageBaseModel, wantSize: "2048x2048"},
+		{name: "image size tier hint", model: "gpt-image-2", imageSize: "4k", wantModel: service.CangyuanImageBaseModel, wantSize: "3840x2160"},
+		{name: "image size dimension hint", model: "gpt-image-2", imageSize: "1536x1024", wantModel: service.CangyuanImageBaseModel, wantSize: "1536x1024"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,7 +165,7 @@ func TestNormalizeDedicatedImageAliasRequestSelectsSmallestCompatibleTier(t *tes
 			require.Equal(t, tt.wantSize != "", parsed.ExplicitSize)
 			require.Empty(t, parsed.ImageSize)
 			require.Empty(t, parsed.OutputResolution)
-			require.Equal(t, dedicatedImageModelTier(tt.wantModel), parsed.SizeTier)
+			require.Equal(t, service.CangyuanRequestTier(tt.wantModel, tt.wantSize), parsed.SizeTier)
 		})
 	}
 }

@@ -1,6 +1,12 @@
 import { apiClient } from './client'
 
 export type ImageWorkbenchModel =
+  | 'gpt-image-2'
+  | 'gpt-image-2.5-flare'
+  | 'gpt-image-2.5-sunburst'
+  | 'gpt-image-2.6-flare'
+  | 'gpt-image-2.6-sunburst'
+  // Historical jobs and cached drafts can still have fixed-tier model IDs.
   | 'gpt-image-2-1k'
   | 'gpt-image-2-2k'
   | 'gpt-image-2-4k'
@@ -10,8 +16,6 @@ export type ImageWorkbenchModel =
   | 'gpt-image-2.5-sunburst-1k'
   | 'gpt-image-2.5-sunburst-2k'
   | 'gpt-image-2.5-sunburst-4k'
-// auto is retained for historical jobs/drafts; new workbench submissions only
-// expose the quality values documented for Cangyuan's fixed-resolution models.
 export type ImageWorkbenchQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ImageWorkbenchStatus = 'queued' | 'in_progress' | 'completed' | 'failed' | 'submission_unknown'
 
@@ -66,7 +70,7 @@ export async function createJob(payload: CreateImageWorkbenchJobRequest, idempot
   return data
 }
 
-export async function estimateCost(payload: { api_key_id: number; model: ImageWorkbenchModel }): Promise<ImageWorkbenchCostEstimate> {
+export async function estimateCost(payload: { api_key_id: number; model: ImageWorkbenchModel; size?: string }): Promise<ImageWorkbenchCostEstimate> {
   const { data } = await apiClient.post<ImageWorkbenchCostEstimate>('/user/image-workbench/estimate', payload)
   return data
 }

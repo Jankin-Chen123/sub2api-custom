@@ -411,6 +411,7 @@
 
             <ModelWhitelistSelector
               ref="grokApiKeyWhitelistRef"
+              :image-only="accountPurpose === 'image_only'"
               v-show="modelRestrictionMode === 'whitelist'"
               v-model="allowedModels"
               :model-mappings="modelMappings"
@@ -3568,7 +3569,7 @@ import type {
 } from '@/types'
 import {
   CANGYUAN_BASE_URL,
-  CANGYUAN_IMAGE_MODEL_MAPPINGS,
+  isLegacyCangyuanPreset,
   applyAccountPurpose,
   resolveAccountPurpose
 } from '@/components/account/accountPurpose'
@@ -4718,11 +4719,11 @@ const form = reactive({
 const accountPurpose = ref<AccountPurpose>('general')
 
 watch(accountPurpose, (purpose, previousPurpose) => {
-  if (purpose !== 'image_only' || previousPurpose === 'image_only') return
+  if (syncingForm.value || purpose !== 'image_only' || previousPurpose === 'image_only') return
   editBaseUrl.value = CANGYUAN_BASE_URL
-  modelRestrictionMode.value = 'mapping'
+  modelRestrictionMode.value = 'whitelist'
   allowedModels.value = []
-  modelMappings.value = CANGYUAN_IMAGE_MODEL_MAPPINGS.map(mapping => ({ ...mapping }))
+  modelMappings.value = []
   openaiPassthroughEnabled.value = false
   upstreamBillingAutoProbeEnabled.value = false
 })
@@ -4795,7 +4796,8 @@ const normalizePoolModeRetryCount = (value: number) => {
 }
 
 const loadModelRestrictionFromMapping = (rawMapping?: Record<string, unknown>) => {
-  const parsed = splitModelMappingObject(rawMapping)
+  const legacy = accountPurpose.value === 'image_only' && isLegacyCangyuanPreset(rawMapping)
+  const parsed = splitModelMappingObject(legacy ? undefined : rawMapping)
   allowedModels.value = parsed.allowedModels
   modelMappings.value = parsed.modelMappings
   modelRestrictionMode.value =

@@ -913,7 +913,29 @@ func TestOpenAIGatewayService_AccountPurposeIsolation(t *testing.T) {
 		require.Equal(t, imageOnly.ID, selection.Account.ID)
 	})
 
-	t.Run("dedicated image execution skips image-only account without model mapping", func(t *testing.T) {
+	t.Run("base model schedules without a mapping", func(t *testing.T) {
+		base := imageOnly
+		base.Credentials = map[string]any{"base_url": "https://ai.cangyuansuanli.cn/v1", "api_key": "test-key"}
+		selection, _, err := newSvc([]Account{general, base}).SelectAccountWithSchedulerForDedicatedImages(ctx, &groupID, "", "gpt-image-2.6-sunburst", nil, OpenAIImagesCapabilityNative, false)
+		require.NoError(t, err)
+		require.NotNil(t, selection)
+		require.Equal(t, base.ID, selection.Account.ID)
+	})
+	t.Run("worker routes explicit pixels to an account that accepts 4K", func(t *testing.T) {
+		small, large := imageOnly, imageOnly
+		small.Credentials = nil
+		large.Credentials = nil
+		small.Extra = map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly, AccountExtraOpenAIImageSizeTiers: []string{"1K"}}
+		large.Extra = map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly, AccountExtraOpenAIImageSizeTiers: []string{"4K"}}
+		large.ID = 37103
+		large.Priority = 10
+		selector := DedicatedImageAccountSelector{Gateway: newSvc([]Account{small, large})}
+		lease, err := selector.Select(ctx, &ImageGenerationJob{GroupID: &groupID, PublicModel: CangyuanImageBaseModel, RequestedSize: stringPointer("3840x2160")})
+		require.NoError(t, err)
+		defer lease.Release()
+		require.Equal(t, large.ID, lease.Account.ID)
+	})
+	t.Run("dedicated image execution skips image-only account with a different whitelist", func(t *testing.T) {
 		badMapping := imageOnly
 		badMapping.ID = 37104
 		badMapping.Credentials = map[string]any{

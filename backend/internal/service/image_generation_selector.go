@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -67,8 +66,14 @@ func (s *DedicatedImageAccountSelector) Select(ctx context.Context, job *ImageGe
 	if s.Config != nil {
 		allowGeneralFallback = s.Config.DedicatedImageRuntime().FallbackToGeneral
 	}
+	// The worker runs outside the HTTP request. Restore size routing from
+	// the durable job so account restrictions apply to Codex and workbench jobs.
+	size := imageGenerationStringValue(job.RequestedSize)
+	if tier, legacy := CangyuanImageModelTier(job.PublicModel); legacy {
+		size = tier
+	}
 	selection, _, err := s.Gateway.SelectAccountWithSchedulerForDedicatedImages(
-		ctx,
+		WithOpenAIImageSizeRouting(ctx, size),
 		job.GroupID,
 		job.JobID,
 		job.PublicModel,
@@ -156,7 +161,7 @@ func (s *DedicatedImageAccountSelector) AcquireExecution(ctx context.Context, jo
 		groupID = *job.GroupID
 	}
 	tier := ""
-	if strings.Contains(strings.ToLower(strings.TrimSpace(job.PublicModel)), "4k") {
+	if imageGenerationJobBillingTier(job) == ImageBillingSize4K {
 		tier = ImageConcurrencyTier4K
 	}
 	return s.ImageAdmission.Acquire(ctx, ImageGenerationAdmissionRequest{

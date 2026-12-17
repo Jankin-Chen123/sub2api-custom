@@ -68,7 +68,6 @@ func TestImageGenerationOrchestratorWorkerFakeUpstreamCompletesDurableWorkbenchJ
 		Extra: map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly},
 		Credentials: map[string]any{
 			"api_key": "fake-cangyuan-key", "base_url": fake.server.URL,
-			"model_mapping": map[string]any{CangyuanImageModel1K: CangyuanImageModel1K},
 		},
 	}
 	repo := &imageGenerationFlowRepo{imageWorkerRepo: &imageWorkerRepo{}}
@@ -78,7 +77,7 @@ func TestImageGenerationOrchestratorWorkerFakeUpstreamCompletesDurableWorkbenchJ
 	job, replayed, err := orchestrator.Create(context.Background(), CreateDedicatedImageJobParams{
 		UserID: userID, APIKeyID: apiKeyID, GroupID: &groupID,
 		Source: ImageGenerationJobSourceWorkbench, Operation: ImageGenerationJobOperationGeneration,
-		PublicModel: CangyuanImageModel1K,
+		PublicModel: CangyuanImageBaseModel,
 		Request: CangyuanImageRequest{
 			Prompt: "a small orange puppy on a clean pastel background",
 			Size:   "1024x1024", N: 1, Async: true, ResponseFormat: "b64_json",
@@ -127,7 +126,7 @@ func TestImageGenerationOrchestratorWorkerFakeUpstreamCompletesDurableWorkbenchJ
 
 	require.Equal(t, ImageGenerationJobStatusCompleted, repo.job.Status)
 	require.Equal(t, int64(707), *repo.job.AccountID)
-	require.Equal(t, CangyuanImageModel1K, *repo.job.UpstreamModel)
+	require.Equal(t, CangyuanImageBaseModel, *repo.job.UpstreamModel)
 	require.Equal(t, "generation/task-1", *repo.job.UpstreamTaskID)
 	require.Len(t, repo.job.ResultObjectRefs, 1)
 	require.True(t, strings.HasPrefix(repo.job.ResultObjectRefs[0], "workbench-results/"))

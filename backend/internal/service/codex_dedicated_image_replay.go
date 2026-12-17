@@ -23,10 +23,15 @@ func (b *CodexDedicatedImageBridge) buildDedicatedImageFunctionCallOutput(plan *
 	}
 	output := "Dedicated image generation completed. The generated image was returned to the user."
 	if plan != nil {
-		output = fmt.Sprintf(
-			"Dedicated image generation completed for model %s at %s. The generated image was returned to the user.",
-			normalizeDedicatedImageModel(plan.Model), dedicatedImageTierForModel(plan.Model),
-		)
+		model := normalizeDedicatedImageModel(plan.Model)
+		size := codexDedicatedImagePlanSize(plan)
+		if size == "" {
+			size = dedicatedImageTierForModel(plan.Model)
+		}
+		if size != "" {
+			model += " with requested size " + size
+		}
+		output = fmt.Sprintf("Dedicated image generation completed for model %s. The generated image was returned to the user.", model)
 	}
 	value := map[string]any{
 		"type":    "function_call_output",

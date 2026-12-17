@@ -1370,14 +1370,14 @@ dedicated_image:
   codex_bridge_enabled: false
   # Optional and explicit: allow the durable image worker to use a general
   # account only when it has HTTPS/API-key credentials and an explicit mapping
-  # to a Cangyuan gpt-image-2-1k/2k/4k model. This is not generic OpenAI Images.
+  # to a supported model on a Cangyuan endpoint (or a legacy tier mapping).
   fallback_to_general: false
   lease_duration_seconds: 60
   poll_interval_seconds: 2
   retry_delay_seconds: 10
   idle_delay_milliseconds: 500
   recovery_interval_seconds: 60
-  sync_wait_timeout_seconds: 180
+  sync_wait_timeout_seconds: 360
   payload_ttl_hours: 6
   max_submit_attempts: 3
   recovery_limit: 100

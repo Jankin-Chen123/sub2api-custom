@@ -414,7 +414,7 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 		GroupID: &groupID,
 		Group: &service.Group{
 			ID: groupID, Platform: service.PlatformOpenAI,
-			AllowImageGeneration: true, RateMultiplier: 1, ImagePrice1K: &price,
+			AllowImageGeneration: true, RateMultiplier: 1, ImagePrice4K: &price,
 		},
 	}
 
@@ -445,7 +445,7 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	defer runtime.Stop()
 	h := NewDedicatedImageHandler(orchestrator, repo, nil, payloads, billing, runtime, openAI, nil, cfg)
 
-	estimateReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/estimate", bytes.NewReader([]byte(`{"api_key_id":22,"model":"gpt-image-2.5-sunburst-1k"}`)))
+	estimateReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/estimate", bytes.NewReader([]byte(`{"api_key_id":22,"model":"gpt-image-2.6-sunburst","size":"3840x2160"}`)))
 	estimateReq.Header.Set("Content-Type", "application/json")
 	estimateRec := httptest.NewRecorder()
 	estimateCtx, _ := gin.CreateTestContext(estimateRec)
@@ -455,10 +455,11 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	require.Equal(t, http.StatusOK, estimateRec.Code)
 	var estimateResponse map[string]any
 	require.NoError(t, json.Unmarshal(estimateRec.Body.Bytes(), &estimateResponse))
-	require.Equal(t, service.CangyuanImage25SunburstModel1K, estimateResponse["model"])
+	require.Equal(t, "gpt-image-2.6-sunburst", estimateResponse["model"])
+	require.Equal(t, "4K", estimateResponse["size_tier"])
 	require.Equal(t, 0.1, estimateResponse["estimated_cost"])
 
-	body := []byte(`{"api_key_id":22,"model":"gpt-image-2.5-sunburst-1k","prompt":"draw a small orange puppy","size":"1024x1024","quality":"max"}`)
+	body := []byte(`{"api_key_id":22,"model":"gpt-image-2.6-sunburst","prompt":"draw a small orange puppy","size":"3840x2160","quality":"max"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/jobs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -473,7 +474,7 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	job := repo.jobs[0]
 	require.Equal(t, service.ImageGenerationJobSourceWorkbench, job.Source)
 	require.Equal(t, service.ImageGenerationJobOperationGeneration, job.Operation)
-	require.Equal(t, service.CangyuanImage25SunburstModel1K, job.PublicModel)
+	require.Equal(t, "gpt-image-2.6-sunburst", job.PublicModel)
 	require.NotNil(t, job.DisplayName)
 	require.Equal(t, "draw a small orange puppy", *job.DisplayName)
 	require.NotNil(t, job.PayloadObjectRef)
@@ -481,6 +482,7 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	require.NotNil(t, stored)
 	require.Equal(t, "draw a small orange puppy", stored.Request.Prompt)
 	require.Equal(t, "max", stored.Request.Quality)
+	require.Equal(t, "3840x2160", stored.Request.Size)
 	require.True(t, stored.Request.Async)
 	require.Empty(t, stored.Request.AspectRatio)
 	require.Empty(t, stored.Request.ImageSize)

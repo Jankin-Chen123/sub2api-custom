@@ -331,7 +331,7 @@ export async function testImageAccount(
     status: string
     completed: boolean
     duration_ms: number
-  }>(`/admin/accounts/${id}/test-image`, payload, { timeout: 210000 })
+  }>(`/admin/accounts/${id}/test-image`, payload, { timeout: 390000 })
   return data
 }
 

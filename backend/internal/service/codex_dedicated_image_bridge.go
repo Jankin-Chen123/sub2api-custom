@@ -103,7 +103,7 @@ func NewCodexDedicatedImageBridge(
 ) *CodexDedicatedImageBridge {
 	b := &CodexDedicatedImageBridge{
 		gateway: gateway, orchestrator: orchestrator, repo: repo, results: results, payloads: payloads, queue: queue,
-		billing: billing, worker: worker, syncTimeout: 3 * time.Minute,
+		billing: billing, worker: worker, syncTimeout: 6 * time.Minute,
 		sseKeepalive: 10 * time.Second,
 		maxReadBytes: 64 << 20,
 		replays:      make(map[string]codexDedicatedImageReplay),
@@ -421,7 +421,7 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 		billingType = BillingTypeSubscription
 		subscriptionID = &subscription.ID
 	}
-	tier := dedicatedImageTierForModel(plan.Model)
+	tier := CangyuanRequestTier(plan.Model, codexDedicatedImagePlanSize(plan))
 	cost, err := EstimateDedicatedImageCostSnapshot(b.billing, apiKey, plan.Model, tier)
 	if err != nil {
 		return nil, err
@@ -578,6 +578,11 @@ func (b *CodexDedicatedImageBridge) buildCodexImageResponse(ctx context.Context,
 		"id": itemID, "type": "image_generation_call", "status": "completed",
 		"result": result.Base64, "revised_prompt": plan.Prompt,
 		"output_format": result.OutputFormat,
+	}
+	// Report the decoded dimensions, even if a provider returned a
+	// different size than requested.
+	if result.ActualSize != "" {
+		item["size"] = result.ActualSize
 	}
 	output := make([]any, 0, len(plan.PartialText)+1)
 	for index, text := range plan.PartialText {

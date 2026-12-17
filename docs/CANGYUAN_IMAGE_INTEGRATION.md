@@ -1,6 +1,6 @@
 # 沧元专用生图集成开发指南
 
-> 状态：Images API、持久任务、专用调度、用户工作台与 Codex HTTP/SSE/WebSocket 两阶段桥接代码已实现，默认关闭；真实沧元 generation、异步轮询、1K/2K/4K、JSON 基础 edit、multipart 重复 `image`、multipart mask 和 1K `b64_json` 已完成脱敏 POC。JSON-mask 直传实测返回 502，代码已改为在资产归一化后内部使用 multipart；本机 Codex CLI 0.116.0 的 HTTP/SSE 与 WebSocket 图片呈现已通过本地 fake-upstream 验证，Responses Lite 和完整断线/usage 语义仍未完成。日期：2026-08-06。
+> 2026-12-17 更新。新版沧元使用基础模型，尺寸和画质分开传递。旧版 POC 的结果仅供历史排查。上线前请检查生图任务、Worker、Codex 桥接、分组权限和对象存储配置。
 
 本文说明如何在 sub2api 的同一分组中安全混用普通账号与沧元专用生图账号，并为直接 Images API、Codex 自动生图和用户生图工作台提供统一执行基础。行为验收以 `openspec/changes/add-cangyuan-dedicated-image-routing/` 为准。
 
@@ -26,7 +26,7 @@ dedicated_image:
   retry_delay_seconds: 10
   idle_delay_milliseconds: 500
   recovery_interval_seconds: 60
-  sync_wait_timeout_seconds: 180
+  sync_wait_timeout_seconds: 360
   payload_ttl_hours: 6
   max_submit_attempts: 3
   recovery_limit: 100
@@ -38,12 +38,12 @@ dedicated_image:
 
 ## 1. 最终用户体验
 
-管理员把沧元 API Key 作为一个现有 OpenAI API Key 账号加入目标组，账号用途选择“生图专用账号（沧元）”，配置 Base URL 和允许的 1K/2K/4K 模型。用户仍只持有自己的 Sub2API API Key。
+管理员把沧元 API Key 作为一个现有 OpenAI API Key 账号加入目标组，账号用途选择“生图专用账号（沧元）”，使用预填的 Base URL，模型限制可留空。用户仍只持有自己的 Sub2API API Key。
 
 - 普通聊天、写代码、工具调用：继续使用组内普通账号。
 - 直接调用 Images API：优先使用组内沧元账号。
 - Codex 明确要求生图：原普通账号先理解当前完整对话并整理图片计划，沧元只执行图片生成，结果回到同一 Codex 任务。
-- 生图工作台：用户选择自己的 Sub2API API Key、模型档位和图片参数，提交后查看进度和下载结果。
+- 生图工作台：用户选择自己的 Sub2API API Key、基础模型、尺寸和画质，提交后查看进度和下载结果。
 
 这不是把用户对话“切给沧元”。文本会话和图片任务是两条关联但独立的链路。
 
@@ -81,12 +81,7 @@ dedicated_image:
   },
   "credentials": {
     "api_key": "<encrypted by existing account flow>",
-    "base_url": "https://ai.cangyuansuanli.cn",
-    "model_mapping": {
-      "gpt-image-2-1k": "gpt-image-2-1k",
-      "gpt-image-2-2k": "gpt-image-2-2k",
-      "gpt-image-2-4k": "gpt-image-2-4k"
-    }
+    "base_url": "https://ai.cangyuansuanli.cn/v1"
   }
 }
 ```
@@ -97,8 +92,8 @@ dedicated_image:
 - 缺失默认 `general`，因此数据库不需要为旧账号补写数据。
 - `image_only` 第一版必须是 OpenAI API Key 账号；UI 明确标注沧元。
 - Base URL 不应要求管理员手写 `/v1/images/...`。
-- `model_mapping` 同时是公开模型映射和账号模型白名单。
-- 不把“1K/2K/4K”做成账号类型；它们只是模型能力。
+- `model_mapping` 可选。仅旧界面生成的完整九条同名档位预设按未限制处理，部分白名单或自定义映射会继续生效。
+- 填写密钥即可，无需同步上游模型。
 
 ## 4. 路由算法
 
@@ -123,7 +118,7 @@ if stage in [text, image_planning]:
 if stage == image_execution:
     candidates = accounts where purpose == image_only
       and account belongs to resolved group
-      and mapped model exists
+      and model is supported and allowed by any explicit restrictions
       and account is enabled/healthy
       and concurrency is available
 
@@ -133,7 +128,7 @@ if stage == image_execution:
 
 过滤之后继续用现有 priority、并发和调度算法。用途过滤必须发生在所有重试和候选重建之前，防止普通请求从旁路进入 image-only。
 
-`fallback_to_general` 同时控制专线任务兜底与标准图片别名的入口兼容行为。对已经进入持久任务的请求，候选普通账号必须同时满足：OpenAI API Key 类型、HTTPS `base_url`、非空 `api_key`，并且 `model_mapping` 至少有一个目标是 `gpt-image-2-1k`、`gpt-image-2-2k` 或 `gpt-image-2-4k`。任务提交时仍会再次校验请求模型和映射；不兼容配置会终态失败，不会无限重试。对 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2` 这类已识别但沧元无法完整表达的 Images 请求，关闭回落时入口直接返回明确的 4xx；显式开启后才保留旧通用 Images 路由。生产环境建议保持关闭，避免不支持生图的普通账号产生连续 403/502。
+`fallback_to_general` 同时控制专线任务兜底与标准图片别名的入口兼容行为。对已经进入持久任务的请求，候选普通账号必须同时满足：OpenAI API Key 类型、HTTPS `base_url`、非空 `api_key`，并且明确映射到沧元官方地址的基础模型或旧版档位模型。任务提交时仍会再次校验请求模型和映射；不兼容配置会终态失败，不会无限重试。对 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2` 这类已识别但沧元无法完整表达的 Images 请求，关闭回落时入口直接返回明确的 4xx；显式开启后才保留旧通用 Images 路由。生产环境建议保持关闭，避免不支持生图的普通账号产生连续 403/502。
 
 ### 任务粘性
 
@@ -168,7 +163,7 @@ sequenceDiagram
 
 当前桥接在 HTTP `/responses`（`stream=false` 或 SSE）和 Responses WebSocket 执行上述流程。WebSocket 普通文本回合仍由 `general` 账号处理；规划器会回放此前的用户/助手输入，图片回合再创建持久任务并由 `image_only` 沧元账号执行。Responses Lite 仍保持原逻辑。
 
-文本模型通过内部 `sub2api_generate_image` 函数输出可验证结构，而不是只输出一段随意 prompt。当前 HTTP 桥接支持 `prompt`、`model`（1K/2K/4K）、可选 `size`、`aspect_ratio` 和 `quality`；服务端至少验证：
+文本模型通过内部 `sub2api_generate_image` 函数输出可验证结构，而不是只输出一段随意 prompt。当前 HTTP 桥接支持 `prompt`、`model`（基础模型）、可选 `resolution`、`size`、`aspect_ratio` 和 `quality`；服务端至少验证：
 
 - `prompt` 不为空且已展开“上述/之前”的关键内容。
 - resolution 与允许模型/尺寸一致。
@@ -187,21 +182,19 @@ sequenceDiagram
 ```text
 POST /v1/images/generations
 POST /v1/images/edits
-GET  /v1/images/generations/{task_id}
-GET  /v1/images/edits/{task_id}
+POST /v1/images/uploads
+GET  /v1/images/tasks/{task_id}
 ```
 
 ### 模型与尺寸
 
-| 模型 | 最大像素 | 示例 |
-| --- | ---: | --- |
-| `gpt-image-2-1k` | 1,048,576 | 1024×1024 |
-| `gpt-image-2-2k` | 4,194,304 | 2048×2048 |
-| `gpt-image-2-4k` | 8,294,400 | 3840×2160 |
+支持 `gpt-image-2`、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2.6-flare` 和 `gpt-image-2.6-sunburst`。可用模型与线路仍受上游密钥权限限制。
 
-通用约束：总像素至少 655,360；宽高为 16 的倍数；最长边不超过 3840；比例不超过 3:1；`n=1`。`quality` 不改变档位。若请求传 `image_size`/`output_resolution`，必须与模型一致。
-
-不要把“4K”直接改成 `4096x4096`。该尺寸同时超过最长边和 4K 档像素上限。
+- 无尺寸和画质要求时，省略 `size` 和 `quality`，由上游密钥的默认线路执行。自动值同样省略。
+- 在沧元官方地址提交时，若指定任一参数，适配器会按模型追加第三方原生线路 ID。该线路需要在上游开启，费用可能不同。指定线路不自动降级，线路变动时核对 `cangyuan_image_models.go` 与上游价格表。
+- 工作台和 Codex 的 1K、2K、4K 预设分别为 1024×1024、2048×2048、3840×2160。明确像素值优先。最长边不超过 3840，长宽比不超过 3 比 1，宽高为 16 的整数倍，总像素在 655,360 到 8,294,400 之间。单任务生成一张。
+- 新请求按尺寸计算站内价格和并发档位。无明确像素时沿用 1K 预估。站内预估与上游实际扣费可能不同。旧版带档位后缀的请求保留原有校验和计费，提交沧元前转换为基础模型与尺寸。
+- 官方域名自动使用 `direct-api.cangyuansuanli.cn`。通过 `async: true` 提交，优先轮询统一任务接口，仅在 404 或 405 时尝试同账号旧查询接口。不会因查询失败而重新提交。
 
 ### 参考图与 mask
 
@@ -278,7 +271,7 @@ submission_unknown
 - prompt、参考图、mask、base64、上游原始响应不能进入普通日志或 metrics label。
 - 工作台不使用 localStorage/sessionStorage 持久化输入内容。
 - 任务查询以当前用户和 API Key 所有权过滤；越权与不存在统一 404。
-- 管理员测试图片明确会产生费用，并限制低并发、默认 1K。
+- 管理员测试图片明确会产生费用，默认使用基础模型和上游默认参数。
 
 ## 11. 分阶段开发顺序
 

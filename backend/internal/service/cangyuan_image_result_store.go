@@ -270,6 +270,9 @@ func (s *CangyuanImageResultStore) copyResultToFile(ctx context.Context, file *o
 		return "", errors.New("image result download request is invalid")
 	}
 	req.Header.Set("Accept", "image/*")
+	if strings.HasSuffix(strings.ToLower(parsed.Hostname()), ".cangyuansuanli.cn") {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Sub2API Image Fetcher)")
+	}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return "", errors.New("image result download failed")
@@ -320,6 +323,9 @@ func (s *CangyuanImageResultStore) resolve(ctx context.Context, item CangyuanIma
 		return nil, errors.New("image result download request is invalid")
 	}
 	req.Header.Set("Accept", "image/*")
+	if strings.HasSuffix(strings.ToLower(parsed.Hostname()), ".cangyuansuanli.cn") {
+		req.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Sub2API Image Fetcher)")
+	}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		return nil, errors.New("image result download failed")

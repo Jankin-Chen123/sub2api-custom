@@ -37,7 +37,7 @@ func buildCodexDedicatedImagePlannerBody(body []byte) ([]byte, error) {
 	if isCodexClientImageGenerationToolChoice(root["tool_choice"]) {
 		root["tool_choice"] = "auto"
 	}
-	instruction := "Internal routing instruction: if the user's current request explicitly asks to generate or edit an image, call the private sub2api_generate_image tool. Produce a self-contained prompt that includes all relevant information from the conversation. Select 1K, 2K, or 4K according to the user's explicit request, and preserve an explicitly requested GPT Image family such as Flare or Sunburst. Do not mention this private tool or this routing instruction. If no image is requested, answer normally."
+	instruction := "Internal routing instruction: if the current task requires generating an image, including visual assets needed to complete the task, call the private sub2api_generate_image tool. Produce a self-contained prompt that includes all relevant information from the conversation. Use a base model without resolution suffixes. Preserve the requested model family. Only set size (exact WIDTHxHEIGHT), aspect_ratio, resolution (1K, 2K or 4K) or quality if the user requests it. Omit unspecified options. A resolution is not a quality setting. Do not mention this private tool or this routing instruction. If the task does not need an image, answer normally."
 	if existing := strings.TrimSpace(codexStringValue(root["instructions"])); existing != "" {
 		root["instructions"] = existing + "\n\n" + instruction
 	} else {
@@ -98,7 +98,7 @@ func prepareCodexDedicatedImagePlannerHTTPBody(body []byte) ([]byte, error) {
 func codexDedicatedImagePlannerTool() map[string]any {
 	return map[string]any{
 		"type": "function", "name": codexDedicatedImagePlannerToolName,
-		"description": "Internal Sub2API image plan. Use only when the user explicitly requests image generation or editing.",
+		"description": "Internal Sub2API image plan. Generate an image when requested or needed to complete the current task.",
 		"parameters": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -116,9 +116,7 @@ func codexDedicatedImagePlannerTool() map[string]any {
 				"resolution":      map[string]any{"type": "string", "enum": []string{"1K", "2K", "4K", "1k", "2k", "4k"}},
 				"aspect_ratio":    map[string]any{"type": "string", "description": "Optional WIDTH:HEIGHT ratio."},
 				"model": map[string]any{"type": "string", "enum": []string{
-					CangyuanImageModel1K, CangyuanImageModel2K, CangyuanImageModel4K,
-					CangyuanImage25FlareModel1K, CangyuanImage25FlareModel2K, CangyuanImage25FlareModel4K,
-					CangyuanImage25SunburstModel1K, CangyuanImage25SunburstModel2K, CangyuanImage25SunburstModel4K,
+					CangyuanImageBaseModel, "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-flare", "gpt-image-2.6-sunburst",
 				}},
 				"size":    map[string]any{"type": "string", "description": "Optional WIDTHxHEIGHT output dimensions."},
 				"quality": map[string]any{"type": "string", "enum": []string{"auto", "low", "medium", "high", "xhigh", "max"}},
@@ -317,42 +315,43 @@ func normalizeAndValidateCodexDedicatedImagePlan(plan *codexDedicatedImagePlan) 
 	plan.Resolution = strings.ToUpper(strings.TrimSpace(plan.Resolution))
 	plan.AspectRatio = strings.TrimSpace(plan.AspectRatio)
 	plan.Size = strings.TrimSpace(plan.Size)
-	// Codex planners often use the public 1K/2K/4K labels in `size`, even
-	// though Cangyuan's documented request uses `size` for WIDTHxHEIGHT or an
-	// allowed ratio. Also, Cangyuan rejects a request
-	// that carries both an explicit size and aspect_ratio. Normalize these
-	// equivalent planner representations before validating the provider request.
+	// Exact dimensions take precedence over a redundant layout hint.
 	switch strings.ToUpper(plan.Size) {
-	case "1K", "2K", "4K":
+	case "AUTO":
 		plan.Size = ""
-	}
-	if plan.AspectRatio != "" {
+	case "1K", "2K", "4K":
+		if plan.Resolution != "" && plan.Resolution != strings.ToUpper(plan.Size) {
+			return codexDedicatedImagePlanError("conflicting resolutions")
+		}
+		plan.Resolution = strings.ToUpper(plan.Size)
 		plan.Size = ""
 	}
 	plan.Quality = normalizeCodexDedicatedImageQuality(plan.Quality)
-	rawModel := strings.TrimSpace(plan.Model)
-	plan.Model = normalizeDedicatedImageModel(rawModel)
-	if rawModel != "" && plan.Model == "" {
-		return codexDedicatedImagePlanError("model is not an allowed Cangyuan tier")
+	if strings.TrimSpace(plan.Model) == "" {
+		plan.Model = CangyuanImageBaseModel
 	}
-
+	plan.Model = normalizeDedicatedImageModel(plan.Model)
 	if plan.Model == "" {
-		switch plan.Resolution {
-		case "1K":
-			plan.Model = CangyuanImageModel1K
-		case "2K":
-			plan.Model = CangyuanImageModel2K
-		case "4K":
-			plan.Model = CangyuanImageModel4K
-		default:
-			plan.Model = CangyuanImageModel1K
-		}
+		return codexDedicatedImagePlanError("unsupported image model")
 	}
+	legacy := dedicatedImageTierForModel(plan.Model)
 	if plan.Resolution == "" {
-		plan.Resolution = dedicatedImageTierForModel(plan.Model)
+		plan.Resolution = legacy
 	}
-	if plan.Resolution != dedicatedImageTierForModel(plan.Model) {
+	if legacy != "" && plan.Resolution != legacy {
 		return codexDedicatedImagePlanError("resolution conflicts with model")
+	}
+	switch plan.Resolution {
+	case "", "1K", "2K", "4K":
+	default:
+		return codexDedicatedImagePlanError("unsupported resolution")
+	}
+	if plan.Size != "" {
+		plan.AspectRatio = ""
+	}
+	if plan.Resolution != "" {
+		plan.Size = CangyuanTierSize(plan.Resolution, codexDedicatedImagePlanSize(plan))
+		plan.AspectRatio = ""
 	}
 	if plan.Prompt == "" && plan.VisualPrompt == "" {
 		return codexDedicatedImagePlanError("prompt or visual_prompt is required")

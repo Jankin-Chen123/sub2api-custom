@@ -165,7 +165,7 @@ describe('ImageWorkbenchView', () => {
     const vm = wrapper.vm as any
 
     expect(loadImageWorkbenchDraft).toHaveBeenCalledWith(42)
-    expect(vm.form.model).toBe('gpt-image-2-2k')
+    expect(vm.form.model).toBe('gpt-image-2')
     expect(vm.form.quality).toBe('high')
     expect(vm.form.width).toBe(1536)
     expect(vm.form.height).toBe(1024)
@@ -196,7 +196,7 @@ describe('ImageWorkbenchView', () => {
 
     const wrapper = await mountWorkbench()
 
-    expect(estimateCost).toHaveBeenCalledWith({ api_key_id: 7, model: 'gpt-image-2-1k' })
+    expect(estimateCost).toHaveBeenCalledWith({ api_key_id: 7, model: 'gpt-image-2', size: '1024x1024' })
     wrapper.unmount()
   })
 
@@ -208,9 +208,19 @@ describe('ImageWorkbenchView', () => {
     expect(wrapper.find('[data-testid="image-ratio-unspecified"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="image-ratio-21-9"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="image-ratio-5-4"]').exists()).toBe(false)
-    expect(wrapper.find('input[type="range"]').attributes('max')).toBe('1760')
+    expect(wrapper.find('input[type="range"]').attributes('max')).toBe('3840')
 
-    await wrapper.find('[data-testid="image-model-select"]').setValue('gpt-image-2.5-sunburst-4k')
+    await wrapper.find('[data-testid="image-model-select"]').setValue('gpt-image-2.6-sunburst')
+    await wrapper.get('[data-testid="image-size-4K"]').trigger('click')
+    await quality.setValue('max')
+    await flushPromises()
+    expect(estimateCost).toHaveBeenLastCalledWith({ api_key_id: 7, model: 'gpt-image-2.6-sunburst', size: '3840x2160' })
+    await wrapper.get('textarea').setValue('a lake')
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
+      model: 'gpt-image-2.6-sunburst', size: '3840x2160', quality: 'max'
+    }))
     expect((wrapper.vm as any).selectedModelMaxPixels).toBe(8_294_400)
     expect(wrapper.find('input[type="range"]').attributes('max')).toBe('3840')
     expect((wrapper.vm as any).form.size).toBe('3840x2160')
@@ -307,7 +317,7 @@ describe('ImageWorkbenchView', () => {
 
     expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
       api_key_id: 7,
-      model: 'gpt-image-2-1k',
+      model: 'gpt-image-2',
       prompt: 'a dog under a blue sky',
       operation: 'generation'
     }))

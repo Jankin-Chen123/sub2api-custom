@@ -89,7 +89,7 @@ export default {
         general: '普通账号',
         imageOnly: '生图专用账号（沧元）',
         generalHint: '用于聊天、代码、工具调用和普通兼容请求。',
-        imageOnlyHint: '只参与图片执行，不会接收聊天或 Responses 对话请求。需要配置沧元地址和 1K/2K/4K 模型映射。'
+        imageOnlyHint: '只参与图片执行，不会接收聊天或 Responses 对话请求。填入沧元 API Key 即可。模型限制可选，指定尺寸或画质时会走第三方原生线路，费用可能不同。'
       },
       // Filter options
       allPlatforms: '全部平台',

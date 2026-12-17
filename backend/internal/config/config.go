@@ -2515,7 +2515,7 @@ func setDefaults() {
 	viper.SetDefault("dedicated_image.retry_delay_seconds", 10)
 	viper.SetDefault("dedicated_image.idle_delay_milliseconds", 500)
 	viper.SetDefault("dedicated_image.recovery_interval_seconds", 60)
-	viper.SetDefault("dedicated_image.sync_wait_timeout_seconds", 180)
+	viper.SetDefault("dedicated_image.sync_wait_timeout_seconds", 360)
 	viper.SetDefault("dedicated_image.payload_ttl_hours", 6)
 	viper.SetDefault("dedicated_image.max_submit_attempts", 3)
 	viper.SetDefault("dedicated_image.recovery_limit", 100)

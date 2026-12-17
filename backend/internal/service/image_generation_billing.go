@@ -238,7 +238,7 @@ func imageGenerationJobBillingTier(job *ImageGenerationJob) string {
 	}
 	for _, model := range []string{imageGenerationStringValue(job.UpstreamModel), job.PublicModel} {
 		if normalizeDedicatedImageModel(model) != "" {
-			return dedicatedImageTierForModel(model)
+			return CangyuanRequestTier(model, imageGenerationStringValue(job.RequestedSize))
 		}
 	}
 	if tier, ok := ClassifyImageBillingTier(imageGenerationStringValue(job.RequestedSize)); ok {

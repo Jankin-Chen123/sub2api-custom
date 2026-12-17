@@ -40,14 +40,8 @@ func (h *DedicatedImageHandler) normalizeCodexNativeImageRequest(c *gin.Context,
 	if !h.forceCodexCLI && !pkgopenai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator")) {
 		return false
 	}
-	switch strings.TrimSpace(parsed.Model) {
-	case "gpt-image-2":
-		parsed.Model = service.CangyuanImageModel1K
-	default:
-		if !service.IsCangyuanImageModel(parsed.Model) {
-			return false
-		}
-		// Keep the fixed tier explicitly selected by Codex.
+	if !service.IsCangyuanImageModel(parsed.Model) {
+		return false
 	}
 	if strings.EqualFold(strings.TrimSpace(parsed.Size), "auto") {
 		parsed.Size = ""
@@ -57,18 +51,20 @@ func (h *DedicatedImageHandler) normalizeCodexNativeImageRequest(c *gin.Context,
 	return true
 }
 
-// normalizeDedicatedImageAliasRequest routes the standard GPT image aliases to
-// the smallest Cangyuan tier that can faithfully represent the request. It
-// reports whether the model is a known alias separately from compatibility so
-// callers can fail closed instead of accidentally selecting a general account.
+// Preserve compatibility with previous OpenAI aliases without encoding
+// geometry into the provider model name.
 func normalizeDedicatedImageAliasRequest(parsed *service.OpenAIImagesRequest) (bool, error) {
 	if parsed == nil {
 		return false, nil
 	}
+	candidate := *parsed
 	switch strings.ToLower(strings.TrimSpace(parsed.Model)) {
-	case "gpt-image-1", "gpt-image-1.5", "gpt-image-2":
+	case "gpt-image-1", "gpt-image-1.5":
+		candidate.Model = service.CangyuanImageBaseModel
 	default:
-		return false, nil
+		if !service.IsCangyuanImageModel(candidate.Model) {
+			return false, nil
+		}
 	}
 	if parsed.Stream {
 		return true, dedicatedImageRequestError("image_stream_not_supported", "dedicated Cangyuan image models do not support streaming responses")
@@ -82,43 +78,22 @@ func normalizeDedicatedImageAliasRequest(parsed *service.OpenAIImagesRequest) (b
 		return true, dedicatedImageRequestError("image_option_not_supported", "the request contains image options that the dedicated Cangyuan provider cannot preserve")
 	}
 
-	candidate := *parsed
-	hintedTier, err := normalizeDedicatedImageTierHints(&candidate)
-	if err != nil {
+	if err := normalizeExplicitDedicatedImageRequest(&candidate); err != nil {
 		return true, err
 	}
 	operation := service.CangyuanImageOperationGeneration
 	if candidate.IsEdits() {
 		operation = service.CangyuanImageOperationEdit
 	}
-	models := []string{
-		service.CangyuanImageModel1K,
-		service.CangyuanImageModel2K,
-		service.CangyuanImageModel4K,
+	req, err := dedicatedCangyuanRequest(&candidate)
+	if err != nil {
+		return true, err
 	}
-	if hintedTier != "" {
-		models = []string{dedicatedImageTierModel(hintedTier)}
+	if err = service.ValidateCangyuanImageRequest(operation, req); err != nil {
+		return true, err
 	}
-	var validationErr error
-	for _, model := range models {
-		candidate.Model = model
-		tier := dedicatedImageModelTier(model)
-		candidate.SizeTier = tier
-		request, requestErr := dedicatedCangyuanRequest(&candidate)
-		if requestErr != nil {
-			validationErr = requestErr
-			continue
-		}
-		if validationErr = service.ValidateCangyuanImageRequest(operation, request); validationErr != nil {
-			continue
-		}
-		*parsed = candidate
-		return true, nil
-	}
-	if validationErr == nil {
-		validationErr = dedicatedImageRequestError("image_invalid_size", "the requested image size does not match a supported Cangyuan tier")
-	}
-	return true, validationErr
+	*parsed = candidate
+	return true, nil
 }
 
 func normalizeExplicitDedicatedImageRequest(parsed *service.OpenAIImagesRequest) error {
@@ -131,7 +106,20 @@ func normalizeExplicitDedicatedImageRequest(parsed *service.OpenAIImagesRequest)
 		return err
 	}
 	modelTier := dedicatedImageModelTier(candidate.Model)
-	if hintedTier != "" && !strings.EqualFold(hintedTier, modelTier) {
+	if modelTier == "" {
+		if hintedTier != "" {
+			if candidate.Size != "" && candidate.AspectRatio != "" {
+				return dedicatedImageRequestError("image_invalid_size", "size and aspect_ratio cannot both be set")
+			}
+			if candidate.Size == "" {
+				candidate.Size = candidate.AspectRatio
+			}
+			candidate.Size = service.CangyuanTierSize(hintedTier, candidate.Size)
+			candidate.AspectRatio = ""
+			candidate.ExplicitSize = true
+		}
+		modelTier = service.CangyuanRequestTier(candidate.Model, candidate.Size)
+	} else if hintedTier != "" && !strings.EqualFold(hintedTier, modelTier) {
 		return dedicatedImageRequestError("image_invalid_size", "the requested image tier conflicts with the selected model")
 	}
 	candidate.SizeTier = modelTier
@@ -221,19 +209,6 @@ func dedicatedImageTierValue(value string) (string, bool) {
 func isDedicatedImageTierValue(value string) bool {
 	_, ok := dedicatedImageTierValue(value)
 	return ok
-}
-
-func dedicatedImageTierModel(tier string) string {
-	switch strings.ToUpper(strings.TrimSpace(tier)) {
-	case "1K":
-		return service.CangyuanImageModel1K
-	case "2K":
-		return service.CangyuanImageModel2K
-	case "4K":
-		return service.CangyuanImageModel4K
-	default:
-		return ""
-	}
 }
 
 func dedicatedImageRequestError(code, message string) error {

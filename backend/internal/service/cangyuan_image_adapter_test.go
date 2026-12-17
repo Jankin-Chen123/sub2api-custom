@@ -286,20 +286,21 @@ func TestCangyuanImageAdapterDirectEditAndUnifiedPoll(t *testing.T) {
 	}, requests)
 }
 
-func TestCangyuanImageAdapterRejectsUndocumentedMaskOnOfficialTiers(t *testing.T) {
+func TestCangyuanImageAdapterSendsMaskOnOfficialBaseModel(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL)
-		return nil, errors.New("unexpected upstream request")
+		var sent CangyuanImageRequest
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&sent))
+		require.Equal(t, "https://example.com/mask.png", sent.Mask)
+		require.Equal(t, "gpt-image-2.5-sunburst@ID35965", sent.Model)
+		require.Equal(t, "2048x2048", sent.Size)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"task_new","status":"pending"}`))}, nil
 	})}
 	adapter, err := NewCangyuanImageAdapter("https://direct-api.cangyuansuanli.cn", "test-secret", client)
 	require.NoError(t, err)
 	_, err = adapter.SubmitEdit(context.Background(), CangyuanImageRequest{
 		Model: CangyuanImage25SunburstModel2K, Prompt: "edit", Images: []string{"https://example.com/image.png"}, Mask: "https://example.com/mask.png",
 	})
-	var adapterErr *CangyuanAdapterError
-	require.ErrorAs(t, err, &adapterErr)
-	require.Equal(t, "image_mask_model_unsupported", adapterErr.Code)
-	require.False(t, adapterErr.SubmissionUnknown)
+	require.NoError(t, err)
 }
 
 func TestCangyuanImageAdapterUploadsLargeReferencesBeforeStartingJob(t *testing.T) {

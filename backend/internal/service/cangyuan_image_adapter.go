@@ -16,11 +16,9 @@ import (
 )
 
 const (
-	cangyuanDefaultResponseBytes   int64 = 96 << 20
-	cangyuanDirectImageHost              = "direct-api.cangyuansuanli.cn"
-	cangyuanTaskIDHeader                 = "X-Cangyuan-Task-Id"
-	cangyuanMaskUnsupportedCode          = "image_mask_model_unsupported"
-	cangyuanMaskUnsupportedMessage       = "the configured Cangyuan fixed-resolution model does not support masks"
+	cangyuanDefaultResponseBytes int64 = 96 << 20
+	cangyuanDirectImageHost            = "direct-api.cangyuansuanli.cn"
+	cangyuanTaskIDHeader               = "X-Cangyuan-Task-Id"
 )
 
 type CangyuanImageData struct {
@@ -72,6 +70,16 @@ type CangyuanImageAdapter struct {
 	maxResponseBytes int64
 }
 
+func isOfficialCangyuanBaseURL(baseURL string) bool {
+	base, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || base == nil || !strings.EqualFold(base.Scheme, "https") {
+		return false
+	}
+	host := strings.ToLower(base.Hostname())
+	path := strings.TrimRight(base.EscapedPath(), "/")
+	return (host == "ai.cangyuansuanli.cn" || host == cangyuanDirectImageHost) && (base.Port() == "" || base.Port() == "443") && (path == "" || path == "/v1")
+}
+
 func NewCangyuanImageAdapter(baseURL, apiKey string, client *http.Client) (*CangyuanImageAdapter, error) {
 	if _, err := buildCangyuanImageEndpoint(baseURL, "/v1/images/generations"); err != nil {
 		return nil, err
@@ -84,10 +92,7 @@ func NewCangyuanImageAdapter(baseURL, apiKey string, client *http.Client) (*Cang
 	}
 	baseURL = strings.TrimSpace(baseURL)
 	base, _ := url.Parse(baseURL) // Validated above.
-	host := strings.ToLower(base.Hostname())
-	path := strings.TrimRight(base.EscapedPath(), "/")
-	officialDirect := (host == "ai.cangyuansuanli.cn" || host == cangyuanDirectImageHost) &&
-		(base.Port() == "" || base.Port() == "443") && (path == "" || path == "/v1")
+	officialDirect := isOfficialCangyuanBaseURL(baseURL)
 	if officialDirect {
 		// Reference assets are normalized to Data URIs before reaching this
 		// adapter. Cangyuan documents the direct node for these payloads.
@@ -143,18 +148,18 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 		return nil, err
 	}
 	if a != nil && a.officialDirect {
-		// The configured models are the fixed tiers. Cangyuan exposes masks
-		// through different, separately routed -x models.
-		if request.Mask != "" {
-			return nil, &CangyuanAdapterError{
-				Code: cangyuanMaskUnsupportedCode, HTTPStatus: http.StatusBadRequest,
-				Err: errors.New(cangyuanMaskUnsupportedMessage),
-			}
-		}
+		request.useCangyuanDirectRoute()
 		// Upstream async tasks deliver the result URL. The public API and
 		// Codex can still encode the downloaded image locally when requested.
 		request.ResponseFormat = "url"
-		if !request.Multipart && cangyuanInlineReferenceBytes(request.Images) > cangyuanMaxInlineReferenceBytes {
+		if !request.Multipart && cangyuanInlineReferenceBytes(request.Images)+cangyuanInlineReferenceBytes([]string{request.Mask}) > cangyuanMaxInlineReferenceBytes {
+			if request.Mask != "" {
+				masks, uploadErr := a.uploadReferences(ctx, []string{request.Mask})
+				if uploadErr != nil {
+					return nil, uploadErr
+				}
+				request.Mask = masks[0]
+			}
 			request.Images, err = a.uploadReferences(ctx, request.Images)
 			if err != nil {
 				return nil, err

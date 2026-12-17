@@ -9,7 +9,7 @@ import (
 
 const (
 	defaultCangyuanImageTestPrompt = "Generate a simple cute orange puppy sticker on a clean pastel background."
-	cangyuanImageTestTimeout       = 3 * time.Minute
+	cangyuanImageTestTimeout       = 6 * time.Minute
 	cangyuanImageTestPollInterval  = 2 * time.Second
 )
 
@@ -47,13 +47,10 @@ func testCangyuanImageAccountWithClient(
 
 	model = strings.TrimSpace(model)
 	if model == "" {
-		model = CangyuanImageModel1K
+		model = CangyuanImageBaseModel
 	}
-	if mapped := strings.TrimSpace(account.GetMappedModel(model)); mapped != "" {
-		model = mapped
-	}
-	_, _, ok := cangyuanImageTier(model)
-	if !ok {
+	model, err := resolveCangyuanImageModel(account, model, true)
+	if err != nil {
 		return nil, errors.New("unsupported Cangyuan image test model")
 	}
 	prompt = strings.TrimSpace(prompt)
@@ -77,6 +74,7 @@ func testCangyuanImageAccountWithClient(
 	defer cancel()
 	request := CangyuanImageRequest{
 		Model:          model,
+		Size:           account.OpenAIImageTestSize(),
 		Prompt:         prompt,
 		N:              1,
 		ResponseFormat: "url",

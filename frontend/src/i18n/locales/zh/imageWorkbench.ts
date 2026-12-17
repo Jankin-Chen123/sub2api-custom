@@ -21,7 +21,7 @@ export default {
       unspecified: '不指定',
       width: '宽度',
       height: '高度',
-      dimensionLimitsHint: '宽高必须是 16 的整数倍，长宽比不超过 3:1；当前 {tier} 档位单边最高可选 {maxEdge}px，最多 {maxPixels} 像素。',
+      dimensionLimitsHint: '宽高必须是 16 的整数倍，长宽比不超过 3:1。单边最高可选 {maxEdge}px，最多 {maxPixels} 像素。',
       experimentalHint: '超过 2560×1440 属于实验性分辨率，稳定性可能下降。',
       dimensionErrors: {
         invalid: '请输入有效的图片尺寸。',
@@ -40,7 +40,7 @@ export default {
       clearReferences: '清空',
       apiKey: '生图密钥',
       noApiKey: '暂无可用生图密钥',
-      model: '模型 & 分辨率档位',
+      model: '模型',
       quality: '质量',
       qualityOptions: { auto: '自动（历史）', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' },
       dimensionMode: '尺寸方式',

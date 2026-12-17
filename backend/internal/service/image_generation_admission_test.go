@@ -164,7 +164,7 @@ func TestDedicatedImageAccountSelector_AcquiresExecutionLeaseForPolling(t *testi
 	})
 	selector := &DedicatedImageAccountSelector{ImageAdmission: admission}
 	userID, apiKeyID, groupID := int64(1), int64(2), int64(3)
-	job := &ImageGenerationJob{UserID: &userID, APIKeyID: &apiKeyID, GroupID: &groupID, PublicModel: CangyuanImageModel4K}
+	job := &ImageGenerationJob{UserID: &userID, APIKeyID: &apiKeyID, GroupID: &groupID, PublicModel: CangyuanImageBaseModel, RequestedSize: stringPointer("3840x2160")}
 
 	release, acquired, err := selector.AcquireExecution(context.Background(), job, 44)
 	require.NoError(t, err)

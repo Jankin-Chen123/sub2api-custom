@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   CANGYUAN_BASE_URL,
-  CANGYUAN_IMAGE_MODEL_MAPPINGS,
+  isLegacyCangyuanPreset,
   applyAccountPurpose,
   applyCreatedAccountPurpose,
   resolveAccountPurpose
@@ -27,19 +27,16 @@ describe('accountPurpose', () => {
     expect(applyAccountPurpose({ account_purpose: 'image_only' }, 'general')).toBeUndefined()
   })
 
-  it('exposes the GPT Image 2 and 2.5 fixed Cangyuan tiers', () => {
+  it('recognizes only the complete historical preset', () => {
     expect(CANGYUAN_BASE_URL).toBe('https://ai.cangyuansuanli.cn/v1')
-    expect(CANGYUAN_IMAGE_MODEL_MAPPINGS.map(({ to }) => to)).toEqual([
-      'gpt-image-2-1k',
-      'gpt-image-2-2k',
-      'gpt-image-2-4k',
-      'gpt-image-2.5-flare-1k',
-      'gpt-image-2.5-flare-2k',
-      'gpt-image-2.5-flare-4k',
-      'gpt-image-2.5-sunburst-1k',
-      'gpt-image-2.5-sunburst-2k',
-      'gpt-image-2.5-sunburst-4k'
-    ])
+    const preset: Record<string, string> = {}
+    for (const model of ['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']) {
+      for (const tier of ['1k', '2k', '4k']) preset[model + '-' + tier] = model + '-' + tier
+    }
+    expect(isLegacyCangyuanPreset(preset)).toBe(true)
+    delete preset['gpt-image-2-1k']
+    expect(isLegacyCangyuanPreset(preset)).toBe(false)
+    expect(isLegacyCangyuanPreset({ 'gpt-image-2': 'gpt-image-2' })).toBe(false)
   })
 
   it('only writes image-only purpose for OpenAI API-key creation', () => {

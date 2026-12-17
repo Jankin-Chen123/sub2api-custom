@@ -90,7 +90,7 @@ export default {
         general: 'General account',
         imageOnly: 'Dedicated image account (Cangyuan)',
         generalHint: 'Used for chat, coding, tools, and normal compatible requests.',
-        imageOnlyHint: 'Used only for image execution and never receives chat or Responses conversations. Configure the Cangyuan URL and 1K/2K/4K model mappings.'
+        imageOnlyHint: 'Used only for image execution and never receives chat or Responses conversations. Enter the Cangyuan API key. Model restrictions are optional. Explicit size or quality selects third-party native routing and may change the cost.'
       },
       allPlatforms: 'All Platforms',
       allTypes: 'All Types',

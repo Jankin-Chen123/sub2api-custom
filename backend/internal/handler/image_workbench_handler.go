@@ -29,6 +29,7 @@ type imageWorkbenchCreateRequest struct {
 }
 
 type imageWorkbenchEstimateRequest struct {
+	Size     string `json:"size"`
 	APIKeyID int64  `json:"api_key_id" binding:"required"`
 	Model    string `json:"model" binding:"required"`
 }
@@ -56,7 +57,7 @@ func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 		return
 	}
 	if !isDedicatedCangyuanModel(input.Model) {
-		h.writeError(c, http.StatusBadRequest, "image_model_not_allowed", "workbench model must be a supported fixed-resolution Cangyuan model")
+		h.writeError(c, http.StatusBadRequest, "image_model_not_allowed", "workbench model must be a supported Cangyuan image model")
 		return
 	}
 	apiKey, err := h.openAI.apiKeyService.GetByID(c.Request.Context(), input.APIKeyID)
@@ -65,7 +66,7 @@ func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 		h.writeError(c, http.StatusNotFound, "image_task_not_found", "API key is not available for image generation")
 		return
 	}
-	tier := dedicatedImageModelTier(input.Model)
+	tier := service.CangyuanRequestTier(input.Model, input.Size)
 	estimate, err := service.EstimateDedicatedImageCostSnapshot(h.billing, apiKey, input.Model, tier)
 	if err != nil {
 		h.writeError(c, http.StatusServiceUnavailable, "image_orchestration_unavailable", "image price could not be resolved")
@@ -126,7 +127,7 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 		return
 	}
 	if !isDedicatedCangyuanModel(input.Model) {
-		h.writeError(c, http.StatusBadRequest, "image_model_not_allowed", "workbench model must be a supported fixed-resolution Cangyuan model")
+		h.writeError(c, http.StatusBadRequest, "image_model_not_allowed", "workbench model must be a supported Cangyuan image model")
 		return
 	}
 	operation := strings.TrimSpace(input.Operation)
@@ -140,7 +141,7 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 		h.writeError(c, http.StatusBadRequest, "invalid_request_error", "operation must be generation or edit")
 		return
 	}
-	tier := dedicatedImageModelTier(input.Model)
+	tier := service.CangyuanRequestTier(input.Model, input.Size)
 	size := strings.TrimSpace(input.Size)
 	aspectRatio := strings.TrimSpace(input.AspectRatio)
 	if size != "" && aspectRatio != "" {
@@ -180,7 +181,7 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 	} else if apiKey.Group != nil {
 		selectedGroupID = apiKey.Group.ID
 	}
-	imageRelease, acquired := h.openAI.acquireImageGenerationSlotForIdentity(c, false, input.Model, subject.UserID, apiKey.ID, selectedGroupID)
+	imageRelease, acquired := h.openAI.acquireImageGenerationSlotForIdentity(c, false, tier, subject.UserID, apiKey.ID, selectedGroupID)
 	if !acquired {
 		return
 	}

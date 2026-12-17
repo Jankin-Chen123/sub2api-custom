@@ -2,17 +2,11 @@ import type { AccountPurpose } from '@/types'
 
 export const CANGYUAN_BASE_URL = 'https://ai.cangyuansuanli.cn/v1'
 
-export const CANGYUAN_IMAGE_MODEL_MAPPINGS = [
-  { from: 'gpt-image-2-1k', to: 'gpt-image-2-1k' },
-  { from: 'gpt-image-2-2k', to: 'gpt-image-2-2k' },
-  { from: 'gpt-image-2-4k', to: 'gpt-image-2-4k' },
-  { from: 'gpt-image-2.5-flare-1k', to: 'gpt-image-2.5-flare-1k' },
-  { from: 'gpt-image-2.5-flare-2k', to: 'gpt-image-2.5-flare-2k' },
-  { from: 'gpt-image-2.5-flare-4k', to: 'gpt-image-2.5-flare-4k' },
-  { from: 'gpt-image-2.5-sunburst-1k', to: 'gpt-image-2.5-sunburst-1k' },
-  { from: 'gpt-image-2.5-sunburst-2k', to: 'gpt-image-2.5-sunburst-2k' },
-  { from: 'gpt-image-2.5-sunburst-4k', to: 'gpt-image-2.5-sunburst-4k' }
-] as const
+export function isLegacyCangyuanPreset(mapping?: Record<string, unknown>): boolean {
+  const entries = Object.entries(mapping ?? {})
+  return entries.length === 9 && entries.every(([key, value]) =>
+    key === value && /^gpt-image-2(?:\.5-(?:flare|sunburst))?-[124]k$/.test(key))
+}
 
 export function resolveAccountPurpose(extra?: Record<string, unknown> | null): AccountPurpose {
   return extra?.account_purpose === 'image_only' ? 'image_only' : 'general'

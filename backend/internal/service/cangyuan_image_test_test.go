@@ -41,21 +41,21 @@ func imageOnlyTestAccount() *Account {
 		Platform:    PlatformOpenAI,
 		Type:        AccountTypeAPIKey,
 		Extra:       map[string]any{AccountPurposeExtraKey: AccountPurposeImageOnly},
-		Credentials: map[string]any{"base_url": "https://ai.cangyuansuanli.cn/v1", "api_key": "test-key", "model_mapping": map[string]any{"gpt-image-2-1k": CangyuanImageModel1K}},
+		Credentials: map[string]any{"base_url": "https://ai.cangyuansuanli.cn/v1", "api_key": "test-key"},
 	}
 }
 
-func TestTestCangyuanImageAccountUsesExplicitOneKDefaults(t *testing.T) {
+func TestTestCangyuanImageAccountUsesBaseModelDefaults(t *testing.T) {
 	client := &cangyuanImageTestClient{
 		submitResult: &CangyuanImageResult{Status: "completed", Completed: true, Data: []CangyuanImageData{{URL: "https://example.test/image.png"}}},
 	}
 	result, err := testCangyuanImageAccountWithClient(context.Background(), imageOnlyTestAccount(), "", "", client, time.Millisecond)
 
 	require.NoError(t, err)
-	require.Equal(t, CangyuanImageModel1K, result.Model)
+	require.Equal(t, CangyuanImageBaseModel, result.Model)
 	require.Equal(t, "completed", result.Status)
 	require.True(t, result.Completed)
-	require.Equal(t, CangyuanImageModel1K, client.submitRequest.Model)
+	require.Equal(t, CangyuanImageBaseModel, client.submitRequest.Model)
 	require.Empty(t, client.submitRequest.ImageSize)
 	require.Empty(t, client.submitRequest.OutputResolution)
 	require.Equal(t, 1, client.submitRequest.N)

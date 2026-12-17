@@ -184,11 +184,7 @@ func accountSupportsOpenAIRequest(account *Account, requestedModel string, requi
 		return false
 	}
 	if requiredAccountPurpose == AccountPurposeImageOnly || requiredImageCapability == OpenAIImagesCapabilityCangyuan {
-		mappedModel, matched := account.ResolveMappedModel(requestedModel)
-		if !matched {
-			return false
-		}
-		if !IsCangyuanImageModel(mappedModel) {
+		if _, err := resolveCangyuanImageModel(account, requestedModel, requiredAccountPurpose == AccountPurposeImageOnly); err != nil {
 			return false
 		}
 	}
