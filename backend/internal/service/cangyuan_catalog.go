@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,9 +32,11 @@ type CangyuanChannel struct {
 	References  bool     `json:"references"`
 	Mask        bool     `json:"mask"`
 	// Provider IDs and purchase prices never appear in user-facing options.
-	Code   string             `json:"-"`
-	Fixed  float64            `json:"-"`
-	Prices map[string]float64 `json:"-"`
+	Code          string               `json:"-"`
+	Fixed         float64              `json:"-"`
+	Prices        map[string]float64   `json:"-"`
+	PixelLimits   *cangyuanPixelLimits `json:"-"`
+	PremiumLimits *cangyuanPixelLimits `json:"-"`
 }
 type CangyuanModel struct {
 	Model    string            `json:"model"`
@@ -49,10 +50,11 @@ type cyListing struct {
 	Signature string  `json:"billing_signature"`
 	Ratio     float64 `json:"group_ratio"`
 	Price     struct {
-		Unit     string  `json:"billing_unit"`
-		Currency string  `json:"currency"`
-		Input    float64 `json:"input_price"`
-		Expr     string  `json:"billing_expr"`
+		Unit     string        `json:"billing_unit"`
+		Currency string        `json:"currency"`
+		Input    float64       `json:"input_price"`
+		Expr     string        `json:"billing_expr"`
+		Tiers    []cyPriceTier `json:"tiers"`
 	} `json:"price"`
 	Spec struct {
 		Capability  string   `json:"capability"`
@@ -69,7 +71,6 @@ var (
 	cySourceID     = regexp.MustCompile(`^ID[0-9]{1,12}$`)
 	cyModelID      = regexp.MustCompile(`^gpt-image-[2-9][a-z0-9.-]{0,90}$|^gpt-image-[1-9][0-9]+[a-z0-9.-]{0,89}$`)
 	cyLegacySuffix = regexp.MustCompile(`-[124]k$`)
-	cyTierPrice    = regexp.MustCompile(`tier\("(1K|2K|4K)( xhigh)?", img_n \* ([0-9]+(?:\.[0-9]+)?)\)`)
 )
 
 func isCangyuanBaseModel(model string) bool {
@@ -86,55 +87,51 @@ func parseCangyuanListing(l cyListing) (CangyuanChannel, bool) {
 	ch.Code = l.Code
 	ch.References = l.Spec.References
 	ch.Mask = l.Spec.Mask
-	switch {
-	case l.Name == "网页生图" && (l.Signature == "image:fixed" || l.Signature == "call:fixed"):
+	switch strings.TrimSpace(l.Signature) {
+	case "image:fixed", "call:fixed":
+		// Unlike the dedicated signatures, fixed pricing also covers unrelated sources.
+		if !strings.HasPrefix(strings.TrimSpace(l.Name), "网页") {
+			return ch, false
+		}
 		ch.Channel = CangyuanWeb
-	case l.Name == "超分专线" && l.Signature == "image:fixed:upscale":
+	case "image:fixed:upscale":
 		ch.Channel = CangyuanUpscale
-	case l.Name == "三方原生" && (l.Signature == "img:tiered_expr:pixel_native" || l.Signature == "img:tiered_expr:pixel_third_party"):
+	case "img:tiered_expr:pixel_native", "img:tiered_expr:pixel_third_party":
 		ch.Channel = CangyuanNative
 	default:
 		return ch, false
 	}
-	if ch.Channel != CangyuanNative {
+	if ch.Channel == CangyuanNative {
+		if l.Price.Unit != "per_image" || !ch.loadPixelRates(l.Price.Expr, l.Price.Tiers) {
+			return ch, false
+		}
+	} else {
 		if (l.Price.Unit != "per_image" && l.Price.Unit != "per_request") || l.Price.Input <= 0 || l.Price.Expr != "" {
 			return ch, false
 		}
 		ch.Fixed = l.Price.Input
-	} else {
-		if l.Price.Unit != "per_image" {
-			return ch, false
-		}
-		ch.Prices = map[string]float64{}
-		for _, m := range cyTierPrice.FindAllStringSubmatch(l.Price.Expr, -1) {
-			price, err := strconv.ParseFloat(m[3], 64)
-			if err != nil || price <= 0 {
-				return ch, false
-			}
-			ch.Prices[m[1]+m[2]] = price
-		}
-		// Reject changes to thresholds or quality semantics until reviewed.
-		formula := cyTierPrice.ReplaceAllString(l.Price.Expr, "$1$2")
-		const normal = "out_px > 4500000 ? 4K : out_px > 1500000 ? 2K : 1K"
-		const premium = `(param("quality") == "xhigh" || param("quality") == "max") ? (out_px > 4500000 ? 4K xhigh : out_px > 1500000 ? 2K xhigh : 1K xhigh) : (` + normal + ")"
-		if formula != normal && formula != premium {
-			return ch, false
-		}
 	}
 	if ch.Channel != CangyuanWeb {
 		for _, q := range l.Spec.Qualities {
-			if _, ok := cangyuanFixedImageQualities[q]; ok {
+			q = strings.ToLower(strings.TrimSpace(q))
+			if _, ok := cangyuanFixedImageQualities[q]; ok && !slices.Contains(ch.Qualities, q) {
 				ch.Qualities = append(ch.Qualities, q)
 			}
 		}
 		for _, r := range l.Spec.Ratios {
-			if _, ok := cangyuanFixedImageRatios[r]; ok {
+			r = strings.TrimSpace(r)
+			if _, ok := cangyuanFixedImageRatios[r]; ok && !slices.Contains(ch.Ratios, r) {
 				ch.Ratios = append(ch.Ratios, r)
 			}
 		}
-		ch.Resolutions = l.Spec.Resolutions
+		for _, res := range l.Spec.Resolutions {
+			res = strings.ToUpper(strings.TrimSpace(res))
+			if CangyuanTierSize(res, "") != "" && !slices.Contains(ch.Resolutions, res) {
+				ch.Resolutions = append(ch.Resolutions, res)
+			}
+		}
 		// The upscale listing advertises 4K via size, without a resolutions array.
-		if ch.Channel == CangyuanUpscale && len(ch.Resolutions) == 0 {
+		if ch.Channel == CangyuanUpscale && len(l.Spec.Resolutions) == 0 {
 			ch.Resolutions = []string{"1K", "2K", "4K"}
 		}
 		if len(ch.Resolutions) == 0 || len(ch.Qualities) == 0 {
@@ -323,11 +320,12 @@ func (ch CangyuanChannel) unitCost(req CangyuanImageRequest) (float64, string, e
 	if strings.Contains(req.Size, ":") && !slices.Contains(ch.Ratios, req.Size) {
 		return 0, "", cyRequestError("image_invalid_size", "ratio unsupported by this channel")
 	}
-	if detected, ok := cangyuanPixelTier(req.Size); ok {
+	if detected, ok := ch.pixelLimits(req.Quality).tier(req.Size); ok {
 		tier = detected
-	} else if ch.Channel == CangyuanNative {
-		// Without exact dimensions the provider chooses the pixel count.
-		tier = "4K"
+	} else if ch.Channel == CangyuanNative && len(ch.Resolutions) > 0 {
+		// The catalog normalizes these to 1K, 2K or 4K in provider order.
+		// Reserve the highest available tier when the provider chooses the size.
+		tier = slices.Max(ch.Resolutions)
 	}
 	if ch.Channel != CangyuanWeb && !slices.Contains(ch.Resolutions, tier) {
 		return 0, "", cyRequestError("image_invalid_size", "resolution unsupported by this channel")
@@ -335,14 +333,16 @@ func (ch CangyuanChannel) unitCost(req CangyuanImageRequest) (float64, string, e
 	if ch.Fixed > 0 {
 		return ch.Fixed, tier, nil
 	}
-	name := tier
-	if (req.Quality == "xhigh" || req.Quality == "max") && len(ch.Prices) > 3 {
-		name += " xhigh"
+	price := ch.Prices[tier]
+	if isCangyuanPremium(req.Quality) {
+		if premium, ok := ch.Prices[tier+" xhigh"]; ok || ch.PremiumLimits != nil {
+			price = premium
+		}
 	}
-	if ch.Prices[name] <= 0 {
+	if price <= 0 {
 		return 0, "", cyRequestError("image_price_unavailable", "image price unavailable")
 	}
-	return ch.Prices[name], tier, nil
+	return price, tier, nil
 }
 
 // Quote and pin the source together before reserving funds. The worker
@@ -427,7 +427,9 @@ func pinCangyuanQuote(models []CangyuanModel, req *CangyuanImageRequest, channel
 			}
 			req.SourceID, req.Channel = ch.Code, ch.Channel
 			req.TierQuotes = nil
+			req.PixelLimits = nil
 			if channel == CangyuanNative {
+				req.PixelLimits = ch.pixelLimits(req.Quality)
 				req.TierQuotes = make(map[string]DedicatedImageCostEstimate)
 				for _, candidate := range []string{"1K", "2K", "4K"} {
 					variant := *req
@@ -480,22 +482,6 @@ func defaultMarkup(v, fallback float64) float64 {
 	return v
 }
 
-func cangyuanPixelTier(size string) (string, bool) {
-	w, h, err := parseCangyuanImageSize(size)
-	if err != nil || w <= 0 || h <= 0 {
-		return "", false
-	}
-	pixels := int64(w) * int64(h)
-	switch {
-	case pixels > 4500000:
-		return "4K", true
-	case pixels > 1500000:
-		return "2K", true
-	default:
-		return "1K", true
-	}
-}
-
 func cangyuanTierQuote(cfg *config.Config, channel, tier string, cost float64) (*DedicatedImageCostEstimate, error) {
 	factor := cangyuanMarkup(cfg, channel, cost)
 	total := math.Max(cost, math.Round(cost*factor*1e6)/1e6)
@@ -511,7 +497,7 @@ func cangyuanSettlementJob(job *ImageGenerationJob, payload *ImageGenerationPayl
 	if payload == nil || len(payload.TierQuotes) == 0 {
 		return job
 	}
-	tier, ok := cangyuanPixelTier(imageGenerationStringValue(job.ActualSize))
+	tier, ok := payload.PixelLimits.tier(imageGenerationStringValue(job.ActualSize))
 	quote, exists := payload.TierQuotes[tier]
 	if !exists && ok {
 		edge, _ := ClassifyImageBillingTier(imageGenerationStringValue(job.ActualSize))

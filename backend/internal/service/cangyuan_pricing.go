@@ -98,7 +98,7 @@ func cangyuanPriceKey(model, channel, tier, quality string) string {
 	key := model + "/" + channel
 	if channel == CangyuanNative {
 		key += "/" + tier
-		if quality == "xhigh" || quality == "max" {
+		if isCangyuanPremium(quality) {
 			key += "/premium"
 		}
 	}

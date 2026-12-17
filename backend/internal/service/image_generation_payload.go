@@ -14,6 +14,7 @@ var ErrImageGenerationPayloadNotFound = errors.New("image generation payload not
 // must stay here instead of the PostgreSQL job row or application logs.
 type ImageGenerationPayload struct {
 	TierQuotes    map[string]DedicatedImageCostEstimate `json:"tier_quotes,omitempty"`
+	PixelLimits   *cangyuanPixelLimits                  `json:"pixel_limits,omitempty"`
 	Request       CangyuanImageRequest                  `json:"request"`
 	PendingResult *CangyuanImageResult                  `json:"pending_result,omitempty"`
 	// CodexResult is the normalized, validated image payload returned by the

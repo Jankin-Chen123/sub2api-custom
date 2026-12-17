@@ -50,12 +50,13 @@ const (
 )
 
 type CangyuanImageRequest struct {
-	TierQuotes map[string]DedicatedImageCostEstimate `json:"-"`
-	Channel    string                                `json:"channel,omitempty"`
-	SourceID   string                                `json:"source_id,omitempty"`
-	Model      string                                `json:"model"`
-	Prompt     string                                `json:"prompt"`
-	Size       string                                `json:"size,omitempty"`
+	TierQuotes  map[string]DedicatedImageCostEstimate `json:"-"`
+	PixelLimits *cangyuanPixelLimits                  `json:"-"`
+	Channel     string                                `json:"channel,omitempty"`
+	SourceID    string                                `json:"source_id,omitempty"`
+	Model       string                                `json:"model"`
+	Prompt      string                                `json:"prompt"`
+	Size        string                                `json:"size,omitempty"`
 	// AspectRatio, ImageSize, and OutputResolution are compatibility-only
 	// inputs accepted from older Sub2API callers. Cangyuan's documented Images
 	// API exposes geometry through size; canonicalization folds the ratio into

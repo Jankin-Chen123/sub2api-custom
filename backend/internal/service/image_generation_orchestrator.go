@@ -153,8 +153,13 @@ func (s *ImageGenerationOrchestrator) Create(ctx context.Context, params CreateD
 		return nil, false, err
 	}
 	payloadRef := ImageGenerationPayloadRef(jobID)
-	payload := &ImageGenerationPayload{Request: params.Request, TierQuotes: params.Request.TierQuotes}
+	payload := &ImageGenerationPayload{
+		Request:     params.Request,
+		TierQuotes:  params.Request.TierQuotes,
+		PixelLimits: params.Request.PixelLimits,
+	}
 	payload.Request.TierQuotes = nil
+	payload.Request.PixelLimits = nil
 	if err := s.payloads.Save(ctx, payloadRef, payload, s.ttl); err != nil {
 		return nil, false, err
 	}
