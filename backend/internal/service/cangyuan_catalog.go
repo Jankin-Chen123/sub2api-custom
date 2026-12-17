@@ -209,7 +209,7 @@ func (c *cyCatalogCache) load(ctx context.Context) ([]CangyuanModel, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			return nil, errors.New("image prices unavailable")
 		}
@@ -232,7 +232,11 @@ func (c *cyCatalogCache) load(ctx context.Context) ([]CangyuanModel, error) {
 		if r.Err != nil {
 			return nil, r.Err
 		}
-		return r.Val.([]CangyuanModel), nil
+		models, ok := r.Val.([]CangyuanModel)
+		if !ok {
+			return nil, errors.New("invalid cached image prices")
+		}
+		return models, nil
 	}
 }
 

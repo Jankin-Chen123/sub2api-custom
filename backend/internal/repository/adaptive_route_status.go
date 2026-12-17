@@ -53,7 +53,7 @@ func (r *opsRepository) AdaptiveRouteEvidence(ctx context.Context, since, now ti
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []service.RouteEvidence
 	for rows.Next() {
 		var e service.RouteEvidence

@@ -13,7 +13,7 @@ import (
 func TestAdaptiveRouteEvidence(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	now := time.Now()
 	since := now.Add(-15 * time.Minute)
 	rows := sqlmock.NewRows([]string{"account_id", "gid", "requested", "upstream", "endpoint", "health", "probe", "provider"}).
