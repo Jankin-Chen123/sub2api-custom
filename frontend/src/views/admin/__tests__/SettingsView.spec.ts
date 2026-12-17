@@ -6,6 +6,7 @@ import SettingsView from "../SettingsView.vue";
 
 const {
   getSettings,
+  updateImagePricing,
   updateSettings,
   getWebSearchEmulationConfig,
   updateWebSearchEmulationConfig,
@@ -34,6 +35,7 @@ const {
   showSuccess,
 } = vi.hoisted(() => ({
   getSettings: vi.fn(),
+  updateImagePricing: vi.fn(),
   updateSettings: vi.fn(),
   getWebSearchEmulationConfig: vi.fn(),
   updateWebSearchEmulationConfig: vi.fn(),
@@ -80,6 +82,8 @@ const localeRef = vi.hoisted(() => ({ value: "zh-CN" }));
 vi.mock("@/api", () => ({
   adminAPI: {
     settings: {
+      updateImagePricing,
+      getImagePricing: vi.fn().mockResolvedValue({ settings: { default_mode: "system", prices: {}, group_modes: {} }, rows: [] }),
       getSettings,
       updateSettings,
       getWebSearchEmulationConfig,
@@ -103,6 +107,7 @@ vi.mock("@/api", () => ({
     },
     groups: {
       getAll: getGroups,
+      getAllIncludingInactive: vi.fn().mockResolvedValue([]),
     },
     proxies: {
       list: listProxies,
@@ -643,6 +648,7 @@ describe("admin SettingsView payment visible method controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
+    updateImagePricing.mockReset().mockImplementation(async settings => ({ settings, rows: [] }));
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
     getAdminApiKey.mockReset();
@@ -841,11 +847,36 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload).not.toHaveProperty("channel_monitor_health_mode");
   });
 
+  it("saves pending prices with system settings and keeps the draft on partial failure", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openImageGenerationTab(wrapper);
+    await wrapper.get('input[name="image-pricing-mode"][value="group"]').setValue();
+    const dock = wrapper.get(".settings-save-dock");
+    expect(dock.text()).toContain("admin.settings.imagePricing.saveAll");
+    updateImagePricing.mockRejectedValueOnce(new Error("offline"));
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledOnce();
+    expect(showError).toHaveBeenCalledWith("admin.settings.imagePricing.partialSave");
+    expect(showSuccess).not.toHaveBeenCalled();
+    expect(dock.text()).toContain("admin.settings.imagePricing.saveAll");
+
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateImagePricing).toHaveBeenCalledTimes(2);
+    expect(updateImagePricing).toHaveBeenLastCalledWith({ default_mode: "group", group_modes: {}, prices: {} });
+    expect(dock.text()).toContain("admin.settings.saveSettings");
+    expect(showSuccess).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
   it("loads and saves dedicated image runtime switches", async () => {
     const wrapper = mountView();
     await flushPromises();
     await openImageGenerationTab(wrapper);
 
+    expect(wrapper.get('[data-testid="image-pricing-card"]').text()).toContain("admin.settings.imagePricing.title");
     expect((wrapper.get('[data-testid="dedicated-image-enabled"]').element as HTMLInputElement).checked).toBe(true);
     expect((wrapper.get('[data-testid="dedicated-image-worker-enabled"]').element as HTMLInputElement).checked).toBe(true);
     expect((wrapper.get('[data-testid="dedicated-image-codex-bridge-enabled"]').element as HTMLInputElement).checked).toBe(true);
@@ -1854,6 +1885,7 @@ describe("admin SettingsView wechat connect controls", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
+    updateImagePricing.mockReset().mockImplementation(async settings => ({ settings, rows: [] }));
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
     getAdminApiKey.mockReset();
@@ -2100,6 +2132,7 @@ describe("admin SettingsView platform quota matrix", () => {
   beforeEach(() => {
     getSettings.mockReset();
     updateSettings.mockReset();
+    updateImagePricing.mockReset().mockImplementation(async settings => ({ settings, rows: [] }));
     getWebSearchEmulationConfig.mockReset();
     updateWebSearchEmulationConfig.mockReset();
     getAdminApiKey.mockReset();

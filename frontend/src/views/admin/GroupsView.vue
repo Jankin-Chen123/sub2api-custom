@@ -881,6 +881,12 @@
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
             {{ t(imagePricingI18nKey(createForm.platform, "description")) }}
           </p>
+          <p v-if="createForm.platform === 'openai'" class="mb-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
+            {{ t('admin.settings.imagePricing.groupNote') }}
+            <a href="/admin/settings?tab=imageGeneration#image-pricing" target="_blank" rel="noopener" class="font-medium text-primary-600 hover:underline dark:text-primary-400">
+              {{ t('admin.settings.imagePricing.open') }}
+            </a>
+          </p>
           <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
               <input
@@ -2476,6 +2482,12 @@
           </label>
           <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">
             {{ t(imagePricingI18nKey(editForm.platform, "description")) }}
+          </p>
+          <p v-if="editForm.platform === 'openai'" class="mb-3 text-xs leading-5 text-gray-500 dark:text-gray-400">
+            {{ t('admin.settings.imagePricing.groupNote') }}
+            <a href="/admin/settings?tab=imageGeneration#image-pricing" target="_blank" rel="noopener" class="font-medium text-primary-600 hover:underline dark:text-primary-400">
+              {{ t('admin.settings.imagePricing.open') }}
+            </a>
           </p>
           <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
             <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">

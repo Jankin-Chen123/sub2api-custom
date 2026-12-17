@@ -6500,6 +6500,8 @@
             v-model:image-generation-max-queued-jobs="form.image_generation_max_queued_jobs"
           />
 
+          <ImagePricingCard ref="imagePricingCard" :active="activeTab === 'imageGeneration'" :busy="saving" />
+
           <ImageGenerationSettings
             v-model:announcements="form.image_workbench_announcements"
             v-model:interval-seconds="form.image_workbench_announcement_interval_seconds"
@@ -8931,7 +8933,7 @@
         <div v-show="activeTab !== 'backup'" class="settings-save-dock">
           <button
             type="submit"
-            :disabled="saving || loadFailed"
+            :disabled="saving || loadFailed || imagePricingCard?.saving"
             class="btn btn-primary"
           >
             <svg
@@ -8957,7 +8959,9 @@
             {{
               saving
                 ? t("admin.settings.saving")
-                : t("admin.settings.saveSettings")
+                : imagePricingCard?.dirty
+                  ? t("admin.settings.imagePricing.saveAll")
+                  : t("admin.settings.saveSettings")
             }}
           </button>
         </div>
@@ -9058,6 +9062,7 @@ import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
 import ImageGenerationSettings from "@/views/admin/ImageGenerationSettings.vue";
+import ImagePricingCard from "@/components/admin/settings/ImagePricingCard.vue";
 import DedicatedImageSettingsCards from "@/components/admin/settings/DedicatedImageSettingsCards.vue";
 import ContactPageSettingsCard from "@/components/admin/settings/ContactPageSettingsCard.vue";
 import EmailTemplateEditor from "@/views/admin/settings/EmailTemplateEditor.vue";
@@ -9134,7 +9139,9 @@ type SettingsTab =
   | "payment"
   | "email"
   | "backup";
-const activeTab = ref<SettingsTab>("general");
+const activeTab = ref<SettingsTab>(
+  new URLSearchParams(window.location.search).get("tab") === "imageGeneration" ? "imageGeneration" : "general",
+);
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
   { key: "features" as SettingsTab, icon: "bolt" as const },
@@ -9203,6 +9210,7 @@ const { copyToClipboard } = useClipboard();
 const loading = ref(true);
 const loadFailed = ref(false);
 const saving = ref(false);
+const imagePricingCard = ref<InstanceType<typeof ImagePricingCard> | null>(null);
 const testingSmtp = ref(false);
 const sendingTestEmail = ref(false);
 const smtpPasswordManuallyEdited = ref(false);
@@ -11378,6 +11386,12 @@ const siteBillingModeHint = computed(() =>
 );
 
 async function saveSettings() {
+  if (saving.value || imagePricingCard.value?.saving) return;
+  const pricing = imagePricingCard.value?.dirty ? imagePricingCard.value : null;
+  if (pricing?.invalidRow) {
+    appStore.showError(t("admin.settings.imagePricing.below", { model: pricing.invalidRow.model }));
+    return;
+  }
   saving.value = true;
   try {
     const normalizedTableDefaultPageSize = Math.floor(
@@ -12011,11 +12025,12 @@ async function saveSettings() {
       openaiFastPolicyLoaded.value = true;
     }
     // Save web search emulation config separately (errors handled internally)
+    const pricingOk = !pricing || await pricing.save(true);
     const wsOk = await saveWebSearchConfig();
     // Refresh cached settings so sidebar/header update immediately
     await appStore.fetchPublicSettings(true);
     await adminSettingsStore.fetch(true);
-    if (wsOk) {
+    if (wsOk && pricingOk) {
       appStore.showSuccess(t("admin.settings.settingsSaved"));
     }
   } catch (error: unknown) {

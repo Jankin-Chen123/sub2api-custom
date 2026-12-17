@@ -516,6 +516,7 @@ func TestCodexDedicatedImageJobRequestsProviderBase64(t *testing.T) {
 	repo := &imageOrchestratorRepo{}
 	payloads := &imageOrchestratorPayloadStore{}
 	bridge := &CodexDedicatedImageBridge{
+		gateway:      &OpenAIGatewayService{},
 		catalog:      testImageCatalog,
 		orchestrator: NewImageGenerationOrchestrator(repo, payloads, time.Hour),
 		billing:      NewBillingService(nil, nil),

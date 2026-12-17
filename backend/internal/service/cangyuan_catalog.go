@@ -343,14 +343,22 @@ func (ch CangyuanChannel) unitCost(req CangyuanImageRequest) (float64, string, e
 
 // Quote and pin the source together before reserving funds. The worker
 // receives the same selection in the encrypted job payload.
-func QuoteCangyuan(ctx context.Context, load CangyuanCatalogFunc, key *APIKey, req *CangyuanImageRequest, channel string, cfg *config.Config) (*DedicatedImageCostEstimate, error) {
-	if load == nil {
+func (s *OpenAIGatewayService) QuoteCangyuan(ctx context.Context, load CangyuanCatalogFunc, key *APIKey, req *CangyuanImageRequest, channel string, cfg *config.Config) (*DedicatedImageCostEstimate, error) {
+	if s == nil || load == nil {
 		return nil, &CangyuanAdapterError{Code: "image_price_unavailable", HTTPStatus: 503, Err: errors.New("image catalog unavailable")}
 	}
 	models, err := load(ctx, key)
 	if err != nil {
 		return nil, &CangyuanAdapterError{Code: "image_price_unavailable", HTTPStatus: 503, Err: errors.New("image catalog unavailable")}
 	}
+	policy, err := s.imagePricePolicy(ctx, key, cfg)
+	if err != nil {
+		return nil, &CangyuanAdapterError{Code: "image_price_unavailable", HTTPStatus: 503, Err: errors.New("image prices unavailable")}
+	}
+	return pinCangyuanQuote(models, req, channel, policy)
+}
+
+func pinCangyuanQuote(models []CangyuanModel, req *CangyuanImageRequest, channel string, policy cangyuanPricePolicy) (*DedicatedImageCostEstimate, error) {
 	implicit := req.Model == ""
 	if implicit {
 		// Normalize geometry before choosing a model. Never substitute a model
@@ -409,7 +417,7 @@ func QuoteCangyuan(ctx context.Context, load CangyuanCatalogFunc, key *APIKey, r
 			if !cySourceID.MatchString(ch.Code) {
 				return nil, cyRequestError("image_invalid_channel", "invalid image source")
 			}
-			quote, err := cangyuanTierQuote(cfg, channel, tier, cost)
+			quote, err := policy.quote(req, channel, tier, cost)
 			if err != nil {
 				return nil, err
 			}
@@ -424,11 +432,18 @@ func QuoteCangyuan(ctx context.Context, load CangyuanCatalogFunc, key *APIKey, r
 					if e != nil {
 						continue
 					}
-					alternative, e := cangyuanTierQuote(cfg, channel, candidate, unit)
-					if e != nil {
-						return nil, e
+					if policy.billing != nil {
+						// Group tiers use the longest edge, while Cangyuan bills by area.
+						// Keep both dimensions in the snapshot for non-square results.
+						for _, edge := range []string{"1K", "2K", "4K"} {
+							variant.Size = CangyuanTierSize(edge, "")
+							if alternative, e := policy.quote(&variant, channel, candidate, unit); e == nil {
+								req.TierQuotes[edge+"/"+candidate] = *alternative
+							}
+						}
+					} else if alternative, e := policy.quote(&variant, channel, candidate, unit); e == nil {
+						req.TierQuotes[candidate] = *alternative
 					}
-					req.TierQuotes[candidate] = *alternative
 				}
 			}
 			return quote, nil
@@ -494,6 +509,10 @@ func cangyuanSettlementJob(job *ImageGenerationJob, payload *ImageGenerationPayl
 	}
 	tier, ok := cangyuanPixelTier(imageGenerationStringValue(job.ActualSize))
 	quote, exists := payload.TierQuotes[tier]
+	if !exists && ok {
+		edge, _ := ClassifyImageBillingTier(imageGenerationStringValue(job.ActualSize))
+		quote, exists = payload.TierQuotes[edge+"/"+tier]
+	}
 	if !ok || !exists || quote.ActualCost <= 0 || quote.ActualCost >= job.EstimatedCost {
 		return job
 	}

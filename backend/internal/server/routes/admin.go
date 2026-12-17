@@ -613,6 +613,8 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpA
 	{
 		adminSettings.GET("", h.Admin.Setting.GetSettings)
 		adminSettings.PUT("", h.Admin.Setting.UpdateSettings)
+		adminSettings.GET("/image-pricing", h.Admin.Setting.GetCangyuanPricing)
+		adminSettings.PUT("/image-pricing", h.Admin.Setting.UpdateCangyuanPricing)
 		adminSettings.GET("/adaptive-scheduler", h.Admin.Setting.GetAdaptiveScheduler)
 		adminSettings.GET("/adaptive-scheduler/status", h.Admin.Setting.GetAdaptiveRouteStatus)
 		adminSettings.PUT("/adaptive-scheduler", h.Admin.Setting.UpdateAdaptiveScheduler)

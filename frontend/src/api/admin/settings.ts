@@ -1678,7 +1678,41 @@ export async function resetWebSearchUsage(payload: {
   );
 }
 
+export type ImagePricingMode = "system" | "group";
+export interface CangyuanPricing {
+  default_mode: ImagePricingMode;
+  group_modes: Record<string, ImagePricingMode>;
+  prices: Record<string, number>;
+}
+
+export interface ImagePriceRow {
+  key: string;
+  model: string;
+  channel: "web" | "upscale" | "native";
+  tier: string;
+  premium: boolean;
+  cost: number;
+  automatic: number;
+}
+
+export interface ImagePricingView {
+  settings: CangyuanPricing;
+  rows: ImagePriceRow[];
+}
+
+export async function getImagePricing(): Promise<ImagePricingView> {
+  const { data } = await apiClient.get<ImagePricingView>("/admin/settings/image-pricing");
+  return data;
+}
+
+export async function updateImagePricing(settings: CangyuanPricing): Promise<ImagePricingView> {
+  const { data } = await apiClient.put<ImagePricingView>("/admin/settings/image-pricing", settings);
+  return data;
+}
+
 export const settingsAPI = {
+  getImagePricing,
+  updateImagePricing,
   getSettings,
   updateSettings,
   testSmtpConnection,

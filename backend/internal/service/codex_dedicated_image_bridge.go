@@ -435,7 +435,7 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 	if plan.defaultModel {
 		request.Model = ""
 	}
-	cost, err := QuoteCangyuan(ctx, b.catalog, apiKey, &request, "", b.cfg)
+	cost, err := b.gateway.QuoteCangyuan(ctx, b.catalog, apiKey, &request, "", b.cfg)
 	if err != nil {
 		return nil, err
 	}

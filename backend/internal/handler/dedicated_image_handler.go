@@ -223,7 +223,7 @@ func (h *DedicatedImageHandler) submit(c *gin.Context, body []byte, parsed *serv
 		h.writeServiceError(c, err)
 		return
 	}
-	costEstimate, err := service.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &request, "", h.cfg)
+	costEstimate, err := h.openAI.gatewayService.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &request, "", h.cfg)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return

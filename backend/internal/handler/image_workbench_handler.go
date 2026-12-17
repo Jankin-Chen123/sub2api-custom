@@ -104,7 +104,7 @@ func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 	if input.Channel == "" {
 		input.Channel = service.CangyuanWeb
 	}
-	estimate, err := service.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &req, input.Channel, h.cfg)
+	estimate, err := h.openAI.gatewayService.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &req, input.Channel, h.cfg)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -231,7 +231,7 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 	if input.Channel == "" {
 		input.Channel = service.CangyuanWeb
 	}
-	costEstimate, err := service.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &request, input.Channel, h.cfg)
+	costEstimate, err := h.openAI.gatewayService.QuoteCangyuan(c.Request.Context(), h.catalog, apiKey, &request, input.Channel, h.cfg)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return

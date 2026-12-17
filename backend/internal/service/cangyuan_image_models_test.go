@@ -45,7 +45,7 @@ func TestCangyuanPinnedQuotes(t *testing.T) {
 		{"", "", "", "ID999", .03}, {"upscale", "3840x2160", "max", "ID888", .036}, {"", "1024x1024", "high", "ID777", .196}, {"native", "3840x2160", "max", "ID777", .432}, {"web", "1024x1024", "", "", 0}, {"official", "", "", "", 0}, {"native", "1024x1024", "unknown", "", 0},
 	} {
 		req := CangyuanImageRequest{Model: "gpt-image-7-new", Size: tc.size, Quality: tc.quality}
-		quote, err := QuoteCangyuan(context.Background(), testImageCatalog, nil, &req, tc.channel, nil)
+		quote, err := (&OpenAIGatewayService{}).QuoteCangyuan(context.Background(), testImageCatalog, nil, &req, tc.channel, nil)
 		if tc.price == 0 {
 			require.Error(t, err)
 			continue
@@ -97,7 +97,7 @@ func TestCodexDedicatedImageBaseModelWire(t *testing.T) {
 
 func TestCangyuanLowerDeliveredTierReleasesRemainder(t *testing.T) {
 	req := CangyuanImageRequest{Model: "gpt-image-7-new", Quality: "high"}
-	quote, err := QuoteCangyuan(context.Background(), testImageCatalog, nil, &req, "", nil)
+	quote, err := (&OpenAIGatewayService{}).QuoteCangyuan(context.Background(), testImageCatalog, nil, &req, "", nil)
 	require.NoError(t, err)
 	require.Equal(t, .252, quote.ActualCost)
 	job := &ImageGenerationJob{EstimatedCost: quote.ActualCost, ActualSize: stringPointer("1024x1024")}
@@ -145,12 +145,12 @@ func TestCodexImplicitImageModelRespectsQuality(t *testing.T) {
 		return models, nil
 	}
 	req := CangyuanImageRequest{Quality: "max", Size: "3840x2160"}
-	_, err := QuoteCangyuan(context.Background(), load, nil, &req, "", nil)
+	_, err := (&OpenAIGatewayService{}).QuoteCangyuan(context.Background(), load, nil, &req, "", nil)
 	require.NoError(t, err)
 	require.Equal(t, "gpt-image-7-new", req.Model)
 	require.Equal(t, CangyuanNative, req.Channel)
 	req = CangyuanImageRequest{Model: CangyuanImageBaseModel, Quality: "max"}
-	_, err = QuoteCangyuan(context.Background(), load, nil, &req, "", nil)
+	_, err = (&OpenAIGatewayService{}).QuoteCangyuan(context.Background(), load, nil, &req, "", nil)
 	require.Error(t, err)
 }
 

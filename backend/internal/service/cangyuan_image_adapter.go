@@ -157,7 +157,11 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 			if load == nil {
 				load = func(ctx context.Context, _ *APIKey) ([]CangyuanModel, error) { return cyPublicCatalog.load(ctx) }
 			}
-			if _, err := QuoteCangyuan(ctx, load, nil, &request, request.Channel, nil); err != nil {
+			models, err := load(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := pinCangyuanQuote(models, &request, request.Channel, cangyuanPricePolicy{}); err != nil {
 				return nil, err
 			}
 		}
