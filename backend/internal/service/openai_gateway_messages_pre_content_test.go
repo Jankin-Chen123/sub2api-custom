@@ -148,7 +148,7 @@ func TestForwardAsAnthropic_InterruptedAfterContent(t *testing.T) {
 			require.Contains(t, before, `"text":"partial"`)
 			require.NotContains(t, before, "event: message_stop")
 			require.True(t, strings.HasSuffix(last, "\n\n"))
-			require.JSONEq(t, `{"type":"error","error":{"type":"api_error","message":"Upstream stream interrupted"}}`, last)
+			require.JSONEq(t, `{"type":"error","error":{"type":"api_error","message":"服务暂时不可用，请稍后重试。"}}`, last)
 		})
 	}
 }

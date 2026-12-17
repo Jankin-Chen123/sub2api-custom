@@ -201,12 +201,15 @@ func TestOpenAIStreamFailedTempUnschedRule_ExistingStatusHandlingUnchanged(t *te
 		require.Equal(t, 1, repo.tempCalls, "the rule applies exactly once through the existing upstream-error path")
 		require.Zero(t, repo.rateLimitedCalls)
 	})
-	t.Run("401_without_rule_marks_error", func(t *testing.T) {
-		svc, repo := newStreamFailedTempUnschedService()
-		status, _ := svc.handleOpenAIStreamTerminalAccountSideEffects(nil, streamFailedTempUnschedAccount(PlatformOpenAI), []byte(payload401), "", nil, "gpt-5.4")
+	t.Run("401_without_rule_cools_invalid_key", func(t *testing.T) {
+		svc, repo, account := newCompatStreamSideEffectsService("")
+		status, handled := svc.handleOpenAIStreamTerminalAccountSideEffects(nil, account, []byte(payload401), "", nil, "gpt-5.4")
 		require.Equal(t, http.StatusUnauthorized, status)
-		require.Equal(t, 1, repo.errorCalls)
-		require.Zero(t, repo.tempCalls)
+		require.True(t, handled)
+		require.Len(t, repo.keyCooldowns, 1)
+		require.WithinDuration(t, time.Now().Add(gatewayAPIKeyCooldown), repo.keyCooldowns[0], time.Second)
+		require.Empty(t, repo.errorCalls)
+		require.Empty(t, repo.rateLimitCalls)
 	})
 }
 

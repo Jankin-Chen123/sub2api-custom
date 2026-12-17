@@ -50,7 +50,7 @@ func TestForwardCountTokensVertexServiceAccountReturnsNotFoundWithoutUpstream(t 
 	body := rec.Body.Bytes()
 	require.Equal(t, "error", gjson.GetBytes(body, "type").String(), string(body))
 	require.Equal(t, "not_found_error", gjson.GetBytes(body, "error.type").String(), string(body))
-	require.Contains(t, gjson.GetBytes(body, "error.message").String(), "count_tokens", string(body))
+	require.Equal(t, "当前分组未开放此接口，请检查接口路径和分组设置。", gjson.GetBytes(body, "error.message").String(), string(body))
 
 	// 辅助断言：内存中的账号状态未被标记为错误、未写入错误信息。数据库侧未被写入
 	// 由零值 rateLimitService 下 404 + nil 的早退事实佐证，不单独宣称已覆盖 DB。
@@ -118,5 +118,6 @@ func TestForwardCountTokensVertexServiceAccountGuardPreservesSonnet55Validation(
 	body := rec.Body.Bytes()
 	require.Equal(t, "error", gjson.GetBytes(body, "type").String(), string(body))
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(body, "error.type").String(), string(body))
-	require.Contains(t, gjson.GetBytes(body, "error.message").String(), "temperature", string(body))
+	require.ErrorContains(t, err, "temperature")
+	require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.GetBytes(body, "error.message").String(), string(body))
 }

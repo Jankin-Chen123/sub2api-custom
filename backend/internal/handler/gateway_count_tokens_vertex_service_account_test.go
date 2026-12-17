@@ -42,7 +42,7 @@ func TestCompositePoolCountTokensVertexServiceAccountReturnsNotFoundWithoutUpstr
 	require.Equal(t, http.StatusNotFound, rec.Code, rec.Body.String())
 	require.Equal(t, "error", gjson.GetBytes(rec.Body.Bytes(), "type").String(), rec.Body.String())
 	require.Equal(t, "not_found_error", gjson.GetBytes(rec.Body.Bytes(), "error.type").String(), rec.Body.String())
-	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "count_tokens")
+	require.Equal(t, "当前分组未开放此接口，请检查接口路径和分组设置。", gjson.GetBytes(rec.Body.Bytes(), "error.message").String())
 	require.Empty(t, h.gwUpstream.snapshot(), "must not forward count_tokens for Anthropic Vertex service account")
 	require.Empty(t, h.openAIUpstream.snapshot())
 	require.Empty(t, h.usageRepo.snapshot())

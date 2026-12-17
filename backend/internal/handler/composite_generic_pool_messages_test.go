@@ -595,7 +595,7 @@ func TestCompositePoolMessagesDelegatedReadErrorAfterContent(t *testing.T) {
 	require.NotContains(t, before, `"type":"error"`)
 	require.NotContains(t, before, "event: message_stop")
 	require.True(t, strings.HasSuffix(last, "\n\n"))
-	require.JSONEq(t, `{"type":"error","error":{"type":"api_error","message":"Upstream stream interrupted"}}`, last)
+	require.JSONEq(t, `{"type":"error","error":{"type":"api_error","message":"服务暂时不可用，请稍后重试。"}}`, last)
 
 	require.Equal(t, int64(1), OpsErrorLogQueueLength())
 	entry := (<-opsErrorLogQueue).entry
