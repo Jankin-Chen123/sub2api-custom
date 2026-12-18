@@ -1,22 +1,22 @@
 <template>
-  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-    <div class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
+  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4" :class="{ 'motion-stagger': animated }">
+    <div v-motion-spot class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
       <div class="journal-icon-well">
         <CraftIcon name="calendar" size="lg" />
       </div>
       <div class="min-w-0">
         <p class="text-xs font-bold text-[#6e5d4b] dark:text-[#aeb7ca]">{{ t('usage.totalRequests') }}</p>
-        <p class="mt-0.5 text-xl font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">{{ stats?.total_requests?.toLocaleString() || '0' }}</p>
+        <p class="mt-0.5 text-xl font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">{{ requests.toLocaleString() }}</p>
         <p class="text-xs font-medium text-[#857563] dark:text-[#8c96ab]">{{ t('usage.inSelectedRange') }}</p>
       </div>
     </div>
-    <div class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
+    <div v-motion-spot class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
       <div class="journal-icon-well">
         <CraftIcon name="layers" size="lg" />
       </div>
       <div class="min-w-0">
         <p class="text-xs font-bold text-[#6e5d4b] dark:text-[#aeb7ca]">{{ t('usage.totalTokens') }}</p>
-        <p class="mt-0.5 text-xl font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">{{ formatTokens(stats?.total_tokens || 0) }}</p>
+        <p class="mt-0.5 text-xl font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">{{ formatTokens(tokens) }}</p>
         <p class="flex flex-wrap items-center gap-x-1 text-xs font-medium text-[#857563] dark:text-[#8c96ab]">
           <span>{{ t('usage.in') }}: {{ formatTokens(stats?.total_input_tokens || 0) }}</span>
           <span>/</span>
@@ -58,7 +58,7 @@
         </p>
       </div>
     </div>
-    <div class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
+    <div v-motion-spot class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
       <div class="journal-icon-well">
         <CraftIcon name="coins" size="lg" />
       </div>
@@ -79,13 +79,13 @@
         </p>
       </div>
     </div>
-    <div class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
+    <div v-motion-spot class="journal-kpi-warm flex items-center gap-3.5 rounded-[18px] p-4">
       <div class="journal-icon-well">
         <CraftIcon name="clock" size="lg" />
       </div>
       <div class="min-w-0">
         <p class="text-xs font-bold text-[#6e5d4b] dark:text-[#aeb7ca]">{{ t('usage.avgDuration') }}</p>
-        <p class="mt-0.5 text-xl font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">{{ formatDuration(stats?.average_duration_ms || 0) }}</p>
+        <p class="mt-0.5 text-xl font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">{{ formatDuration(duration) }}</p>
       </div>
     </div>
   </div>
@@ -93,6 +93,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useMotionNumber, vMotionSpot } from '@/features/motion'
 import { useI18n } from 'vue-i18n'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
@@ -101,6 +102,7 @@ import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const props = withDefaults(defineProps<{
   stats: (AdminUsageStatsResponse | UsageStatsResponse) | null
+  animated?: boolean
   showAccountCost?: boolean
   strikeStandardCost?: boolean
 }>(), {
@@ -109,6 +111,17 @@ const props = withDefaults(defineProps<{
 })
 
 const { t } = useI18n()
+
+function count(read: () => number) {
+  const value = computed(read)
+  if (!props.animated) return value
+  const current = useMotionNumber(value, true)
+  return computed(() => Math.round(current.value))
+}
+
+const requests = count(() => props.stats?.total_requests || 0)
+const tokens = count(() => props.stats?.total_tokens || 0)
+const duration = count(() => props.stats?.average_duration_ms || 0)
 
 const totalAccountCost = computed(() => {
   const stats = props.stats as (AdminUsageStatsResponse & { total_account_cost?: number }) | null

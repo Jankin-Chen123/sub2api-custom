@@ -1,11 +1,12 @@
 <template>
-  <div class="card p-4">
+  <div class="card p-4" :class="{ 'motion-distribution': interactive }">
     <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="text-sm font-extrabold text-[var(--craft-ink)]">
         {{ t('admin.dashboard.groupDistribution') }}
       </h3>
       <div
         v-if="showMetricToggle"
+        v-motion-track="metric"
         class="tabs inline-flex !p-0.5"
       >
         <button
@@ -30,8 +31,9 @@
       <LoadingSpinner />
     </div>
     <div v-else-if="displayGroupStats.length > 0 && chartData" class="flex flex-col items-center gap-4 sm:flex-row sm:gap-6">
-      <div class="h-48 w-48 shrink-0">
-        <Doughnut :data="chartData" :options="doughnutOptions" />
+      <div class="relative h-48 w-48 shrink-0" @mouseleave="focusRow(-1)">
+        <Doughnut ref="chartRef" :data="chartData" :options="doughnutOptions" />
+        <span v-if="share" :key="share" class="motion-share motion-pop" aria-hidden="true">{{ share }}</span>
       </div>
       <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
         <table class="w-full text-xs">
@@ -46,9 +48,12 @@
             </tr>
           </thead>
           <tbody>
-            <template v-for="group in displayGroupStats" :key="group.group_id">
+            <template v-for="(group, index) in displayGroupStats" :key="group.group_id">
               <tr
                 class="border-t border-gray-100 transition-colors dark:border-dark-700"
+                :data-highlighted="activeSlice === index || undefined"
+                @mouseenter="focusRow(index)"
+                @mouseleave="focusRow(-1)"
                 :class="enableBreakdown && group.group_id > 0 ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40' : ''"
                 @click="enableBreakdown && group.group_id > 0 && toggleBreakdown('group', group.group_id)"
               >
@@ -58,6 +63,7 @@
                   :title="group.group_name || String(group.group_id)"
                 >
                   <span class="inline-flex items-center gap-1">
+                    <i v-if="interactive" class="motion-dot" :style="{ background: chartColors[index % chartColors.length] }" />
                     <svg v-if="enableBreakdown && group.group_id > 0 && expandedKey === `group-${group.group_id}`" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     <svg v-else-if="enableBreakdown && group.group_id > 0" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                     {{ group.group_name || t('admin.dashboard.noGroup') }}
@@ -104,6 +110,8 @@
 </template>
 
 <script setup lang="ts">
+import { vMotionTrack } from '@/features/motion'
+import { useDistributionMotion } from '@/features/motion/distribution'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
@@ -123,6 +131,7 @@ const props = withDefaults(defineProps<{
   groupStats: GroupStat[]
   loading?: boolean
   metric?: DistributionMetric
+  interactive?: boolean
   showMetricToggle?: boolean
   enableBreakdown?: boolean
   showAccountCost?: boolean
@@ -200,13 +209,20 @@ const chartData = computed(() => {
       {
         data: displayGroupStats.value.map((g) => toFiniteNumber(props.metric === 'actual_cost' ? g.actual_cost : g.total_tokens)),
         backgroundColor: chartColors.slice(0, displayGroupStats.value.length),
+        ...(props.interactive && { hoverOffset: 14, spacing: 3, borderRadius: 4 }),
         borderWidth: 0
       }
     ]
   }
 })
 
+const { chartRef, activeSlice, share, focusRow, interaction } = useDistributionMotion(
+  () => chartData.value?.datasets[0].data,
+  () => props.interactive
+)
+
 const doughnutOptions = computed(() => ({
+  ...interaction.value,
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
@@ -244,7 +260,7 @@ const formatNumber = (value: number): string => {
   return toFiniteNumber(value).toLocaleString()
 }
 
-const toFiniteNumber = (value: unknown): number => {
+function toFiniteNumber(value: unknown): number {
   const numberValue = Number(value)
   return Number.isFinite(numberValue) ? numberValue : 0
 }

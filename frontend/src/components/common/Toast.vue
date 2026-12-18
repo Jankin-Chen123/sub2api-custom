@@ -1,23 +1,16 @@
 <template>
   <Teleport to="body">
     <div
-      class="pointer-events-none fixed right-4 top-4 z-[9999] space-y-3"
+      class="pointer-events-none fixed right-4 top-4 z-[9999] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-3"
       aria-live="polite"
       aria-atomic="true"
     >
-      <TransitionGroup
-        enter-active-class="transition ease-out duration-300"
-        enter-from-class="opacity-0 translate-x-full"
-        enter-to-class="opacity-100 translate-x-0"
-        leave-active-class="transition ease-in duration-200"
-        leave-from-class="opacity-100 translate-x-0"
-        leave-to-class="opacity-0 translate-x-full"
-      >
+      <TransitionGroup name="motion-toast">
         <div
           v-for="toast in toasts"
           :key="toast.id"
           :class="[
-            'journal-toast-card pointer-events-auto min-w-[320px] max-w-md overflow-hidden rounded-2xl shadow-lg',
+            'journal-toast-card pointer-events-auto w-full break-words overflow-hidden rounded-2xl shadow-lg',
             'border-l-4',
             getBorderColor(toast.type)
           ]"
@@ -135,18 +128,19 @@ const removeToast = (id: string) => {
 
 <style scoped>
 .toast-progress {
-  width: 100%;
+  transform-origin: left;
   animation-name: toast-progress-shrink;
   animation-timing-function: linear;
   animation-fill-mode: forwards;
 }
 
 @keyframes toast-progress-shrink {
-  from {
-    width: 100%;
-  }
   to {
-    width: 0%;
+    transform: scaleX(0);
   }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-progress { animation-name: none; }
 }
 </style>

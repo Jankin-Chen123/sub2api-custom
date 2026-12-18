@@ -141,13 +141,13 @@ export function useImageWorkbenchPreviews(options: UseImageWorkbenchPreviewsOpti
     }
   }
 
-  async function loadPreview(job: ImageWorkbenchJob) {
+  async function loadPreview(job: ImageWorkbenchJob, silent = false) {
     if (hasCurrentPreview(job)) return
     try {
       const blob = await getImageBlob(job)
       setPreviewBlob(job, blob)
     } catch (error: unknown) {
-      onError(extractErrorMessage(error, previewErrorMessage()))
+      if (!silent) onError(extractErrorMessage(error, previewErrorMessage()))
     }
   }
 

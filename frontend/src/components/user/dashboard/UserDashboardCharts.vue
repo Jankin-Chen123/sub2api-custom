@@ -74,7 +74,7 @@
                   {{ t('dashboard.totalTokensShort') }}
                 </span>
                 <span class="mt-0.5 text-lg font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">
-                  {{ formatTokens(totalModelTokens) }}
+                  {{ formatTokens(Math.round(displayTokens)) }}
                 </span>
               </div>
               <div
@@ -149,6 +149,7 @@
 </template>
 
 <script setup lang="ts">
+import { useChartMotion, useMotionNumber } from '@/features/motion'
 import { computed, ref } from 'vue'
 import { useMutationObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -193,6 +194,9 @@ const totalModelTokens = computed(() =>
   (props.models ?? []).reduce((sum, item) => sum + (item.total_tokens || 0), 0)
 )
 
+const displayTokens = useMotionNumber(totalModelTokens)
+const chartMotion = useChartMotion()
+
 function sharePercent(tokens: number): string {
   const total = totalModelTokens.value
   if (!total) return '0.0'
@@ -217,6 +221,7 @@ const modelData = computed(() =>
 )
 
 const doughnutOptions = computed(() => ({
+  animation: chartMotion.value,
   responsive: true,
   maintainAspectRatio: false,
   cutout: '66%',

@@ -2,6 +2,7 @@
   <section class="py-3 md:py-4">
     <div class="flex items-center justify-end gap-3 flex-wrap">
       <div
+        v-motion-track="window"
         role="tablist"
         class="tabs inline-flex !p-0.5 text-xs"
       >
@@ -54,6 +55,7 @@
 </template>
 
 <script setup lang="ts">
+import { vMotionTrack } from '@/features/motion'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'

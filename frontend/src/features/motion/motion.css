@@ -1,0 +1,367 @@
+/* Shared motion primitives. Keep timings here so controls can be composed. */
+:root {
+  --motion-press: 75ms;
+  --motion-fast: 150ms;
+  --motion-move: 280ms;
+  --motion-enter: 440ms;
+  --motion-out: cubic-bezier(.2,.72,.22,1);
+  --motion-spring: cubic-bezier(.22,1.4,.36,1);
+}
+
+@keyframes motion-appear {
+  from { opacity: 0; translate: 0 12px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes motion-pop {
+  from { opacity: .35; scale: .87; }
+  to { opacity: 1; scale: 1; }
+}
+
+@keyframes motion-slide {
+  from {
+    transform: translate(var(--motion-x), var(--motion-y)) scaleX(var(--motion-width));
+  }
+  to { transform: none; }
+}
+
+/* Only the painted background moves. Labels, focus rings and hit areas stay fixed. */
+@media (prefers-reduced-motion: no-preference) {
+  .motion-appear { animation: motion-appear var(--motion-move) var(--motion-out); }
+  .motion-pop { animation: motion-pop var(--motion-move) var(--motion-spring); }
+
+  .journal-app.journal-user .motion-sliding:is(.tab-active, .sidebar-link-active) {
+    position: relative;
+    isolation: isolate;
+    background: transparent;
+    box-shadow: none;
+    transition-property: color;
+  }
+
+  .journal-user .motion-sliding:is(.tab-active, .sidebar-link-active)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    background: var(--craft-surface);
+    box-shadow: var(--craft-shadow-sm);
+    transform-origin: left center;
+    animation: motion-slide var(--motion-move) var(--motion-out);
+  }
+
+  .journal-user .sidebar-link-active.motion-sliding::before {
+    background: var(--craft-active-bg);
+    box-shadow: inset 0 0 0 1.5px var(--craft-active-ring), var(--craft-active-shadow);
+  }
+
+  .motion-press,
+  .journal-user :is(button, .btn, .sidebar-link, summary):not(:disabled, [aria-disabled=true]),
+  body:has(.journal-user) :is(.modal-content, .artwork-menu, .journal-toast-card) button {
+    transition-property: scale, translate, transform, color, background-color, border-color, box-shadow, opacity;
+    transition-duration: var(--motion-fast);
+    transition-timing-function: var(--motion-out);
+  }
+
+  .motion-press:active:not(:disabled, [aria-disabled=true]),
+  .journal-user :is(button, .btn, .sidebar-link, summary):active:not(:disabled, [aria-disabled=true]),
+  body:has(.journal-user) :is(.modal-content, .artwork-menu, .journal-toast-card) button:enabled:active {
+    scale: .95;
+    transition-duration: var(--motion-press);
+  }
+
+  .journal-user .btn:enabled:active,
+  body:has(.journal-user) .modal-content .btn:enabled:active {
+    transform: none;
+  }
+
+  .journal-user :is(.sidebar-link, .sidebar-logo) > :is(svg, img, .sidebar-svg-icon),
+  .motion-lift, .motion-zoom > img, .journal-user .journal-kpi-warm .journal-icon-well {
+    transition: translate var(--motion-move) var(--motion-out), scale var(--motion-move) var(--motion-out),
+                rotate var(--motion-move) var(--motion-spring), box-shadow var(--motion-move) var(--motion-out);
+  }
+
+  .journal-user .sidebar,
+  .journal-user .journal-content {
+    transition-duration: 260ms;
+    transition-timing-function: var(--motion-out);
+  }
+
+  .journal-user .journal-content { transition-property: margin-left; }
+
+  .journal-user :is(.input, .select-trigger, .date-picker-trigger),
+  body:has(.journal-user) .modal-content .input {
+    transition: border-color var(--motion-fast), box-shadow var(--motion-fast), background-color var(--motion-fast);
+  }
+
+  .journal-user :is(.table, .table-scroll-container) tbody tr {
+    transition: background-color var(--motion-fast);
+  }
+
+  .journal-user [role=switch] > span,
+  body:has(.journal-user) .modal-content button > span.pointer-events-none.rounded-full.transform {
+    transition: transform var(--motion-move) var(--motion-spring);
+  }
+
+  .motion-choice[aria-pressed=true] > :is(img, span):first-child:not(.absolute),
+  .motion-choice[aria-pressed=true] > .motion-mark {
+    animation: motion-pop var(--motion-move) var(--motion-spring);
+  }
+
+  .journal-user details[open] > :not(summary),
+  .journal-user .dropdown:not(.dropdown-enter-active, .dropdown-leave-active) {
+    animation: motion-appear var(--motion-move) var(--motion-out);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .journal-user .sidebar-directory .sidebar-link:hover > :is(svg, .sidebar-svg-icon) {
+    translate: 2px 0;
+    scale: 1.09;
+  }
+
+  .journal-user .sidebar-logo:hover img { scale: 1.11; rotate: -7deg; }
+  .journal-user .journal-kpi-warm:hover .journal-icon-well { rotate: -11deg; scale: 1.15; box-shadow: 0 5px 12px rgb(122 83 28 / 18%); }
+  .motion-zoom:hover:not(:disabled) > img { scale: 1.09; }
+  .motion-lift:hover:not(:disabled, :active) {
+    translate: 0 -5px;
+    box-shadow: 0 12px 24px rgb(92 68 38 / 18%);
+  }
+  .journal-user .sidebar-link:hover .sidebar-label { color: var(--craft-ink); }
+  .journal-user .motion-choice:enabled:not([aria-pressed=true]):hover {
+    translate: 0 -1px;
+    transform: none;
+  }
+}
+
+/* Portals live outside AppLayout. Gate their overrides on the active user shell. */
+body:has(.journal-user) :is(.modal-enter-active, .modal-enter-active .modal-content),
+.motion-dialog-enter-active, .motion-dialog-enter-active > :is([role=dialog], [data-motion-panel]) {
+  transition: opacity var(--motion-move) var(--motion-out), transform var(--motion-move) var(--motion-out);
+}
+body:has(.journal-user) :is(.modal-leave-active, .modal-leave-active .modal-content),
+.motion-dialog-leave-active, .motion-dialog-leave-active > :is([role=dialog], [data-motion-panel]) {
+  transition: opacity var(--motion-fast) ease-out, transform var(--motion-fast) var(--motion-out);
+}
+.motion-dialog-enter-from, .motion-dialog-leave-to { opacity: 0; }
+body:has(dialog[data-motion-overlay][open]) { overflow: hidden; }
+body:has(.journal-user) :is(.modal-enter-from, .modal-leave-to) .modal-content,
+:is(.motion-dialog-enter-from, .motion-dialog-leave-to) > :is([role=dialog], [data-motion-panel]) {
+  transform: var(--motion-dialog-from, translateY(22px) scale(.935));
+}
+
+body:has(.journal-user) :is(.select-dropdown-portal, .date-picker-dropdown) { transform-origin: top center; }
+body:has(.journal-user) .select-dropdown-portal[data-placement=top] { transform-origin: bottom center; --menu-offset: 8px; }
+.journal-user :is(.dropdown-enter-active, .dropdown-leave-active) { transform-origin: top right; }
+
+.motion-menu-enter-active,
+body:has(.journal-user) :is(.dropdown-enter-active, .select-dropdown-enter-active, .date-picker-dropdown-enter-active) {
+  transition: opacity var(--motion-fast), transform var(--motion-move) var(--motion-out);
+}
+.motion-menu-leave-active,
+body:has(.journal-user) :is(.dropdown-leave-active, .select-dropdown-leave-active, .date-picker-dropdown-leave-active) {
+  pointer-events: none;
+  transition: opacity var(--motion-fast), transform var(--motion-fast) var(--motion-out);
+}
+.motion-menu-enter-from, .motion-menu-leave-to,
+body:has(.journal-user) :is(.dropdown-enter-from, .dropdown-leave-to, .select-dropdown-enter-from,
+  .select-dropdown-leave-to, .date-picker-dropdown-enter-from, .date-picker-dropdown-leave-to) {
+  opacity: 0;
+  transform: translateY(var(--menu-offset, -8px)) scale(.94);
+}
+
+.motion-toast-enter-active, .motion-toast-move {
+  transition: transform 280ms var(--motion-out), opacity var(--motion-move);
+}
+.motion-toast-leave-active {
+  position: absolute;
+  right: 0;
+  width: 100%;
+  pointer-events: none;
+  transition: transform var(--motion-fast) var(--motion-out), opacity var(--motion-fast);
+}
+.motion-toast-enter-from, .motion-toast-leave-to {
+  opacity: 0;
+  transform: translateY(-9px) scale(.97);
+}
+
+/* Entry and hover use separate properties so an early pointer move can interrupt cleanly. */
+@keyframes motion-rise {
+  from { opacity: 0; translate: 0 18px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes motion-sticker {
+  from { rotate: -15deg; scale: .65; opacity: 0; }
+  to { rotate: 0deg; scale: 1; opacity: 1; }
+}
+
+.journal-user .motion-distribution .tab-active {
+  background: var(--craft-active-bg);
+  box-shadow: inset 0 0 0 1px var(--craft-active-ring), var(--craft-active-shadow);
+  color: var(--craft-ink);
+}
+.journal-user .motion-distribution .tab-active.motion-sliding::before {
+  background: var(--craft-active-bg);
+  box-shadow: inset 0 0 0 1px var(--craft-active-ring), var(--craft-active-shadow);
+}
+.motion-share {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--craft-ink);
+  font-size: 1.25rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.motion-dot {
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+}
+.journal-user .motion-distribution tr[data-highlighted] {
+  background-color: color-mix(in srgb, #5bbaff 20%, transparent);
+}
+.journal-user .motion-distribution tr[data-highlighted] .motion-dot {
+  box-shadow: 0 0 0 3px rgb(90 172 236 / 20%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .journal-user :is(.journal-banner-sky, .journal-banner-peach, .journal-banner-apricot, .wallet-banner),
+  .motion-stagger > * {
+    animation: motion-rise var(--motion-enter) var(--motion-out) backwards;
+  }
+  .motion-stagger > :first-child { animation-delay: 45ms; }
+  .motion-stagger > :nth-child(2) { animation-delay: 100ms; }
+  .motion-stagger > :nth-child(3) { animation-delay: 155ms; }
+  .motion-stagger > :nth-child(n+4) { animation-delay: 210ms; }
+  .journal-user :is(.journal-banner-sticker, .journal-kpi-warm .journal-icon-well) {
+    animation: motion-sticker var(--motion-enter) var(--motion-spring) 100ms backwards;
+  }
+  .journal-user :is(.motion-distribution, .image-workbench-compact, .studio-preview, .table-scroll-container) {
+    animation: motion-appear var(--motion-enter) var(--motion-out) 110ms backwards;
+  }
+  .journal-user :is(.card, .journal-toolbar-card, .table-scroll-container, .journal-kpi-warm) {
+    transition: box-shadow var(--motion-move) var(--motion-out), border-color var(--motion-move),
+                transform var(--motion-move) var(--motion-out);
+  }
+  .journal-user :is(.account-summary, .motion-stat-row) > div {
+    transition: background-color var(--motion-move);
+  }
+  .journal-user :is(.btn, .quick-pill, .motion-choice, .select-trigger, .date-picker-trigger):enabled,
+  body:has(.journal-user) .modal-content .btn:enabled {
+    transition-duration: 280ms;
+    transition-timing-function: var(--motion-spring);
+  }
+  .journal-user :is(.btn, .quick-pill, .motion-choice, .select-trigger, .date-picker-trigger):enabled:active,
+  body:has(.journal-user) .modal-content .btn:enabled:active {
+    transition-duration: var(--motion-press);
+    transition-timing-function: ease-out;
+    scale: .94;
+  }
+  .journal-user .journal-header button > :is(svg:first-child, div:first-child),
+  .journal-user :is(.btn, .quick-pill, .date-picker-icon, .motion-stat-row > div) > svg,
+  .journal-user .account-summary strong, .motion-dot,
+  body:has(.journal-user) .select-option-label {
+    transition: scale var(--motion-move) var(--motion-spring), rotate var(--motion-move) var(--motion-spring),
+                translate var(--motion-move) var(--motion-out), box-shadow var(--motion-fast);
+  }
+  .journal-user .motion-distribution tr[data-highlighted] .motion-dot { scale: 1.25; }
+  .journal-user .motion-spot {
+    position: relative;
+    isolation: isolate;
+  }
+  .journal-user .motion-spot::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+    background: radial-gradient(145px circle at var(--spot-x, 50%) var(--spot-y, 50%), rgb(255 192 73 / 30%), transparent);
+    transition: opacity var(--motion-move);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .journal-user .motion-spot:hover::before { opacity: 1; }
+  .journal-user .journal-kpi-warm:hover {
+    transform: translateY(-5px);
+    border-color: #eab65f;
+    box-shadow: 0 12px 22px rgb(150 99 32 / 19%), inset 0 1px 0 rgb(255 255 255 / 40%);
+  }
+  .journal-user :is(.card, .journal-toolbar-card, .table-scroll-container):is(:hover, :focus-within) {
+    border-color: color-mix(in srgb, #53adf5 60%, var(--craft-border));
+    box-shadow: 0 8px 22px rgb(78 75 60 / 13%), 0 0 0 2px rgb(95 183 246 / 10%);
+  }
+  .journal-user :is(.account-summary, .motion-stat-row) > div:hover,
+  .journal-user .table-scroll-container tbody tr:hover {
+    background-color: rgb(93 181 248 / 13%);
+  }
+  .journal-user .account-summary strong { display: inline-block; transform-origin: left; }
+  .journal-user .account-summary > div:hover strong { scale: 1.09; }
+  .journal-user .journal-header button:enabled:hover > :is(svg:first-child, div:first-child),
+  .journal-user :is(.btn, .quick-pill, .motion-stat-row > div):hover:not(:disabled) > svg:first-child,
+  .journal-user .date-picker-trigger:hover .date-picker-icon > svg {
+    scale: 1.18;
+    rotate: -9deg;
+  }
+  .journal-user :is(.btn, .quick-pill, .motion-choice):enabled:hover:not(:active),
+  body:has(.journal-user) .modal-content .btn:enabled:hover:not(:active) {
+    translate: 0 -2px;
+    box-shadow: 0 6px 13px rgb(59 112 158 / 22%);
+  }
+  .journal-user :is(.date-picker-trigger, .select-trigger):enabled:is(:hover, [aria-expanded=true]),
+  .journal-user .date-picker-trigger-open:enabled {
+    border-color: #64b7ee;
+    box-shadow: 0 0 0 3px rgb(93 181 248 / 20%);
+  }
+  body:has(.journal-user) .select-option:not(.select-option-disabled):hover .select-option-label {
+    translate: 4px 0;
+  }
+}
+
+/* Leave space for the icon's bounce and for long values on two-column phones. */
+@media (max-width: 639px) {
+  .journal-user .journal-kpi-warm.motion-spot {
+    position: relative;
+    align-items: flex-start;
+    padding: 14px;
+  }
+  .journal-user .journal-kpi-warm.motion-spot .journal-icon-well {
+    position: absolute;
+    top: 9px;
+    right: 10px;
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+  }
+  .journal-user .journal-kpi-warm.motion-spot .journal-icon-well svg { width: 20px; height: 20px; }
+  .journal-user .journal-kpi-warm.motion-spot p:first-child { padding-right: 29px; }
+  .journal-user .journal-kpi-warm.motion-spot p.text-xl {
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+  }
+  .journal-user .journal-kpi-warm.motion-spot p.flex { flex-direction: column; align-items: flex-start; }
+  .journal-user .journal-kpi-warm.motion-spot p.flex > span:nth-child(even) { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion-move: 0ms; }
+  .journal-user :is(button, .btn, .sidebar, .sidebar-label, .sidebar-brand, .journal-content, .tab, .card, .journal-kpi-warm, .journal-banner-sticker),
+  body:has(.journal-user) :is(.modal-content button, .select-dropdown-portal, .date-picker-dropdown),
+  .journal-user [role=switch] > span,
+  body:has(.journal-user) .modal-content button > span.pointer-events-none.rounded-full.transform,
+  .motion-toast-enter-active, .motion-toast-move, .motion-toast-leave-active {
+    transition-duration: 0ms !important;
+  }
+  .journal-user :is(.quick-pill, .btn, .journal-kpi-warm, .journal-banner-sticker, .motion-choice, .motion-lift):is(:hover, :active),
+  body:has(.journal-user) .modal-content .btn:is(:hover, :active) {
+    transform: none !important;
+  }
+}

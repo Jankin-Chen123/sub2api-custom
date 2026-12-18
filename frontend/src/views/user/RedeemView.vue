@@ -148,7 +148,7 @@
       <transition name="fade">
         <div
           v-if="redeemResult"
-          class="card border-emerald-200 bg-emerald-50 dark:border-emerald-800/50 dark:bg-emerald-900/20"
+          class="motion-appear card border-emerald-200 bg-emerald-50 dark:border-emerald-800/50 dark:bg-emerald-900/20"
         >
           <div class="p-6">
             <div class="flex items-start gap-4">
@@ -299,7 +299,7 @@
 
         </div>
         <!-- Daily lucky-wheel check-in -->
-        <DailyCheckinWheel class="h-full" @reward-added="fetchActivity" />
+        <DailyCheckinWheel @reward-added="fetchActivity" />
       </div>
 
       <!-- Information Card -->

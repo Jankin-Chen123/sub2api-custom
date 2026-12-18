@@ -91,6 +91,7 @@
         <!-- Single compact toolbar row: range · filters · view controls -->
         <div class="monitor-toolbar flex flex-nowrap items-center gap-1.5 overflow-x-auto px-4 py-3 sm:gap-2 sm:px-5">
           <div
+            v-motion-track="filter.range"
             class="tabs inline-flex shrink-0"
             role="group"
             :aria-label="t('channelMonitorV2.timeRange')"
@@ -150,6 +151,7 @@
           />
 
           <div
+            v-motion-track="trendView"
             class="tabs inline-flex shrink-0"
             role="group"
             :aria-label="t('channelMonitorV2.trendView.label')"
@@ -174,6 +176,7 @@
 
           <div
             v-if="trendView === 'pulse'"
+            v-motion-track="healthMode"
             class="tabs inline-flex shrink-0"
             role="group"
             :aria-label="t('channelMonitorV2.healthMode.label')"
@@ -270,7 +273,7 @@
 
       <section class="card flex min-h-0 flex-col overflow-hidden !rounded-3xl !border-0 shadow-sm ring-1 ring-gray-900/5 dark:!bg-dark-800 dark:ring-dark-700">
         <div class="border-b border-gray-100 px-5 pt-4 dark:border-dark-700 sm:px-6">
-          <nav class="tabs w-full max-w-md sm:w-auto" role="tablist" :aria-label="t('channelMonitorV2.tabs.aria')">
+          <nav v-motion-track="activeTab" class="tabs w-full max-w-md sm:w-auto" role="tablist" :aria-label="t('channelMonitorV2.tabs.aria')">
             <button
               v-for="item in tabs"
               :key="item.value"
@@ -457,6 +460,7 @@
 </template>
 
 <script setup lang="ts">
+import { vMotionTrack } from '@/features/motion'
 import { useI18n } from 'vue-i18n'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

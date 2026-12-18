@@ -1,5 +1,5 @@
 <template>
-  <div class="grid gap-3" :class="canUseBatchImage ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'">
+  <div class="motion-stagger grid gap-3" :class="canUseBatchImage ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'">
     <button
       type="button"
       class="quick-pill group"

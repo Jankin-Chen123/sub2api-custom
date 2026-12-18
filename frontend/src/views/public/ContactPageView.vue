@@ -57,7 +57,7 @@
             <button
               type="button"
               data-testid="qq-contact-card"
-              class="contact-action-card contact-action-card--qq"
+              class="motion-press contact-action-card contact-action-card--qq"
               :disabled="!hasQqGroup"
               :aria-label="hasQqGroup ? t('contactPage.qq.copy') : t('contactPage.pending')"
               @click="copyQqGroupNumber"
@@ -87,7 +87,7 @@
               :href="telegramUrl"
               target="_blank"
               rel="noopener noreferrer"
-              class="contact-action-card contact-action-card--telegram"
+              class="motion-press contact-action-card contact-action-card--telegram"
               :aria-label="t('contactPage.telegram.open')"
             >
               <TelegramCardContent />

@@ -140,7 +140,8 @@
                   <div class="flex flex-col items-stretch gap-2 rounded-xl border border-[#dcc6a4] bg-[#fffdf8]/95 px-3.5 py-2.5 shadow-[0_2px_0_rgba(143,108,65,0.08)] dark:border-dark-700 dark:bg-dark-900 sm:flex-row sm:items-center">
                     <code class="min-w-0 break-all text-sm font-bold text-[#221d17] dark:text-white sm:flex-1 sm:truncate">{{ detail.aff_code }}</code>
                     <button class="btn btn-secondary btn-sm w-full sm:w-auto sm:shrink-0" @click="copyCode">
-                      <Icon name="copy" size="sm" />
+                      <Icon v-if="copied === 'code'" class="motion-pop text-green-600" name="check" size="sm" />
+                      <Icon v-else name="copy" size="sm" />
                       <span>{{ t('affiliate.copyCode') }}</span>
                     </button>
                   </div>
@@ -151,7 +152,8 @@
                   <div class="flex flex-col items-stretch gap-2 rounded-xl border border-[#dcc6a4] bg-[#fffdf8]/95 px-3.5 py-2.5 shadow-[0_2px_0_rgba(143,108,65,0.08)] dark:border-dark-700 dark:bg-dark-900 sm:flex-row sm:items-center">
                     <code class="min-w-0 break-all text-sm text-[#4a4236] dark:text-gray-300 sm:flex-1 sm:truncate">{{ campaignInviteLink }}</code>
                     <button class="btn btn-secondary btn-sm w-full sm:w-auto sm:shrink-0" @click="copyInviteLink">
-                      <Icon name="copy" size="sm" />
+                      <Icon v-if="copied === 'link'" class="motion-pop text-green-600" name="check" size="sm" />
+                      <Icon v-else name="copy" size="sm" />
                       <span>{{ t('affiliate.copyLink') }}</span>
                     </button>
                   </div>
@@ -335,6 +337,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMotionFeedback } from '@/features/motion'
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -357,6 +360,7 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 const campaignStore = useCampaignStore()
 const { copyToClipboard } = useClipboard()
+const { active: copied, flash: markCopied } = useMotionFeedback<'code' | 'link'>()
 
 const loading = ref(true)
 const transferring = ref(false)
@@ -440,12 +444,12 @@ async function loadAffiliateDetail(silent = false): Promise<void> {
 
 async function copyCode(): Promise<void> {
   if (!detail.value?.aff_code) return
-  await copyToClipboard(detail.value.aff_code, t('affiliate.codeCopied'))
+  if (await copyToClipboard(detail.value.aff_code, t('affiliate.codeCopied'))) markCopied('code')
 }
 
 async function copyInviteLink(): Promise<void> {
   if (!campaignInviteLink.value) return
-  await copyToClipboard(campaignInviteLink.value, t('affiliate.linkCopied'))
+  if (await copyToClipboard(campaignInviteLink.value, t('affiliate.linkCopied'))) markCopied('link')
 }
 
 async function transferQuota(): Promise<void> {

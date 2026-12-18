@@ -3,10 +3,13 @@
     <h3 class="mb-4 text-sm font-extrabold text-[#27221d] dark:text-[#f5ede0]">
       {{ t('admin.dashboard.tokenUsageTrend') }}
     </h3>
-    <div v-if="loading" class="flex h-52 items-center justify-center">
+    <div v-if="loading && !trendData.length" class="flex h-52 items-center justify-center">
       <LoadingSpinner />
     </div>
-    <div v-else-if="trendData.length > 0 && chartData" class="h-52">
+    <div v-else-if="trendData.length > 0 && chartData" class="relative h-52" :aria-busy="loading">
+      <div v-if="loading" class="absolute inset-0 z-10 grid place-items-center bg-[var(--craft-surface)]/70">
+        <LoadingSpinner />
+      </div>
       <Line :data="chartData" :options="lineOptions" />
     </div>
     <div
@@ -19,6 +22,7 @@
 </template>
 
 <script setup lang="ts">
+import { useChartMotion } from '@/features/motion'
 import { computed, ref } from 'vue'
 import { useMutationObserver } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
@@ -160,7 +164,9 @@ const chartData = computed(() => {
   }
 })
 
+const chartMotion = useChartMotion()
 const lineOptions = computed(() => ({
+  animation: chartMotion.value,
   responsive: true,
   maintainAspectRatio: false,
   interaction: {

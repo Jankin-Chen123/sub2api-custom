@@ -1,5 +1,5 @@
 <template>
-  <div class="card p-4">
+  <div class="card p-4" :class="{ 'motion-distribution': interactive }">
     <div class="mb-4 flex items-center justify-between gap-3">
       <h3 class="text-sm font-extrabold text-[var(--craft-ink)]">
         {{ !enableRankingView || activeView === 'model_distribution'
@@ -9,6 +9,7 @@
       <div class="flex flex-wrap items-center justify-end gap-2">
         <div
           v-if="showSourceToggle"
+          v-motion-track="source"
           class="tabs inline-flex !p-0.5"
         >
           <button
@@ -38,6 +39,7 @@
         </div>
         <div
           v-if="showMetricToggle"
+          v-motion-track="metric"
           class="tabs inline-flex !p-0.5"
         >
           <button
@@ -57,7 +59,7 @@
             {{ t('admin.dashboard.metricActualCost') }}
           </button>
         </div>
-        <div v-if="enableRankingView" class="tabs inline-flex !p-1">
+        <div v-if="enableRankingView" v-motion-track="activeView" class="tabs inline-flex !p-1">
           <button
             type="button"
             class="tab !px-2.5 !py-1 text-xs font-medium"
@@ -85,8 +87,9 @@
       v-else-if="activeView === 'model_distribution' && displayModelStats.length > 0 && chartData"
       class="flex flex-col items-center gap-4 sm:flex-row sm:gap-6"
     >
-      <div class="h-48 w-48 shrink-0">
-        <Doughnut :data="chartData" :options="doughnutOptions" />
+      <div class="relative h-48 w-48 shrink-0" @mouseleave="focusRow(-1)">
+        <Doughnut ref="chartRef" :data="chartData" :options="doughnutOptions" />
+        <span v-if="share" :key="share" class="motion-share motion-pop" aria-hidden="true">{{ share }}</span>
       </div>
       <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
         <table class="w-full text-xs">
@@ -101,9 +104,12 @@
             </tr>
           </thead>
           <tbody>
-            <template v-for="model in displayModelStats" :key="model.model">
+            <template v-for="(model, index) in displayModelStats" :key="model.model">
               <tr
                 class="border-t border-gray-100 transition-colors dark:border-dark-700"
+                :data-highlighted="activeSlice === index || undefined"
+                @mouseenter="focusRow(index)"
+                @mouseleave="focusRow(-1)"
                 :class="enableBreakdown ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40' : ''"
                 @click="enableBreakdown && toggleBreakdown('model', model.model)"
               >
@@ -113,6 +119,7 @@
                   :title="model.model"
                 >
                   <span class="inline-flex items-center gap-1">
+                    <i v-if="interactive" class="motion-dot" :style="{ background: chartColors[index % chartColors.length] }" />
                     <svg v-if="enableBreakdown && expandedKey === `model-${model.model}`" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     <svg v-else-if="enableBreakdown" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                     {{ model.model }}
@@ -225,6 +232,8 @@
 </template>
 
 <script setup lang="ts">
+import { vMotionTrack } from '@/features/motion'
+import { useDistributionMotion } from '@/features/motion/distribution'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
@@ -254,6 +263,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   metric?: DistributionMetric
   showSourceToggle?: boolean
+  interactive?: boolean
   showMetricToggle?: boolean
   enableBreakdown?: boolean
   showAccountCost?: boolean
@@ -357,6 +367,7 @@ const chartData = computed(() => {
       {
         data: displayModelStats.value.map((m) => toFiniteNumber(props.metric === 'actual_cost' ? m.actual_cost : m.total_tokens)),
         backgroundColor: chartColors.slice(0, displayModelStats.value.length),
+        ...(props.interactive && { hoverOffset: 14, spacing: 3, borderRadius: 4 }),
         borderWidth: 0
       }
     ]
@@ -419,7 +430,13 @@ const rankingDisplayItems = computed<RankingDisplayItem[]>(() => {
     : [...props.rankingItems]
 })
 
+const { chartRef, activeSlice, share, focusRow, interaction } = useDistributionMotion(
+  () => chartData.value?.datasets[0].data,
+  () => props.interactive
+)
+
 const doughnutOptions = computed(() => ({
+  ...interaction.value,
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
@@ -488,7 +505,7 @@ const getRankingRowLabel = (item: RankingDisplayItem): string => {
   return getRankingUserLabel(item)
 }
 
-const toFiniteNumber = (value: unknown): number => {
+function toFiniteNumber(value: unknown): number {
   const numberValue = Number(value)
   return Number.isFinite(numberValue) ? numberValue : 0
 }

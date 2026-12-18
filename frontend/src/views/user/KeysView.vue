@@ -140,6 +140,7 @@
               >
                 <Icon
                   v-if="copiedKeyId === row.id"
+                  class="motion-pop"
                   name="check"
                   size="sm"
                   :stroke-width="2"
@@ -1145,7 +1146,7 @@
       <div
         v-if="groupSelectorKeyId !== null && dropdownPosition"
         ref="dropdownRef"
-        class="animate-in fade-in slide-in-from-top-2 fixed z-[100000020] w-max max-w-[calc(100vw-16px)] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 sm:min-w-[380px] dark:bg-dark-800 dark:ring-white/10"
+        class="motion-appear fixed z-[100000020] w-max max-w-[calc(100vw-16px)] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 sm:min-w-[380px] dark:bg-dark-800 dark:ring-white/10"
         style="pointer-events: auto !important;"
         :style="{
           top: dropdownPosition.top !== undefined ? dropdownPosition.top + 'px' : undefined,
@@ -1213,6 +1214,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMotionFeedback } from '@/features/motion'
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
@@ -1463,7 +1465,7 @@ const ccsClientOptions = computed(() => {
   ] as const
 })
 const selectedKey = ref<ApiKey | null>(null)
-const copiedKeyId = ref<number | null>(null)
+const { active: copiedKeyId, flash: markCopied } = useMotionFeedback<number>(800)
 const groupSelectorKeyId = ref<number | null>(null)
 const publicSettings = ref<PublicSettings | null>(null)
 const dropdownRef = ref<HTMLElement | null>(null)
@@ -1626,12 +1628,7 @@ const filteredGroupOptions = computed(() => {
 
 const copyToClipboard = async (text: string, keyId: number) => {
   const success = await clipboardCopy(text, t('keys.copied'))
-  if (success) {
-    copiedKeyId.value = keyId
-    setTimeout(() => {
-      copiedKeyId.value = null
-    }, 800)
-  }
+  if (success) markCopied(keyId)
 }
 
 const isAbortError = (error: unknown) => {

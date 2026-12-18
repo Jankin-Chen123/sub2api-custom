@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import ImageWorkbenchView from '../ImageWorkbenchView.vue'
 
 const listModels = vi.hoisted(() => vi.fn())
@@ -85,20 +85,28 @@ async function mountWorkbench(jobs: unknown[] = [], createdJob: unknown = { ...c
   estimateCost.mockResolvedValue({ model: 'gpt-image-2-1k', size_tier: '1K', base_cost: 0.01, rate_multiplier: 1, estimated_cost: 0.01 })
   createJob.mockResolvedValue(createdJob)
 
-  const wrapper = shallowMount(ImageWorkbenchView, {
+  const wrapper = mount(ImageWorkbenchView, {
     global: {
       stubs: {
         AppLayout: { template: '<div><slot /></div>' },
-        ImageWorkbenchHeader: false,
-        ImageWorkbenchFormPanel: false,
-        ImageWorkbenchBatchList: false,
-        ImageWorkbenchLibrary: false,
-        ImageWorkbenchArtworkPreviewModal: false
+        teleport: true,
+        CraftIcon: true,
+        CraftSparks: true,
+        JournalBannerSticker: true,
+        Icon: true
       }
     }
   })
   await flushPromises()
   return wrapper
+}
+
+async function chooseOption(wrapper: Awaited<ReturnType<typeof mountWorkbench>>, field: string, label: string) {
+  const select = wrapper.get(`[data-testid="image-${field}-select"]`)
+  await select.get('button').trigger('click')
+  const option = select.findAll('[role="option"]').find(item => item.text() === label)
+  expect(option, `Missing ${field} option ${label}`).toBeDefined()
+  await option!.trigger('click')
 }
 
 function setInputFiles(input: HTMLInputElement, files: File[]) {
@@ -201,19 +209,26 @@ describe('ImageWorkbenchView', () => {
   it('matches quality, ratio, and pixel controls to the selected model profile', async () => {
     const wrapper = await mountWorkbench()
     expect(wrapper.find('[data-testid="image-quality-select"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="image-channel-select"]').setValue('native')
+    await chooseOption(wrapper, 'channel', 'imageWorkbench.form.channels.native')
     const quality = wrapper.find('[data-testid="image-quality-select"]')
 
-    expect(quality.findAll('option').map(option => option.attributes('value'))).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+    await quality.get('button').trigger('click')
+    const listbox = quality.get('[role="listbox"]')
+    expect(listbox.findAll('[role="option"]').map(option => option.text())).toEqual(
+      ['low', 'medium', 'high', 'xhigh', 'max'].map(value => 'imageWorkbench.form.qualityOptions.' + value)
+    )
+    expect(listbox.get('[aria-selected="true"]').text()).toBe('imageWorkbench.form.qualityOptions.medium')
+    await listbox.trigger('keydown', { key: 'Escape' })
+    expect(quality.get('button').attributes('aria-expanded')).toBe('false')
     expect(wrapper.find('[data-testid="image-ratio-unspecified"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="image-ratio-21-9"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="image-ratio-5-4"]').exists()).toBe(false)
     expect(wrapper.find('input[type="range"]').attributes('max')).toBe('3840')
 
-    await wrapper.find('[data-testid="image-model-select"]').setValue('gpt-image-2.6-sunburst')
+    await chooseOption(wrapper, 'model', 'gpt-image-2.6-sunburst')
     await wrapper.get('[data-testid="image-size-4K"]').trigger('click')
     await wrapper.get('[data-testid="image-ratio-16-9"]').trigger('click')
-    await quality.setValue('max')
+    await chooseOption(wrapper, 'quality', 'imageWorkbench.form.qualityOptions.max')
     await flushPromises()
     expect(estimateCost).toHaveBeenLastCalledWith({ model: 'gpt-image-2.6-sunburst', size: '3840x2160', channel: 'native', quality: 'max' })
     await wrapper.get('textarea').setValue('a lake')
@@ -252,10 +267,10 @@ describe('ImageWorkbenchView', () => {
   it('opens directly on model and channel and keeps the catalog on reset', async () => {
     const wrapper = await mountWorkbench()
     expect(listModels.mock.calls).toEqual([[]])
-    expect(wrapper.find('select[required]').exists()).toBe(false)
+    expect(wrapper.find('form select').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('imageWorkbench.form.apiKey')
-    expect(wrapper.get('form select').attributes('data-testid')).toBe('image-model-select')
-    await wrapper.get('[data-testid="image-channel-select"]').setValue('native')
+    expect(wrapper.get('form .select-trigger').attributes('id')).toBe('studio-model')
+    await chooseOption(wrapper, 'channel', 'imageWorkbench.form.channels.native')
     await wrapper.get('form button').trigger('click')
     await flushPromises()
     expect(listModels).toHaveBeenCalledTimes(1)
@@ -278,6 +293,18 @@ describe('ImageWorkbenchView', () => {
     wrapper.unmount()
   })
 
+  it('keeps failed jobs and completed images together and switches the canvas', async () => {
+    const failed = { ...completedJob, id: 'failed', status: 'failed', error: { message: 'Test failure' } }
+    const wrapper = await mountWorkbench([failed, completedJob])
+    expect(wrapper.findAll('[data-testid="library-item"]')).toHaveLength(2)
+    await wrapper.get('[data-testid="select-failed"]').trigger('click')
+    expect(wrapper.get('[data-testid="preview-canvas"]').text()).toContain('Test failure')
+    await wrapper.get('[data-testid="select-imgjob_completed"]').trigger('click')
+    expect((wrapper.vm as any).selectedJobId).toBe(completedJob.id)
+    expect(wrapper.get('[data-testid="select-imgjob_completed"]').attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
+  })
+
   it('shows a canvas before any task and switches to the submitted task dimensions', async () => {
     const queuedJob = {
       ...completedJob,
@@ -293,7 +320,7 @@ describe('ImageWorkbenchView', () => {
 
     ;(wrapper.vm as any).form.width = 1024
     ;(wrapper.vm as any).form.height = 768
-    await wrapper.get('[data-testid="image-channel-select"]').setValue('native')
+    await chooseOption(wrapper, 'channel', 'imageWorkbench.form.channels.native')
     await flushPromises()
     ;(wrapper.vm as any).form.prompt = 'a bird on a branch'
     await (wrapper.vm as any).submitJob()
@@ -305,12 +332,13 @@ describe('ImageWorkbenchView', () => {
     wrapper.unmount()
   })
 
-  it('uses the prompt-backed artwork name and shows resolution and quality in both card types', async () => {
+  it('uses the prompt-backed artwork name and shows resolution and quality in a single library card', async () => {
     const wrapper = await mountWorkbench([completedJob])
 
+    expect(wrapper.findAll('[data-testid="library-item"]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('imageWorkbench.preview.batchTitle')
     expect(wrapper.text()).toContain('a mountain lake at sunset')
-    expect(wrapper.find('[data-testid="batch-metadata-imgjob_completed"]').text()).toContain('1K')
-    expect(wrapper.find('[data-testid="batch-metadata-imgjob_completed"]').text()).toContain('imageWorkbench.form.qualityOptions.high')
+    await wrapper.get('[data-testid="details-imgjob_completed"]').trigger('click')
     expect(wrapper.find('[data-testid="library-metadata-imgjob_completed"]').text()).toContain('1K')
     expect(wrapper.find('[data-testid="library-metadata-imgjob_completed"]').text()).toContain('imageWorkbench.form.qualityOptions.high')
     wrapper.unmount()
@@ -328,9 +356,9 @@ describe('ImageWorkbenchView', () => {
   it('submits from the prompt with Ctrl/⌘ + Enter and does not send a key', async () => {
     const wrapper = await mountWorkbench()
     const prompt = wrapper.find('textarea')
-    await wrapper.get('[data-testid="image-channel-select"]').setValue('upscale')
+    await chooseOption(wrapper, 'channel', 'imageWorkbench.form.channels.upscale')
     await wrapper.get('[data-testid="image-size-4K"]').trigger('click')
-    await wrapper.get('[data-testid="image-channel-select"]').setValue('web')
+    await chooseOption(wrapper, 'channel', 'imageWorkbench.form.channels.web')
     await flushPromises()
     await prompt.setValue('a dog under a blue sky')
     await prompt.trigger('keydown', { key: 'Enter', ctrlKey: true })
@@ -431,10 +459,9 @@ describe('ImageWorkbenchView', () => {
     getContent.mockRejectedValue(new Error('not found'))
     const wrapper = await mountWorkbench([completedJob])
 
-    expect(wrapper.find('.sm\\:flex-row').exists()).toBe(true)
-    expect(wrapper.find('.lg\\:grid-cols-\\[340px_minmax\\(0\\,1fr\\)\\]').exists()).toBe(true)
-
     await flushPromises()
+    expect(wrapper.find('.studio-grid').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="reference-toggle"]').exists()).toBe(true)
     expect(showError).toHaveBeenCalledWith('not found')
     wrapper.unmount()
   })
@@ -452,6 +479,7 @@ describe('ImageWorkbenchView', () => {
     getJob.mockResolvedValue(pendingJob)
     const wrapper = await mountWorkbench([pendingJob])
 
+    await wrapper.get('[data-testid="details-imgjob_pending"]').trigger('click')
     expect(wrapper.text()).toContain('imageWorkbench.preview.syncWait:00:05')
     await vi.advanceTimersByTimeAsync(2000)
     expect(wrapper.text()).toContain('imageWorkbench.preview.syncWait:00:07')
@@ -460,6 +488,8 @@ describe('ImageWorkbenchView', () => {
     getJob.mockResolvedValue(completed)
     await (wrapper.vm as any).refreshPendingJobs()
     expect(wrapper.text()).toContain('imageWorkbench.preview.syncWait:00:08')
+    expect(wrapper.findAll('[data-testid="library-item"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="rename-work-imgjob_pending"]').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -558,7 +588,28 @@ describe('ImageWorkbenchView', () => {
     delete (URL as typeof URL & { revokeObjectURL?: () => void }).revokeObjectURL
   })
 
-  it('renames a library artwork and immediately uses the same name in the task queue', async () => {
+  it('edits long artwork names outside the thumbnail and respects IME and cancellation', async () => {
+    const wrapper = await mountWorkbench([completedJob])
+    await wrapper.get('[data-testid="details-imgjob_completed"]').trigger('click')
+    await wrapper.get('[data-testid="rename-work-imgjob_completed"]').trigger('click')
+    const dialog = wrapper.get('[role="dialog"][aria-modal="true"]')
+    const field = dialog.get('textarea[data-testid="work-name-input"]')
+    expect(wrapper.get('[data-testid="library-item"]').find('textarea').exists()).toBe(false)
+    expect(field.attributes('maxlength')).toBe('80')
+    expect((field.element as HTMLTextAreaElement).value).toBe(completedJob.name)
+    await field.setValue('   ')
+    expect(dialog.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await field.setValue('秋日草地上的金毛幼犬，逆光拍摄，横版封面')
+    await field.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(renameJob).not.toHaveBeenCalled()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="work-name-input"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="library-item"]').text()).toContain(completedJob.name)
+    wrapper.unmount()
+  })
+
+  it('renames a library artwork without duplicating it', async () => {
     const imageBlob = new Blob(['image-bytes'], { type: 'image/png' })
     getContent.mockResolvedValue(imageBlob)
     renameJob.mockResolvedValue({ ...completedJob, name: '蓝色知更鸟' })
@@ -566,50 +617,54 @@ describe('ImageWorkbenchView', () => {
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
     const wrapper = await mountWorkbench([completedJob])
 
+    await wrapper.get('[data-testid="details-imgjob_completed"]').trigger('click')
     await wrapper.find('[data-testid="rename-work-imgjob_completed"]').trigger('click')
     await wrapper.find('[data-testid="work-name-input"]').setValue('蓝色知更鸟')
     await wrapper.find('[data-testid="work-name-input"]').element.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     await flushPromises()
 
     expect(renameJob).toHaveBeenCalledWith('imgjob_completed', '蓝色知更鸟')
-    expect((wrapper.text().match(/蓝色知更鸟/g) || []).length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.get('[data-testid=library-item]').text()).toContain('蓝色知更鸟')
     wrapper.unmount()
     delete (URL as typeof URL & { createObjectURL?: () => string }).createObjectURL
     delete (URL as typeof URL & { revokeObjectURL?: () => void }).revokeObjectURL
   })
 
-  it('opens a full artwork preview when the library image is clicked', async () => {
+  it('selects in place from the library and opens a large preview from the canvas', async () => {
     getContent.mockResolvedValue(new Blob(['image-bytes'], { type: 'image/png' }))
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:preview') })
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
     const wrapper = await mountWorkbench([completedJob])
 
-    await wrapper.find(`button[aria-label="imageWorkbench.actions.previewArtwork:"]`).trigger('click')
+    await wrapper.get('[data-testid="select-imgjob_completed"]').trigger('click')
+    expect(wrapper.find('[data-testid="artwork-preview"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="open-artwork"]').trigger('click')
     await flushPromises()
 
     expect(wrapper.find('[data-testid="artwork-preview"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="artwork-preview"] img').attributes('src')).toBe('blob:preview')
+    await wrapper.get('[data-testid="artwork-preview"]').trigger('keydown', { key: 'Escape' })
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="artwork-preview"]').exists()).toBe(false))
     expect((wrapper.vm as any).selectedJobId).toBe(completedJob.id)
     wrapper.unmount()
     delete (URL as typeof URL & { createObjectURL?: () => string }).createObjectURL
     delete (URL as typeof URL & { revokeObjectURL?: () => void }).revokeObjectURL
   })
 
-  it('deletes a completed artwork from both the library and generation batch and clears its cache', async () => {
+  it('deletes a completed artwork from the unified library and clears its cache', async () => {
     getContent.mockResolvedValue(new Blob(['image-bytes'], { type: 'image/png' }))
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:preview') })
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const wrapper = await mountWorkbench([completedJob])
 
-    expect(wrapper.find('[data-testid="delete-batch-imgjob_completed"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="details-imgjob_completed"]').trigger('click')
     expect(wrapper.find('[data-testid="delete-library-imgjob_completed"]').exists()).toBe(true)
     await wrapper.find('[data-testid="delete-library-imgjob_completed"]').trigger('click')
     await flushPromises()
 
     expect(deleteJob).toHaveBeenCalledWith('imgjob_completed')
     expect(deleteCachedImageWorkbenchEntry).toHaveBeenCalledWith(42, 'imgjob_completed')
-    expect(wrapper.find('[data-testid="delete-batch-imgjob_completed"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="delete-library-imgjob_completed"]').exists()).toBe(false)
     expect(showSuccess).toHaveBeenCalledWith('imageWorkbench.messages.deleted')
     wrapper.unmount()
@@ -618,19 +673,21 @@ describe('ImageWorkbenchView', () => {
     delete (URL as typeof URL & { revokeObjectURL?: () => void }).revokeObjectURL
   })
 
-  it('deletes failed batch jobs but keeps deletion disabled while a job is running', async () => {
+  it('deletes failed library jobs but keeps deletion disabled while a job is running', async () => {
     const failedJob = { ...completedJob, id: 'imgjob_failed', status: 'failed' as const }
     const runningJob = { ...completedJob, id: 'imgjob_running', status: 'in_progress' as const }
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const wrapper = await mountWorkbench([failedJob, runningJob])
 
-    expect(wrapper.find('[data-testid="delete-batch-imgjob_running"]').attributes('disabled')).toBeDefined()
-    await wrapper.find('[data-testid="delete-batch-imgjob_failed"]').trigger('click')
+    await wrapper.get('[data-testid="details-imgjob_running"]').trigger('click')
+    expect(wrapper.get('[data-testid="delete-library-imgjob_running"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="details-imgjob_failed"]').trigger('click')
+    await wrapper.find('[data-testid="delete-library-imgjob_failed"]').trigger('click')
     await flushPromises()
 
     expect(deleteJob).toHaveBeenCalledWith('imgjob_failed')
-    expect(wrapper.find('[data-testid="delete-batch-imgjob_failed"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="delete-batch-imgjob_running"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="delete-library-imgjob_failed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="select-imgjob_running"]').exists()).toBe(true)
     wrapper.unmount()
     confirm.mockRestore()
   })

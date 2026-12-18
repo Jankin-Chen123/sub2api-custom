@@ -258,7 +258,7 @@
               :key="plan.id"
               :data-test="`subscription-plan-${plan.id}`"
               :class="[
-                'subscription-plan-card group relative flex min-h-[31rem] flex-col overflow-hidden rounded-2xl border bg-[#fffdf8] p-5 shadow-[0_6px_0_rgba(143,108,65,0.08)] transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_10px_0_rgba(143,108,65,0.12)] dark:bg-dark-900/85 sm:p-6',
+                'motion-lift subscription-plan-card group relative flex min-h-[31rem] flex-col overflow-hidden rounded-2xl border bg-[#fffdf8] p-5 shadow-[0_6px_0_rgba(143,108,65,0.08)] transition-shadow duration-200 dark:bg-dark-900/85 sm:p-6',
                 isRecommendedPlan(plan)
                   ? 'border-[#e8945a] ring-1 ring-[#f2b37d]/40 dark:border-primary-400/80'
                   : 'border-[#e3d2b6] dark:border-dark-700/80'

@@ -8,11 +8,13 @@
         :description="t('usage.description')"
       />
 
-      <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+      <UsageStatsCards v-if="usageStats" animated :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
 
-      <p v-else class="card p-4 text-sm text-gray-500" role="status">
-        {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
-      </p>
+      <div v-else-if="endpointStatsLoading" class="grid grid-cols-2 gap-4 lg:grid-cols-4" role="status">
+        <span class="sr-only">{{ t('common.loading') }}</span>
+        <div v-for="i in 4" :key="i" class="h-28 rounded-[18px] bg-[var(--craft-surface-warm)]" />
+      </div>
+      <p v-else class="card p-4 text-sm text-gray-500" role="status">{{ t('usage.statsUnavailable') }}</p>
 
       <div class="space-y-4">
         <div class="flex items-center gap-1.5">
@@ -47,6 +49,7 @@
             :model-stats="requestedModelStats"
             :loading="modelStatsLoading"
             :show-source-toggle="false"
+            interactive
             :show-metric-toggle="true"
             :enable-breakdown="false"
             :show-account-cost="false"
@@ -57,6 +60,7 @@
             v-model:metric="groupDistributionMetric"
             :group-stats="groupStats"
             :loading="chartsLoading"
+            interactive
             :show-metric-toggle="true"
             :enable-breakdown="false"
             :show-account-cost="false"
@@ -74,6 +78,7 @@
             :endpoint-path-stats="endpointPathStats"
             :loading="endpointStatsLoading"
             :show-source-toggle="false"
+            interactive
             :show-metric-toggle="true"
             :enable-breakdown="false"
             :show-account-cost="false"
@@ -162,22 +167,24 @@
                 <Icon name="grid" size="sm" />
                 <span class="hidden md:inline">{{ t('admin.users.columnSettings') }}</span>
               </button>
-              <div
-                v-if="showColumnDropdown"
-                class="absolute right-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800"
-              >
-                <button
-                  v-for="col in currentToggleableColumns"
-                  :key="col.key"
-                  type="button"
-                  :data-testid="`usage-column-toggle-${col.key}`"
-                  @click="toggleCurrentColumn(col.key)"
-                  class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+              <Transition name="motion-menu">
+                <div
+                  v-if="showColumnDropdown"
+                  class="absolute right-0 top-full z-50 mt-1 max-h-80 origin-top-right w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800"
                 >
-                  <span>{{ col.label }}</span>
-                  <Icon v-if="isCurrentColumnVisible(col.key)" name="check" size="sm" class="text-primary-500" />
-                </button>
-              </div>
+                  <button
+                    v-for="col in currentToggleableColumns"
+                    :key="col.key"
+                    type="button"
+                    :data-testid="`usage-column-toggle-${col.key}`"
+                    @click="toggleCurrentColumn(col.key)"
+                    class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+                  >
+                    <span>{{ col.label }}</span>
+                    <Icon v-if="isCurrentColumnVisible(col.key)" name="check" size="sm" class="motion-pop text-primary-500" />
+                  </button>
+                </div>
+              </Transition>
             </div>
             <button v-if="activeTab !== 'errors'" type="button" @click="exportToCSV" :disabled="exporting" class="btn btn-primary">
               {{ exporting ? t('usage.exporting') : t('usage.exportCsv') }}
@@ -186,7 +193,7 @@
         </div>
       </div>
 
-      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
+      <div v-if="errorViewEnabled" v-motion-track="activeTab" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
         </button>
@@ -238,6 +245,7 @@
 </template>
 
 <script setup lang="ts">
+import { vMotionTrack } from '@/features/motion'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'

@@ -1,162 +1,133 @@
 <template>
   <AppLayout>
-    <div class="-mx-4 -mt-2 -mb-4 flex max-w-[1560px] min-h-0 flex-col gap-3 lg:overflow-hidden px-4 pb-4 pt-0 md:-mx-6 md:-mt-4 md:-mb-6 lg:-mx-8 lg:-mt-6 lg:-mb-8 lg:h-[calc(100dvh-4.5rem-1px)] lg:px-4">
-      <ImageWorkbenchHeader
-        :header-model="headerModel"
-        :header-canvas-size="headerCanvasSize"
-        :queue-summary="queueSummary"
-        :interface-connected="interfaceConnected"
-        :interface-status="interfaceStatus"
-        :completed-count="completedJobs.length"
-        :downloading-all="downloadingAll"
-        :submitting="submitting"
-        :can-submit="canSubmit"
-        :announcements="workbenchAnnouncements"
-        :announcement-track-style="announcementTrackStyle"
-        @download-all="downloadAll"
-        @submit="submitJob"
-      />
-
-      <div class="grid min-h-0 grid-cols-1 gap-3 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-1">
-        <ImageWorkbenchFormPanel
-          ref="formPanelRef"
-          v-model:model="form.model"
-          v-model:quality="form.quality"
-          v-model:width="form.width"
-          v-model:height="form.height"
-          v-model:prompt="form.prompt"
-          v-model:reference-url-input="referenceUrlInput"
-          :models="models"
-          :loading-models="loadingModels"
-          :models-error="modelsError"
-          @retry-models="loadModels"
-          v-model:channel="form.channel"
-          :channels="channels"
-          :resolutions="selectedChannel?.resolutions || []"
-          :available-qualities="availableQualities"
-          :available-aspect-ratios="availableAspectRatios"
-          :aspect-ratio="form.aspectRatio"
-          :selected-model-max-edge="selectedModelMaxEdge"
-          :selected-model-max-pixels="selectedModelMaxPixels"
-          @select-size="selectSize"
-          :dimension-error-message="dimensionErrorMessage"
-          :experimental-dimensions="experimentalDimensions"
-          :reference-count="referenceCount"
-          :reference-files="referenceFiles"
-          :reference-url-list="referenceUrlList"
-          :referenceDataURLsCount="referenceDataURLs.length"
-          :loading-estimate="loadingEstimate"
-          :cost-estimate="costEstimate"
-          :submitting="submitting"
-          :can-submit="canSubmit"
-          :format-integer="formatInteger"
-          @submit="submitJob"
-          @reset="resetForm"
-          @select-aspect-ratio="selectAspectRatio"
-          @normalize-dimensions="normalizeDimensions"
-          @reference-files="onReferenceFiles"
-          @drop-reference="onReferenceDrop"
-          @import-reference-url="importReferenceUrl"
-          @clear-references="clearReferences"
+    <div class="studio-frame -mx-4 -mb-4 -mt-2 px-4 md:-mx-6 md:-mb-6 md:-mt-4 lg:-mx-8 lg:-mb-8 lg:-mt-6">
+      <div class="studio-shell flex flex-col gap-3 pb-4">
+        <ImageWorkbenchHeader
+          :header-canvas-size="headerCanvasSize"
+          :pending-count="pendingJobs.length"
+          :interface-connected="interfaceConnected"
+          :interface-status="interfaceStatus"
+          :completed-count="completedJobs.length"
+          :downloading-all="downloadingAll"
+          :announcements="workbenchAnnouncements"
+          :announcement-track-style="announcementTrackStyle"
+          @download-all="downloadAll"
         />
 
-        <section class="min-h-0 min-w-0 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
-          <div class="card overflow-hidden p-0">
-            <div class="journal-card-band flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-              <div class="flex items-center gap-2.5">
-                <span class="journal-icon-well journal-icon-well--sm">
-                  <CraftIcon name="sparkles" size="xs" />
-                </span>
-                <div>
-                  <div class="flex items-center gap-1.5">
-                    <h2 class="journal-section-title text-base font-extrabold text-[#221d17] dark:text-white">{{ t('imageWorkbench.preview.title') }}</h2>
-                    <CraftSparks variant="right" size="sm" />
-                  </div>
-                  <p class="mt-0.5 text-[11px] font-medium text-[#6f6252] dark:text-gray-400">{{ t('imageWorkbench.preview.subtitle') }}</p>
-                </div>
+        <div class="studio-grid grid min-h-0 gap-3">
+          <ImageWorkbenchFormPanel
+            ref="formPanelRef"
+            v-model:model="form.model"
+            v-model:quality="form.quality"
+            v-model:width="form.width"
+            v-model:height="form.height"
+            v-model:prompt="form.prompt"
+            v-model:reference-url-input="referenceUrlInput"
+            :models="models"
+            :loading-models="loadingModels"
+            :models-error="modelsError"
+            @retry-models="loadModels"
+            v-model:channel="form.channel"
+            :channels="channels"
+            :resolutions="selectedChannel?.resolutions || []"
+            :available-qualities="availableQualities"
+            :available-aspect-ratios="availableAspectRatios"
+            :aspect-ratio="form.aspectRatio"
+            :selected-model-max-edge="selectedModelMaxEdge"
+            :selected-model-max-pixels="selectedModelMaxPixels"
+            @select-size="selectSize"
+            :dimension-error-message="dimensionErrorMessage"
+            :experimental-dimensions="experimentalDimensions"
+            :reference-count="referenceCount"
+            :reference-files="referenceFiles"
+            :reference-url-list="referenceUrlList"
+            :referenceDataURLsCount="referenceDataURLs.length"
+            :loading-estimate="loadingEstimate"
+            :cost-estimate="costEstimate"
+            :submitting="submitting"
+            :can-submit="canSubmit"
+            :format-integer="formatInteger"
+            @submit="submitJob"
+            @reset="resetForm"
+            @select-aspect-ratio="selectAspectRatio"
+            @normalize-dimensions="normalizeDimensions"
+            @reference-files="onReferenceFiles"
+            @drop-reference="onReferenceDrop"
+            @import-reference-url="importReferenceUrl"
+            @clear-references="clearReferences"
+          />
+
+          <section ref="previewPanel" class="studio-preview card flex min-h-0 min-w-0 flex-col overflow-hidden">
+            <header class="journal-card-band flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+              <div class="flex items-center gap-2">
+                <span class="journal-icon-well journal-icon-well--sm"><CraftIcon name="sparkles" size="xs" /></span>
+                <h2 class="journal-section-title text-base font-extrabold dark:text-white">{{ t('imageWorkbench.preview.title') }}</h2>
+                <CraftSparks variant="right" size="sm" />
               </div>
               <div class="flex flex-wrap gap-2">
-                <button class="btn btn-secondary btn-sm" type="button" :disabled="dimensionValidation.code !== null" @click="createBlankCanvas">
-                  {{ t('imageWorkbench.actions.newCanvas') }}
-                </button>
-                <button class="btn btn-secondary btn-sm" :disabled="!currentJob || currentJob.status !== 'completed'" @click="openEditor(currentJob!)">
-                  {{ t('imageWorkbench.editor.expand') }}
-                </button>
-                <button class="btn btn-secondary btn-sm" :disabled="!currentJob || currentJob.status !== 'completed'" @click="downloadCurrent">
+                <button class="btn btn-secondary btn-sm" type="button" :disabled="!automatic && dimensionValidation.code !== null" @click="createBlankCanvas">{{ t('imageWorkbench.actions.newCanvas') }}</button>
+                <button class="btn btn-secondary btn-sm" type="button" :disabled="currentJob?.status !== 'completed'" @click="currentJob && openEditor(currentJob)">{{ t('imageWorkbench.editor.expand') }}</button>
+                <button class="btn btn-secondary btn-sm" type="button" :disabled="currentJob?.status !== 'completed'" @click="downloadCurrent">
+                  <svg class="mr-1 h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M3 14v6h18v-6"/></svg>
                   {{ t('imageWorkbench.actions.downloadCurrent') }}
                 </button>
               </div>
-            </div>
-
-            <div class="p-3">
-            <div class="grid min-h-[420px] gap-3 lg:grid-cols-[minmax(0,1fr)_250px]">
-              <div class="flex min-h-[420px] items-center justify-center rounded-xl border border-[#e3d2b6] bg-[linear-gradient(135deg,#fdf7eb_25%,#f5ecdc_25%,#f5ecdc_50%,#fdf7eb_50%,#fdf7eb_75%,#f5ecdc_75%)] bg-[length:28px_28px] p-3 dark:border-dark-700 dark:bg-none dark:bg-[#161a24]">
-                <div v-if="blankCanvasOpen || !currentPreviewURL" class="relative max-h-[420px] max-w-full overflow-hidden rounded-2xl border border-[#e8dac0] bg-[#fffdf8] shadow-[0_6px_0_rgba(143,108,65,0.1)] transition-[width,aspect-ratio] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-[width,aspect-ratio] dark:border-dark-700 dark:bg-dark-800" :style="activeCanvasStyle" data-testid="preview-canvas">
-                  <div class="flex h-full min-h-24 items-center justify-center px-6 pb-12 pt-5 text-center text-[#6f6252] dark:text-gray-400">
-                    <div>
-                      <div class="journal-icon-well mx-auto mb-3 -rotate-3">
-                        <CraftIcon name="palette" size="lg" />
-                      </div>
-                      <p class="text-lg font-extrabold text-[#221d17] dark:text-gray-200">{{ activeCanvasTitle }}</p>
-                      <p class="mt-1 text-sm text-[#6f6252] dark:text-gray-400">{{ activeCanvasHint }}</p>
-                    </div>
-                  </div>
-                  <div class="absolute inset-x-3 bottom-3 flex items-center justify-between rounded-lg bg-[#3a3027]/85 px-3 py-2 text-xs font-semibold text-[#fffaf0]">
-                    <span>{{ activeCanvasStatus }}</span>
-                    <span>{{ activeCanvasSize }}</span>
-                  </div>
-                </div>
-                <div v-else class="relative flex max-h-[420px] max-w-full items-center justify-center overflow-hidden rounded-2xl border border-[#e8dac0] bg-[#fffdf8] shadow-[0_6px_0_rgba(143,108,65,0.1)] dark:border-dark-700 dark:bg-dark-800">
-                  <img :src="currentPreviewURL" :alt="currentJob ? jobDisplayName(currentJob) : 'generated image'" class="max-h-[420px] max-w-full object-contain" />
-                  <div class="absolute inset-x-3 bottom-3 flex items-center justify-between rounded-lg bg-[#3a3027]/85 px-3 py-2 text-xs font-semibold text-[#fffaf0]">
-                    <span>{{ currentJob?.status === 'completed' ? t('imageWorkbench.preview.ready') : statusText(currentJob?.status || 'in_progress') }}</span>
-                    <span>{{ currentJob?.actual_size || currentJob?.requested_size || '—' }}</span>
-                  </div>
+            </header>
+            <div class="studio-stage flex min-h-0 flex-1 items-center justify-center p-4">
+              <button v-if="currentPreviewURL && currentJob && !blankCanvasOpen" ref="artworkButton" type="button" class="studio-art relative cursor-zoom-in overflow-hidden rounded-2xl shadow-sm"
+                :style="activeCanvasStyle" data-testid="open-artwork" :aria-label="t('imageWorkbench.actions.previewArtwork', { name: jobDisplayName(currentJob) })" @click="previewArtwork(currentJob, $event)">
+                <img :key="currentJob.id" :src="currentPreviewURL" :alt="jobDisplayName(currentJob)" class="motion-appear h-full w-full object-contain" />
+                <span class="absolute inset-x-3 bottom-3 flex items-center justify-between gap-2 rounded-lg bg-[#332b24]/80 px-3 py-2 text-xs font-semibold text-white">
+                  <span class="flex items-center gap-2"><span class="h-2 w-2 rounded-full bg-emerald-400" />{{ t('imageWorkbench.preview.ready') }}</span>
+                  {{ activeCanvasSize.replace('x', ' × ') }}
+                </span>
+              </button>
+              <div v-else class="studio-art relative flex flex-col items-center justify-center overflow-hidden rounded-2xl border border-[#e8dac0] bg-[#fffdf8] px-3 pb-9 text-center shadow-sm dark:border-dark-700 dark:bg-dark-800" :style="activeCanvasStyle" data-testid="preview-canvas">
+                <CraftIcon name="palette" size="lg" />
+                <p class="mt-2 line-clamp-2 break-all text-base font-bold">{{ activeCanvasTitle }}</p>
+                <p class="mt-1 line-clamp-3 text-xs text-[#776954] dark:text-gray-400">{{ activeCanvasHint }}</p>
+                <button v-if="currentJob?.status === 'completed'" type="button" class="btn btn-secondary btn-sm mt-2" @click="loadPreview(currentJob)">{{ t('imageWorkbench.actions.loadPreview') }}</button>
+                <div class="absolute inset-x-2 bottom-2 flex justify-between gap-1 rounded-lg bg-[#332b24]/80 px-2 py-1.5 text-xs font-semibold text-white">
+                  <span>{{ activeCanvasStatus }}</span><span>{{ activeCanvasSize }}</span>
                 </div>
               </div>
-
-              <ImageWorkbenchBatchList
-                :jobs="jobs"
-                :loading-jobs="loadingJobs"
-                :selected-job-id="selectedJobId"
-                :deleting-job-id="deletingJobId"
-                :format-date="formatDate"
-                :format-job-wait-time="formatJobWaitTime"
-                :job-display-name="jobDisplayName"
-                :status-class="statusClass"
-                :status-text="statusText"
-                :job-resolution="jobResolution"
-                :job-quality="jobQuality"
-                :can-delete-job="canDeleteJob"
-                @select-job="selectJob"
-                @delete-job="deleteJob"
-              />
             </div>
-            </div>
-          </div>
+          </section>
 
           <ImageWorkbenchLibrary
             v-model:rename-draft="renameDraft"
-            :completed-jobs="completedJobs"
+            :jobs="jobs"
+            :loading-jobs="loadingJobs"
+            :selected-job-id="selectedJobId"
             :previewURLs="previewURLs"
+            :load-thumbnail="loadThumbnail"
             :renaming-job-id="renamingJobId"
             :saving-job-name-id="savingJobNameId"
             :deleting-job-id="deletingJobId"
+            :format-date="formatDate"
+            :format-job-wait-time="formatJobWaitTime"
             :job-display-name="jobDisplayName"
+            :status-class="statusClass"
+            :status-text="statusText"
             :job-resolution="jobResolution"
             :job-quality="jobQuality"
-            @preview-artwork="previewArtwork"
+            :can-delete-job="canDeleteJob"
+            @select-job="selectArtwork"
+            @download="downloadResult"
+            @use-reference="useArtworkAsReference"
             @start-rename="startRename"
             @cancel-rename="cancelRename"
             @save-job-name="saveJobName"
             @delete-job="deleteJob"
           />
-        </section>
+        </div>
       </div>
     </div>
 
     <ImageWorkbenchArtworkPreviewModal
       :job="previewingJob"
+      :origin="previewOrigin"
+      @closed="artworkButton?.focus({ preventScroll: true })"
       :preview-url="previewingJob ? previewURLs[previewingJob.id] || '' : ''"
       :display-name="previewingJob ? jobDisplayName(previewingJob) : ''"
       @close="closeArtworkPreview"
@@ -164,7 +135,7 @@
     />
 
     <div v-if="editor.open" class="fixed inset-0 z-50 flex items-center justify-center bg-[#231d17]/75 p-4" @keydown.esc="closeEditor">
-      <section class="flex max-h-[94vh] w-full max-w-[1500px] flex-col overflow-hidden rounded-2xl border border-[#e3d2b6] bg-[#fffdf8] shadow-2xl dark:border-dark-700 dark:bg-dark-800">
+      <section class="motion-appear flex max-h-[94vh] w-full max-w-[1500px] flex-col overflow-hidden rounded-2xl border border-[#e3d2b6] bg-[#fffdf8] shadow-2xl dark:border-dark-700 dark:bg-dark-800">
         <header class="journal-card-band flex items-center justify-between px-5 py-4">
           <div>
             <h2 class="text-xl font-extrabold text-[#221d17] dark:text-white">{{ t('imageWorkbench.editor.title') }}</h2>
@@ -219,8 +190,8 @@ import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import CraftIcon from '@/components/craft/CraftIcon.vue'
 import CraftSparks from '@/components/craft/CraftSparks.vue'
+import { dialogOrigin } from '@/features/motion'
 import ImageWorkbenchArtworkPreviewModal from '@/features/image-workbench/components/ImageWorkbenchArtworkPreviewModal.vue'
-import ImageWorkbenchBatchList from '@/features/image-workbench/components/ImageWorkbenchBatchList.vue'
 import ImageWorkbenchFormPanel from '@/features/image-workbench/components/ImageWorkbenchFormPanel.vue'
 import ImageWorkbenchHeader from '@/features/image-workbench/components/ImageWorkbenchHeader.vue'
 import ImageWorkbenchLibrary from '@/features/image-workbench/components/ImageWorkbenchLibrary.vue'
@@ -254,8 +225,9 @@ import {
   statusClass
 } from '@/features/image-workbench/imageWorkbenchFormatters'
 import { useImageMaskEditor } from '@/features/image-workbench/useImageMaskEditor'
-import { useImageWorkbenchDraft } from '@/features/image-workbench/useImageWorkbenchDraft'
+import { draftReferenceToFile, useImageWorkbenchDraft } from '@/features/image-workbench/useImageWorkbenchDraft'
 import { useImageWorkbenchPreviews } from '@/features/image-workbench/useImageWorkbenchPreviews'
+import { IMAGE_WORKBENCH_MAX_REFERENCE_FILES } from './imageWorkbenchValidation'
 import { useImageWorkbenchReferences } from '@/features/image-workbench/useImageWorkbenchReferences'
 
 const { t, locale } = useI18n()
@@ -301,6 +273,7 @@ const editor = reactive({
 })
 
 const jobs = ref<ImageWorkbenchJob[]>([])
+const previewPanel = ref<HTMLElement>()
 const selectedJobId = ref('')
 const blankCanvasOpen = ref(true)
 const renamingJobId = ref('')
@@ -308,6 +281,8 @@ const renameDraft = ref('')
 const savingJobNameId = ref('')
 const deletingJobId = ref('')
 const previewingJobId = ref('')
+const previewOrigin = ref<string>()
+const artworkButton = ref<HTMLButtonElement>()
 const loadingJobs = ref(false)
 const submitting = ref(false)
 const downloadingAll = ref(false)
@@ -353,10 +328,8 @@ const automatic = computed(() => form.channel === 'web')
 const imageCacheUserId = computed(() => Number(authStore.user?.id || 0))
 const currentJob = computed(() => jobs.value.find(job => job.id === selectedJobId.value) || null)
 const previewingJob = computed(() => jobs.value.find(job => job.id === previewingJobId.value) || null)
-const headerModel = computed(() => form.model || '—')
 const headerCanvasSize = computed(() => automatic.value ? t('imageWorkbench.form.auto') : `${form.width} × ${form.height}`)
 const pendingJobs = computed(() => jobs.value.filter(job => job.status === 'queued' || job.status === 'in_progress'))
-const queueSummary = computed(() => t('imageWorkbench.header.queueValue', { count: pendingJobs.value.length }))
 const modelsError = ref(false)
 const interfaceConnected = computed(() => models.value.length > 0)
 const interfaceStatus = computed(() => interfaceConnected.value ? t('imageWorkbench.header.connected') : t('imageWorkbench.header.disconnected'))
@@ -369,11 +342,17 @@ const activeCanvasStyle = computed(() => {
   const [width, height] = parseSize(activeCanvasSize.value)
   return {
     aspectRatio: `${width} / ${height}`,
-    width: `min(100%, ${Math.round((420 * width) / height)}px)`
+    width: `min(100cqw, ${100 * width / height}cqh)`
   }
 })
 const activeCanvasTitle = computed(() => !blankCanvasOpen.value && currentJob.value ? jobDisplayName(currentJob.value) : t('imageWorkbench.preview.blankCanvasTitle'))
-const activeCanvasHint = computed(() => !blankCanvasOpen.value && currentJob.value ? t('imageWorkbench.preview.taskCanvasHint') : t('imageWorkbench.preview.blankCanvasHint'))
+const activeCanvasHint = computed(() => {
+  if (blankCanvasOpen.value || !currentJob.value) return t('imageWorkbench.preview.blankCanvasHint')
+  const job = currentJob.value
+  if (job.status === 'completed') return ''
+  if (job.status === 'failed' || job.status === 'submission_unknown') return job.error?.message || statusText(job.status)
+  return t('imageWorkbench.preview.taskCanvasHint')
+})
 const activeCanvasStatus = computed(() => !blankCanvasOpen.value && currentJob.value ? statusText(currentJob.value.status) : t('imageWorkbench.preview.blankCanvasStatus'))
 const completedJobs = computed(() => jobs.value.filter(job => job.status === 'completed'))
 const referenceUrlList = computed(() => form.referenceUrls.split(/\r?\n/).map(value => value.trim()).filter(Boolean))
@@ -567,7 +546,7 @@ async function submitJob() {
 }
 
 function createBlankCanvas() {
-  if (dimensionValidation.value.code !== null) return
+  if (!automatic.value && dimensionValidation.value.code !== null) return
   blankCanvasOpen.value = true
   selectedJobId.value = ''
 }
@@ -651,8 +630,20 @@ async function selectJob(job: ImageWorkbenchJob) {
   if (job.status === 'completed' && !previewURLs[job.id]) await loadPreview(job)
 }
 
-async function previewArtwork(job: ImageWorkbenchJob) {
+async function loadThumbnail(job: ImageWorkbenchJob) {
+  await loadPreview(job, true)
+}
+
+function selectArtwork(job: ImageWorkbenchJob) {
+  void selectJob(job)
+  if (previewPanel.value && previewPanel.value.getBoundingClientRect().bottom < window.innerHeight / 2) {
+    previewPanel.value.scrollIntoView?.({ block: 'center' })
+  }
+}
+
+async function previewArtwork(job: ImageWorkbenchJob, event: MouseEvent) {
   if (job.status !== 'completed') return
+  previewOrigin.value = dialogOrigin(event)
   await selectJob(job)
   previewingJobId.value = job.id
 }
@@ -754,6 +745,27 @@ function closeEditor() {
   clearEditorMarks()
 }
 
+async function useArtworkAsReference(job: ImageWorkbenchJob) {
+  if (job.status !== 'completed') return
+  const dataURL = await ensureEditableDataURL(job)
+  if (!dataURL) return
+  if (referenceCount.value >= IMAGE_WORKBENCH_MAX_REFERENCE_FILES) {
+    appStore.showError(t('imageWorkbench.errors.tooManyReferences'))
+    return
+  }
+  const file = draftReferenceToFile({
+    name: downloadFileName(job), type: 'image/png', lastModified: Date.now(), dataURL, isFile: true
+  })
+  if (!file) {
+    appStore.showError(t('imageWorkbench.errors.preview'))
+    return
+  }
+  referenceFiles.value.push(file)
+  referenceDataURLs.value.push(dataURL)
+  persistDraftNow()
+  appStore.showSuccess(t('imageWorkbench.editor.referenceAdded'))
+}
+
 function setCurrentAsReference() {
   if (!editor.originalDataURL) return
   referenceFiles.value = []
@@ -838,3 +850,33 @@ onBeforeUnmount(() => {
   disposePreviews()
 })
 </script>
+
+<style scoped>
+.studio-frame { container: studio / inline-size; }
+.studio-grid { grid-template-columns: minmax(0, 1fr); }
+.studio-preview { height: clamp(360px, min(125cqw, 68svh), 740px); }
+.studio-stage {
+  container-type: size;
+  background: repeating-linear-gradient(135deg, #fdf8ef 0 10px, #f7eedf 10px 20px);
+}
+.dark .studio-stage { background: #171c25; }
+.studio-art { max-height: 100%; max-width: 100%; }
+@container studio (min-width: 700px) {
+  .studio-shell { height: max(560px, var(--studio-height, calc(100dvh - 4.5rem - 1px))); }
+  .studio-grid {
+    flex: 1;
+    grid-template-columns: clamp(248px, 25.5%, 380px) minmax(0, 1fr) clamp(218px, 24%, 360px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .studio-preview { height: auto; }
+}
+@container studio (700px <= width < 880px) {
+  .studio-grid { grid-template-columns: 232px minmax(0, 1fr) 156px; }
+}
+@container studio (min-width: 1200px) {
+  .studio-shell :deep(.journal-section-title) { font-size: 1.125rem; }
+  .studio-shell :deep(.btn-sm) { font-size: 0.875rem; }
+  .studio-stage { padding: clamp(20px, 3vh, 32px); }
+  .studio-art > span { font-size: 0.875rem; padding-block: 0.625rem; }
+}
+</style>

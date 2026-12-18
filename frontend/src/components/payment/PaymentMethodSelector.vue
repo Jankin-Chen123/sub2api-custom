@@ -12,7 +12,7 @@
         :disabled="!method.available"
         :aria-pressed="selected === method.type"
         :class="[
-          'relative flex h-[64px] min-w-0 flex-col items-center justify-center rounded-[16px] border-2 px-3 shadow-[0_2px_0_rgba(104,78,43,0.08)] transition-all',
+          'motion-choice relative flex h-[64px] min-w-0 flex-col items-center justify-center rounded-[16px] border-2 px-3 shadow-[0_2px_0_rgba(104,78,43,0.08)] transition-all',
           !method.available
             ? 'cursor-not-allowed border-[var(--craft-border)] bg-[var(--craft-surface-muted)] opacity-50 shadow-none'
             : selected === method.type

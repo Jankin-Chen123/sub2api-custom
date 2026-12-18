@@ -1,109 +1,376 @@
 <template>
-  <div class="card overflow-hidden p-0">
-    <div class="journal-card-band flex items-center justify-between px-5 py-3.5">
-      <div class="flex items-center gap-2.5">
-        <span class="journal-icon-well journal-icon-well--sm">
-          <CraftIcon name="layers" size="xs" />
-        </span>
-        <div>
-          <div class="flex items-center gap-1.5">
-            <h2 class="journal-section-title text-lg font-extrabold text-[#221d17] dark:text-white">{{ t('imageWorkbench.library.title') }}</h2>
-            <CraftSparks variant="right" size="sm" />
-          </div>
-          <p class="mt-0.5 text-xs font-medium text-[#6f6252] dark:text-gray-400">{{ t('imageWorkbench.library.subtitle') }}</p>
-        </div>
+  <aside class="library-card card flex min-h-0 min-w-0 flex-col overflow-clip">
+    <header class="journal-card-band flex shrink-0 items-center gap-2 px-4 py-2.5">
+      <span class="journal-icon-well journal-icon-well--sm"><CraftIcon name="layers" size="xs" /></span>
+      <h2 class="journal-section-title text-base font-extrabold dark:text-white">{{ t('imageWorkbench.library.title') }}</h2>
+      <span class="ml-auto rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-700 dark:bg-sky-950 dark:text-sky-200">{{ jobs.length }}</span>
+    </header>
+    <div ref="list" class="library-scroll min-h-0 flex-1 p-3">
+      <div v-if="!jobs.length" class="rounded-xl border border-dashed border-[#dcc6a4] p-6 text-center text-sm text-[#776954] dark:border-dark-600 dark:text-gray-400">
+        {{ t(loadingJobs ? 'common.loading' : 'imageWorkbench.jobs.empty') }}
       </div>
-      <span class="rounded-full bg-[#ffe6d1] px-2.5 py-0.5 text-xs font-extrabold text-[#b45309] dark:bg-primary-950/50 dark:text-primary-300">{{ completedJobs.length }}</span>
-    </div>
-    <div class="p-4">
-      <div v-if="completedJobs.length === 0" class="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#dcc6a4] bg-[#fffaf0]/80 p-8 text-center dark:border-dark-600 dark:bg-dark-800/40">
-        <div class="relative mb-3 inline-flex">
-          <div class="journal-icon-well -rotate-3">
-            <CraftIcon name="palette" size="lg" />
-          </div>
-          <CraftSparks variant="right" size="sm" class="ml-1 self-start" />
-        </div>
-        <p class="text-sm font-bold text-[#4e4336] dark:text-gray-400">{{ t('imageWorkbench.library.empty') }}</p>
-      </div>
-      <div v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <article v-for="job in completedJobs" :key="job.id" class="group overflow-hidden rounded-2xl border border-[#e3d2b6] bg-[#fffdf8] shadow-[0_4px_0_rgba(143,108,65,0.08)] transition-all hover:-translate-y-0.5 hover:shadow-[0_7px_0_rgba(143,108,65,0.12)] dark:border-dark-700 dark:bg-dark-900">
-          <button class="block w-full text-left" type="button" :aria-label="t('imageWorkbench.actions.previewArtwork', { name: jobDisplayName(job) })" @click="$emit('preview-artwork', job)">
-            <div class="aspect-square overflow-hidden bg-[#f9f1e1] dark:bg-dark-800">
-              <img v-if="previewURLs[job.id]" :src="previewURLs[job.id]" :alt="jobDisplayName(job)" class="h-full w-full object-cover transition group-hover:scale-105" />
-              <span v-else class="flex h-full items-center justify-center text-xs text-[#7b6b57] dark:text-gray-400">{{ t('imageWorkbench.actions.loadPreview') }}</span>
-            </div>
+      <div v-else class="artworks grid grid-cols-2 gap-x-3 gap-y-2">
+        <article v-for="job in jobs" :key="job.id" class="min-w-0" data-testid="library-item">
+          <button
+            v-thumbnail="job" type="button" class="thumb motion-zoom relative block aspect-square w-full overflow-hidden rounded-xl bg-[#f5ecdc] dark:bg-dark-700"
+            :data-testid="'select-' + job.id" :aria-pressed="selectedJobId === job.id"
+            :aria-label="jobDisplayName(job) + ' · ' + statusText(job.status)"
+            :title="jobDisplayName(job) + ' · ' + (job.actual_size || job.requested_size) + ' · ' + formatDate(job.created_at)"
+            @click="selectJob(job)"
+          >
+            <img v-if="previewURLs[job.id]" :src="previewURLs[job.id]" alt="" class="absolute inset-0 h-full w-full object-cover" />
+            <span v-else class="absolute inset-0 flex flex-col items-center justify-center gap-2 text-xs font-semibold">
+              <span v-if="job.status === 'queued' || job.status === 'in_progress'" class="h-5 w-5 animate-spin rounded-full border-2 border-sky-200 border-t-sky-600 motion-reduce:animate-none" />
+              <span :class="statusClass(job.status)" class="rounded-full px-2 py-1">{{ job.status === 'completed' ? t('imageWorkbench.actions.loadPreview') : statusText(job.status) }}</span>
+              <span v-if="job.status !== 'completed'" class="tabular-nums">{{ t('imageWorkbench.preview.syncWait', { time: formatJobWaitTime(job) }) }}</span>
+            </span>
+            <span v-if="selectedJobId === job.id" class="motion-pop absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded-full border-2 border-white bg-sky-500 text-white" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" class="h-3.5 w-3.5"><path d="m3 8 3 3 7-7"/></svg>
+            </span>
           </button>
-          <div class="p-3">
-            <form v-if="renamingJobId === job.id" class="space-y-2" @submit.prevent="$emit('save-job-name', job)">
-              <input v-model="renameDraftModel" class="input" maxlength="80" :aria-label="t('imageWorkbench.library.nameLabel')" :placeholder="t('imageWorkbench.library.namePlaceholder')" data-testid="work-name-input" />
-              <div class="flex gap-2">
-                <button class="btn btn-primary btn-sm flex-1" type="submit" :disabled="savingJobNameId === job.id || !renameDraft.trim()">{{ t('imageWorkbench.actions.saveName') }}</button>
-                <button class="btn btn-secondary btn-sm flex-1" type="button" :disabled="savingJobNameId === job.id" @click="$emit('cancel-rename')">{{ t('imageWorkbench.actions.cancel') }}</button>
-              </div>
-            </form>
-            <template v-else>
-              <button class="block w-full truncate text-left text-xs font-bold text-[#221d17] hover:text-[#c26328] dark:text-gray-200 dark:hover:text-blue-300" type="button" @click="$emit('preview-artwork', job)">{{ jobDisplayName(job) }}</button>
-              <div class="mt-2 flex items-end justify-between gap-2">
-                <p class="min-w-0 truncate text-[10px] text-[#8a7a65] dark:text-gray-400">{{ job.actual_size || job.requested_size }}</p>
-                <div class="flex shrink-0 items-center gap-1 text-[10px] font-semibold" :data-testid="`library-metadata-${job.id}`">
-                  <span class="rounded-full bg-violet-50 px-2 py-0.5 text-violet-600 dark:bg-violet-950/40 dark:text-violet-300">{{ t('imageWorkbench.metadata.resolution', { value: jobResolution(job) }) }}</span>
-                  <span class="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">{{ t('imageWorkbench.metadata.quality', { value: jobQuality(job) }) }}</span>
-                </div>
-              </div>
-              <div class="mt-3 grid grid-cols-2 gap-2 border-t border-dashed border-[#e8dac0] pt-3 dark:border-dark-700">
-                <button class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs font-semibold text-blue-700 transition hover:border-blue-300 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/70" type="button" :data-testid="`rename-work-${job.id}`" @click="$emit('start-rename', job)">
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="m16.86 4.49 1.69-1.69a1.88 1.88 0 1 1 2.65 2.65L10.58 16.07a4.5 4.5 0 0 1-1.9 1.13l-2.68.8.8-2.68a4.5 4.5 0 0 1 1.13-1.9L16.86 4.5Zm0 0L19.5 7.13M18 14v4.75A2.25 2.25 0 0 1 15.75 21h-10.5A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" />
-                  </svg>
-                  {{ t('imageWorkbench.actions.rename') }}
-                </button>
-                <button class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-xs font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-100 disabled:cursor-wait disabled:opacity-60 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50" type="button" :disabled="deletingJobId === job.id" :data-testid="`delete-library-${job.id}`" @click="$emit('delete-job', job)">
-                  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9 14.4 18m-4.8 0L9.26 9m9.97-3.21c.34.05.68.1 1.02.16m-1.02-.16L18.1 19.67A2.25 2.25 0 0 1 15.86 21H8.14a2.25 2.25 0 0 1-2.24-2.08L4.77 5.79m14.46 0A48.1 48.1 0 0 0 15.75 5m-10.98.79c.34-.06.68-.11 1.02-.16m0 0A48.11 48.11 0 0 1 8.25 5m7.5 0V3.92c0-1.18-.91-2.16-2.09-2.2a52.86 52.86 0 0 0-3.32 0c-1.18.04-2.09 1.02-2.09 2.2V5m7.5 0a48.67 48.67 0 0 0-7.5 0" />
-                  </svg>
-                  {{ deletingJobId === job.id ? t('imageWorkbench.actions.deleting') : t('imageWorkbench.actions.delete') }}
-                </button>
-              </div>
-            </template>
+          <div class="caption flex items-center text-xs font-bold text-[#493926] dark:text-gray-200">
+            <button type="button" class="min-w-0 flex-1 truncate text-left hover:text-sky-700"
+              :title="jobDisplayName(job)" @click="selectJob(job)">{{ jobDisplayName(job) }}</button>
+            <button type="button" class="caption-action -mr-1" aria-haspopup="dialog"
+              :aria-expanded="detailId === job.id" :data-testid="'details-' + job.id"
+              :aria-label="t('imageWorkbench.library.details') + ' · ' + jobDisplayName(job)"
+              @click="toggleDetails(job.id, $event)">
+              <Icon name="more" size="md" :stroke-width="2" />
+            </button>
           </div>
         </article>
       </div>
     </div>
-  </div>
+    <Teleport to="body">
+      <Transition name="motion-menu">
+        <section v-if="detail" ref="panel" role="dialog" tabindex="-1" data-testid="artwork-menu"
+          class="artwork-menu fixed z-50 overflow-y-auto rounded-2xl border p-1.5 text-sm outline-none"
+          :style="menuStyle" :aria-label="t('imageWorkbench.library.details') + ' · ' + jobDisplayName(detail)"
+          @keydown.esc.stop.prevent="closeMenu(true)">
+          <div class="space-y-1 px-2.5 py-2.5">
+            <div class="flex items-center gap-2">
+              <strong class="min-w-0 flex-1 truncate" :title="jobDisplayName(detail)">{{ jobDisplayName(detail) }}</strong>
+              <span class="shrink-0 rounded-full px-2 py-0.5 text-xs font-medium" :class="statusClass(detail.status)">{{ statusText(detail.status) }}</span>
+            </div>
+            <div class="menu-meta space-y-0.5 text-xs leading-5" :data-testid="'library-metadata-' + detail.id">
+              <p>{{ formatDate(detail.created_at) }}</p>
+              <p class="flex flex-wrap gap-x-1.5 tabular-nums">
+                <span>{{ detail.actual_size || detail.requested_size || '—' }}</span>
+                <span>· {{ jobResolution(detail) }}</span>
+                <span>· {{ jobQuality(detail) }}</span>
+                <span>· {{ t('imageWorkbench.preview.syncWait', { time: formatJobWaitTime(detail) }) }}</span>
+              </p>
+            </div>
+            <p v-if="detail.error?.message" class="break-words text-xs text-red-600">{{ detail.error.message }}</p>
+          </div>
+          <template v-if="detail.status === 'completed'">
+            <hr />
+            <button type="button" :data-testid="'rename-work-' + detail.id" :disabled="!!savingJobNameId" @click="act('start-rename', detail)">
+              <Icon name="edit" size="sm" />{{ t('imageWorkbench.actions.rename') }}
+            </button>
+            <button type="button" :data-testid="'download-work-' + detail.id" @click="act('download', detail)">
+              <Icon name="download" size="sm" />{{ t('imageWorkbench.actions.downloadCurrent') }}
+            </button>
+            <button type="button" :data-testid="'reference-work-' + detail.id" @click="act('use-reference', detail)">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="3" /><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 3 3 5-6 5 6"/>
+              </svg>
+              {{ t('imageWorkbench.editor.setReference') }}
+            </button>
+          </template>
+          <hr />
+          <button type="button" class="danger" :disabled="!canDeleteJob(detail) || !!deletingJobId"
+            :title="canDeleteJob(detail) ? undefined : t('imageWorkbench.actions.deleteUnavailable')"
+            :data-testid="'delete-library-' + detail.id" @click="act('delete-job', detail)">
+            <Icon name="trash" size="sm" />{{ t(deletingJobId === detail.id ? 'imageWorkbench.actions.deleting' : 'imageWorkbench.actions.delete') }}
+          </button>
+        </section>
+      </Transition>
+    </Teleport>
+
+    <BaseDialog
+      :show="!!renameTarget"
+      :title="t('imageWorkbench.library.renameTitle')"
+      :show-close-button="!savingJobNameId"
+      :close-on-escape="!savingJobNameId"
+      @close="cancelEdit"
+    >
+      <form v-if="renameTarget" id="work-name-form" class="space-y-4" @submit.prevent="saveName">
+        <div v-if="previewURLs[renameTarget.id]" class="flex items-center gap-3">
+          <img :src="previewURLs[renameTarget.id]" alt="" class="h-16 w-16 shrink-0 rounded-xl object-cover" />
+          <div class="min-w-0">
+            <p class="truncate text-sm font-bold" :title="jobDisplayName(renameTarget)">{{ jobDisplayName(renameTarget) }}</p>
+            <p class="mt-1 text-xs text-[var(--craft-muted)]">{{ renameTarget.actual_size || renameTarget.requested_size }} · {{ formatDate(renameTarget.created_at) }}</p>
+          </div>
+        </div>
+        <div>
+          <div class="mb-2 flex items-center justify-between gap-3">
+            <label for="work-name-input" class="text-sm font-bold">{{ t('imageWorkbench.library.nameLabel') }}</label>
+            <span class="text-xs tabular-nums text-[var(--craft-muted)]">{{ renameDraft.length }} / 80</span>
+          </div>
+          <textarea
+            id="work-name-input" v-focus-name v-model="renameDraftModel" data-testid="work-name-input"
+            class="input block min-h-28 w-full resize-y !text-base leading-relaxed" rows="3" maxlength="80"
+            :placeholder="t('imageWorkbench.library.namePlaceholder')" :readonly="!!savingJobNameId"
+            @keydown.enter="handleNameEnter"
+          />
+        </div>
+      </form>
+      <template #footer>
+        <button type="button" class="btn btn-secondary" :disabled="!!savingJobNameId" @click="cancelEdit">
+          {{ t('imageWorkbench.actions.cancel') }}
+        </button>
+        <button type="submit" form="work-name-form" class="btn btn-primary" :disabled="!!savingJobNameId || !renameDraft.trim()">
+          <Icon name="check" size="sm" />
+          {{ t(savingJobNameId ? 'common.saving' : 'imageWorkbench.actions.saveName') }}
+        </button>
+      </template>
+    </BaseDialog>
+  </aside>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, ref, watch, onBeforeUnmount } from 'vue'
+import type { CSSProperties, ObjectDirective } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { getFloatingPanelPosition } from '@/utils/floatingPanel'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import Icon from '@/components/icons/Icon.vue'
 import CraftIcon from '@/components/craft/CraftIcon.vue'
-import CraftSparks from '@/components/craft/CraftSparks.vue'
-import type { ImageWorkbenchJob } from '@/api'
+import type { ImageWorkbenchJob, ImageWorkbenchStatus } from '@/api'
 
 const props = defineProps<{
-  completedJobs: ImageWorkbenchJob[]
+  jobs: ImageWorkbenchJob[]
+  loadingJobs: boolean
+  selectedJobId: string
+  loadThumbnail: (job: ImageWorkbenchJob) => Promise<void>
   previewURLs: Record<string, string>
   renamingJobId: string
   renameDraft: string
   savingJobNameId: string
   deletingJobId: string
+  formatDate: (value: string) => string
+  formatJobWaitTime: (job: ImageWorkbenchJob) => string
   jobDisplayName: (job: ImageWorkbenchJob) => string
+  statusClass: (status: ImageWorkbenchStatus) => string
+  statusText: (status: ImageWorkbenchStatus) => string
   jobResolution: (job: ImageWorkbenchJob) => string
   jobQuality: (job: ImageWorkbenchJob) => string
+  canDeleteJob: (job: ImageWorkbenchJob) => boolean
 }>()
-
+type ArtworkAction = 'start-rename' | 'download' | 'use-reference' | 'delete-job'
 const emit = defineEmits<{
-  (e: 'preview-artwork', job: ImageWorkbenchJob): void
-  (e: 'start-rename', job: ImageWorkbenchJob): void
+  (e: 'select-job', job: ImageWorkbenchJob): void
+  (e: ArtworkAction, job: ImageWorkbenchJob): void
   (e: 'cancel-rename'): void
   (e: 'save-job-name', job: ImageWorkbenchJob): void
-  (e: 'delete-job', job: ImageWorkbenchJob): void
   (e: 'update:renameDraft', value: string): void
 }>()
 
 const { t } = useI18n()
 
+const renameTarget = computed(() => props.jobs.find(job => job.id === props.renamingJobId))
 const renameDraftModel = computed({
   get: () => props.renameDraft,
-  set: (value: string) => emit('update:renameDraft', value),
+  set: (value: string) => emit('update:renameDraft', value.replace(/[\r\n]+/g, ' ')),
+})
+
+const list = ref<HTMLElement>()
+const detailId = ref('')
+const detail = computed(() => props.jobs.find(job => job.id === detailId.value))
+
+const panel = ref<HTMLElement>()
+const menuStyle = ref<CSSProperties>({})
+let trigger: HTMLButtonElement | null = null
+
+function selectJob(job: ImageWorkbenchJob) {
+  closeMenu()
+  emit('select-job', job)
+}
+
+const vFocusName: ObjectDirective<HTMLTextAreaElement> = {
+  async mounted(el) {
+    // BaseDialog focuses the first control when it opens. Select the name afterwards.
+    await nextTick()
+    if (!el.isConnected) return
+    el.focus({ preventScroll: true })
+    el.select()
+  }
+}
+
+function saveName() {
+  if (renameTarget.value && props.renameDraft.trim() && !props.savingJobNameId) {
+    emit('save-job-name', renameTarget.value)
+  }
+}
+
+function handleNameEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  saveName()
+}
+
+function cancelEdit() {
+  if (!props.savingJobNameId) emit('cancel-rename')
+}
+
+function closeMenu(restoreFocus = false) {
+  detailId.value = ''
+  if (restoreFocus) trigger?.focus({ preventScroll: true })
+  trigger = null
+}
+
+function act(action: ArtworkAction, job: ImageWorkbenchJob) {
+  closeMenu(true)
+  emit(action, job)
+}
+
+function placeMenu() {
+  if (!trigger) return
+  const rect = trigger.getBoundingClientRect()
+  const bounds = list.value?.getBoundingClientRect()
+  if (bounds && (rect.bottom < Math.max(0, bounds.top) || rect.top > Math.min(window.innerHeight, bounds.bottom))) {
+    closeMenu()
+    return
+  }
+  const pos = getFloatingPanelPosition(rect, document.documentElement.clientWidth || window.innerWidth, window.innerHeight, {
+    maxWidth: 248, mobileBreakpoint: 0, viewportPadding: 10, gap: 6, minComfortableHeight: 270
+  })
+  const originX = Math.min(pos.width, Math.max(0, rect.left + rect.width / 2 - pos.left))
+  menuStyle.value = {
+    transformOrigin: `${originX}px ${pos.top === null ? 'bottom' : 'top'}`,
+    top: pos.top === null ? undefined : pos.top + 'px',
+    bottom: pos.bottom === null ? undefined : pos.bottom + 'px',
+    left: pos.left + 'px', width: pos.width + 'px', maxHeight: pos.maxHeight + 'px'
+  }
+}
+
+function toggleDetails(id: string, event: MouseEvent) {
+  if (detailId.value === id) return closeMenu()
+  cancelEdit()
+  trigger = event.currentTarget as HTMLButtonElement
+  detailId.value = id
+  placeMenu()
+  nextTick(() => panel.value?.focus({ preventScroll: true }))
+}
+
+watch(detailId, (id, _, onCleanup) => {
+  if (!id) return
+  function dismiss(event: Event) {
+    const target = event.target as Node
+    if (!trigger?.contains(target) && !panel.value?.contains(target)) closeMenu()
+  }
+  document.addEventListener('pointerdown', dismiss, true)
+  document.addEventListener('focusin', dismiss)
+  window.addEventListener('resize', placeMenu)
+  window.addEventListener('scroll', placeMenu, true)
+  onCleanup(() => {
+    document.removeEventListener('pointerdown', dismiss, true)
+    document.removeEventListener('focusin', dismiss)
+    window.removeEventListener('resize', placeMenu)
+    window.removeEventListener('scroll', placeMenu, true)
+  })
+})
+
+watch(() => props.jobs[0]?.id, id => {
+  if (id && id === props.selectedJobId && list.value) {
+    list.value.scrollTop = 0
+    closeMenu()
+  }
+})
+
+// Full-resolution content requires authentication. Fetch only visible thumbnails,
+// with at most two background requests alongside the selected preview.
+const visible = new Set<string>()
+const attempted = new Set<string>()
+let active = 0
+function fillThumbnails() {
+  for (const id of visible) {
+    if (active >= 2) break
+    const job = props.jobs.find(item => item.id === id)
+    if (!job || job.status !== 'completed' || props.previewURLs[id] || attempted.has(id) || id === props.selectedJobId) continue
+    attempted.add(id)
+    active++
+    void props.loadThumbnail(job).finally(() => {
+      active--
+      fillThumbnails()
+    })
+  }
+}
+const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const id = (entry.target as HTMLElement).dataset.jobId!
+    if (entry.isIntersecting) visible.add(id)
+    else visible.delete(id)
+  }
+  fillThumbnails()
+})
+const vThumbnail: ObjectDirective<HTMLElement, ImageWorkbenchJob> = {
+  mounted(el, { value }) {
+    el.dataset.jobId = value.id
+    observer?.observe(el)
+  },
+  updated(_, { value, oldValue }) {
+    if (value.status !== oldValue?.status) fillThumbnails()
+  },
+  unmounted(el, { value }) {
+    observer?.unobserve(el)
+    visible.delete(value.id)
+    attempted.delete(value.id)
+  }
+}
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  visible.clear()
 })
 </script>
+
+<style scoped>
+.caption { height: 1.625rem; margin-top: 2px; }
+.caption-action {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 8px;
+}
+.caption-action:hover, .caption-action[aria-expanded="true"],
+.artwork-menu button:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--craft-sky-soft);
+  color: var(--craft-sky-deep);
+}
+.artwork-menu {
+  background: var(--craft-surface);
+  border-color: var(--craft-border-strong);
+  box-shadow: 0 10px 28px rgb(72 52 26 / 16%);
+  color: var(--craft-ink);
+  overscroll-behavior: contain;
+}
+.menu-meta { color: var(--craft-muted); }
+.artwork-menu hr { margin: 4px 6px; border-color: var(--craft-border); }
+.artwork-menu button {
+  display: flex;
+  width: 100%;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 10px;
+  border-radius: 10px;
+  text-align: left;
+  font-weight: 500;
+}
+.artwork-menu .danger { color: #dc4545; }
+.artwork-menu button:disabled, .caption-action:disabled { opacity: 0.45; cursor: not-allowed; }
+.thumb { transition: box-shadow 150ms; }
+.thumb:hover { box-shadow: 0 0 0 2px #8acdfb; }
+.thumb[aria-pressed="true"] { box-shadow: 0 0 0 2px white, 0 0 0 5px #269cf2; }
+@container studio (min-width: 700px) {
+  .library-scroll { overflow-y: auto; overscroll-behavior: contain; }
+}
+@container studio (700px <= width < 880px) {
+  .artworks { grid-template-columns: minmax(0, 1fr); }
+  .library-card header { padding-inline: 0.5rem; gap: 0.25rem; }
+}
+@container studio (width < 700px) {
+  .artworks { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
+}
+</style>

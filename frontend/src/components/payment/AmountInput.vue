@@ -8,7 +8,7 @@
           :key="amt"
           type="button"
           :class="[
-            'relative rounded-[16px] border-2 px-3 py-3.5 text-center font-bold transition-all hover:-translate-y-0.5',
+            'motion-choice relative rounded-[16px] border-2 px-3 py-3.5 text-center font-bold transition-all hover:-translate-y-0.5',
             modelValue === amt
               ? 'border-[#2a8bd4] bg-[#dff2fe] text-[#1b4e75] shadow-[0_3px_0_rgba(42,139,212,0.22)] dark:border-[#6ec4fc] dark:bg-[#203c59] dark:text-[#d8effe]'
               : quoteFor(amt).percent > 0
@@ -32,7 +32,7 @@
               <span class="h-1 w-1 shrink-0 rounded-full bg-white"></span>
             </span>
           </span>
-          <span class="block">{{ amountSymbol }}{{ amt }}</span>
+          <span class="motion-mark block">{{ amountSymbol }}{{ amt }}</span>
           <span v-if="campaignAmount !== undefined && amt >= campaignAmount && quoteFor(amt).firstBonus > 0" class="mt-0.5 block text-[11px] font-semibold text-amber-600 dark:text-amber-300">
             {{ t('payment.rechargeBonus.firstRechargeBadge', { amount: '$' + quoteFor(amt).firstBonus.toFixed(2) }) }}
           </span>

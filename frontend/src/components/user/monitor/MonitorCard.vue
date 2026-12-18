@@ -1,7 +1,7 @@
 <template>
   <button
     type="button"
-    class="group text-left p-5 rounded-2xl min-h-[280px] w-full bg-[#fffdf8] backdrop-blur-xl border border-[#e3d2b6] shadow-[0_6px_0_rgba(143,108,65,0.08)] dark:bg-dark-800/75 dark:border-dark-700/80 hover:-translate-y-1 hover:shadow-[0_10px_0_rgba(143,108,65,0.12)] hover:border-[#d5be9a] dark:hover:border-primary-500/40 transition-all duration-300 ease-out flex flex-col"
+    class="motion-lift group text-left p-5 rounded-2xl min-h-[280px] w-full bg-[#fffdf8] backdrop-blur-xl border border-[#e3d2b6] shadow-[0_6px_0_rgba(143,108,65,0.08)] dark:bg-dark-800/75 dark:border-dark-700/80 hover:border-[#d5be9a] dark:hover:border-primary-500/40 transition-all duration-300 ease-out flex flex-col"
     @click="emit('click')"
   >
     <!-- Header: icon + name/model + status chip -->

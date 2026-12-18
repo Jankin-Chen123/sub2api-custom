@@ -98,7 +98,7 @@
               />
               </div>
             </div>
-            <div v-if="validAmount > 0" class="card overflow-hidden" data-testid="recharge-settlement">
+            <div v-if="validAmount > 0" class="motion-appear card overflow-hidden" data-testid="recharge-settlement">
               <div class="journal-card-band flex items-center gap-2.5 px-6 py-3.5">
                 <CraftIcon name="receipt" size="sm" />
                 <span class="text-sm font-extrabold text-[var(--craft-ink)]">{{ t('payment.creditedBalance') }}</span>

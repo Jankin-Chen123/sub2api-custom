@@ -42,6 +42,8 @@ export default {
         minPixels: '总像素不能低于 {minPixels}。',
         maxPixels: '当前模型最多支持 {maxPixels} 像素。'
       },
+      addReference: '添加参考图',
+      costLabel: '预估费用',
       referenceTitle: '图生图参考图',
       dropReference: '拖拽/上传/导入参考图',
       dropReferenceHint: '可拖入桌面图片，也可以从作品库或主预览图复用',
@@ -68,7 +70,7 @@ export default {
       generateShort: '生成',
       submitting: '正在提交……',
       loadPreview: '加载预览',
-      downloadCurrent: '下载当前图片',
+      downloadCurrent: '下载图片',
       downloadAll: '下载全部',
       downloading: '下载中……',
       newCanvas: '新建画布',
@@ -83,13 +85,12 @@ export default {
       cancel: '取消'
     },
     preview: {
-      syncWait: '同步 {time}',
+      syncWait: '耗时 {time}',
       title: '生成预览',
       subtitle: '生成完成后的图片会显示在这里。',
       ready: '已完成',
       emptyTitle: '尚未选择图片',
       emptyHint: '提交提示词，或选择一个已完成的任务。',
-      batchTitle: '生成批次',
       blankCanvasTitle: '空白画布',
       blankCanvasHint: '生成的图片会显示在这里。',
       blankCanvasStatus: '未生成',
@@ -104,6 +105,8 @@ export default {
       subtitle: '当前账号下已完成的图片。',
       empty: '暂无已完成的图片。',
       untitled: '未命名作品',
+      details: '作品详情',
+      renameTitle: '重命名作品',
       nameLabel: '作品名称',
       namePlaceholder: '请输入作品名称'
     },

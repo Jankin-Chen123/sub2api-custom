@@ -15,6 +15,7 @@
 
     <div
       v-if="!$slots.summary || editing"
+      class="motion-appear"
       :class="[
         $slots.summary && 'rounded-2xl border border-white/80 bg-[var(--craft-paper)] p-4',
         props.embedded ? 'space-y-3' : 'flex flex-col gap-5 px-6 py-6 sm:flex-row sm:items-start'
@@ -107,8 +108,9 @@
               :disabled="avatarSaving"
               :title="t(preset.labelKey)"
               :aria-label="t(preset.labelKey)"
+              :aria-pressed="selectedPresetId === preset.id"
               :class="[
-                'group relative overflow-hidden rounded-xl border p-0.5 transition-all hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-primary-500/40',
+                'motion-choice motion-zoom group relative overflow-hidden rounded-xl border p-0.5 transition-all hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-primary-500/40',
                 selectedPresetId === preset.id
                   ? 'border-primary-500 bg-primary-50/70 ring-2 ring-primary-400/50 dark:bg-primary-900/30'
                   : 'border-[#e3d2b6] bg-[#fffdf8] hover:border-[#cfa97a] dark:border-dark-600 dark:bg-dark-800'

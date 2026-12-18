@@ -27,11 +27,11 @@
         </div>
       </div>
 
-      <dl class="account-summary card px-4 sm:px-6">
+      <dl class="motion-stagger account-summary card px-4 sm:px-6">
         <div>
           <dt>{{ t('dashboard.todayRequests') }}</dt>
           <dd>
-            <strong>{{ formatNumber(stats?.today_requests || 0) }}</strong>
+            <strong>{{ formatNumber(Math.round(todayRequests)) }}</strong>
             <p>{{ t('common.total') }} · {{ formatNumber(stats?.total_requests || 0) }}</p>
           </dd>
         </div>
@@ -60,14 +60,14 @@
 
       <!-- Row 2: Unified 4-Column Token & Performance Strip -->
       <div class="card overflow-hidden !rounded-[18px]">
-        <div class="grid grid-cols-2 divide-y divide-[#efe2cc] dark:divide-[rgba(255,236,204,0.09)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+        <div class="motion-stagger motion-stat-row grid grid-cols-2 divide-y divide-[#efe2cc] dark:divide-[rgba(255,236,204,0.09)] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
           <!-- Today Tokens -->
           <div class="flex items-center gap-3 px-4 py-3.5">
             <CraftIcon name="layers" size="md" />
             <div class="min-w-0 flex-1">
               <p class="text-xs font-semibold text-[#756758] dark:text-[#9aa4b8]">{{ t('dashboard.todayTokens') }}</p>
               <p class="truncate text-lg font-black tabular-nums text-[#27221d] dark:text-[#f5ede0]">
-                {{ formatTokens(stats?.today_tokens || 0) }}
+                {{ formatTokens(Math.round(todayTokens)) }}
               </p>
               <p class="truncate text-[11px] tabular-nums text-[#857563] dark:text-[#8690a6]">
                 {{ t('dashboard.input') }} {{ formatTokens(stats?.today_input_tokens || 0) }} · {{ t('dashboard.output') }} {{ formatTokens(stats?.today_output_tokens || 0) }}
@@ -233,6 +233,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useMotionNumber } from '@/features/motion'
 import { useI18n } from 'vue-i18n'
 import CraftSparks from '@/components/craft/CraftSparks.vue'
 import CraftIcon from '@/components/craft/CraftIcon.vue'
@@ -263,6 +264,8 @@ const props = withDefaults(
   }
 )
 const { t } = useI18n()
+const todayRequests = useMotionNumber(computed(() => props.stats?.today_requests || 0), true)
+const todayTokens = useMotionNumber(computed(() => props.stats?.today_tokens || 0), true)
 
 const PLATFORM_LABELS: Record<string, string> = {
   anthropic: 'Claude',
