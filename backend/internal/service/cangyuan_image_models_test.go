@@ -72,7 +72,7 @@ func TestCodexDedicatedImageBaseModelWire(t *testing.T) {
 			size := codexDedicatedImagePlanSize(plan)
 			require.Equal(t, tc.tier, imageGenerationJobBillingTier(&ImageGenerationJob{PublicModel: plan.Model, RequestedSize: &size}))
 			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				require.Equal(t, "https://direct-api.cangyuansuanli.cn/v1/images/generations", r.URL.String())
+				require.Equal(t, "https://ai.cangyuansuanli.cn/v1/images/generations", r.URL.String())
 				var wire map[string]any
 				require.NoError(t, json.NewDecoder(r.Body).Decode(&wire))
 				expected := map[string]any{"model": tc.wireModel, "prompt": plan.Prompt, "n": float64(1), "async": true, "response_format": "url"}

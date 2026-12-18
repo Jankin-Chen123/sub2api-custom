@@ -64,7 +64,7 @@ func (e *CangyuanAdapterError) Unwrap() error {
 type CangyuanImageAdapter struct {
 	catalog          CangyuanCatalogFunc
 	baseURL          string
-	officialDirect   bool
+	official         bool
 	apiKey           string
 	httpClient       *http.Client
 	uploadClient     *http.Client
@@ -73,12 +73,12 @@ type CangyuanImageAdapter struct {
 
 func isOfficialCangyuanBaseURL(baseURL string) bool {
 	base, err := url.Parse(strings.TrimSpace(baseURL))
-	if err != nil || base == nil || !strings.EqualFold(base.Scheme, "https") {
+	if err != nil || base == nil || base.User != nil || base.RawQuery != "" || base.Fragment != "" || !strings.EqualFold(base.Scheme, "https") {
 		return false
 	}
 	host := strings.ToLower(base.Hostname())
 	path := strings.TrimRight(base.EscapedPath(), "/")
-	return (host == "ai.cangyuansuanli.cn" || host == cangyuanDirectImageHost) && (base.Port() == "" || base.Port() == "443") && (path == "" || path == "/v1")
+	return (host == cangyuanStandardHost || host == cangyuanDirectImageHost) && (base.Port() == "" || base.Port() == "443") && (path == "" || path == "/v1")
 }
 
 func NewCangyuanImageAdapter(baseURL, apiKey string, client *http.Client) (*CangyuanImageAdapter, error) {
@@ -92,17 +92,10 @@ func NewCangyuanImageAdapter(baseURL, apiKey string, client *http.Client) (*Cang
 		client = &http.Client{Timeout: 3 * time.Minute}
 	}
 	baseURL = strings.TrimSpace(baseURL)
-	base, _ := url.Parse(baseURL) // Validated above.
-	officialDirect := isOfficialCangyuanBaseURL(baseURL)
-	if officialDirect {
-		// Reference assets are normalized to Data URIs before reaching this
-		// adapter. Cangyuan documents the direct node for these payloads.
-		base.Host = cangyuanDirectImageHost
-		baseURL = base.String()
-	}
+	official := isOfficialCangyuanBaseURL(baseURL)
 	return &CangyuanImageAdapter{
 		baseURL:          baseURL,
-		officialDirect:   officialDirect,
+		official:         official,
 		apiKey:           strings.TrimSpace(apiKey),
 		httpClient:       client,
 		uploadClient:     cangyuanSignedUploadClient,
@@ -148,10 +141,10 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 	if err := ValidateCangyuanImageRequest(operation, request); err != nil {
 		return nil, err
 	}
-	if request.SourceID != "" && (a == nil || !a.officialDirect) {
+	if request.SourceID != "" && (a == nil || !a.official) {
 		return nil, cyRequestError("image_invalid_channel", "image source requires the official Cangyuan endpoint")
 	}
-	if a != nil && a.officialDirect {
+	if a != nil && a.official {
 		if request.SourceID == "" {
 			load := a.catalog
 			if load == nil {
@@ -270,11 +263,11 @@ func (a *CangyuanImageAdapter) do(ctx context.Context, method, endpoint string, 
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Accept", "application/json")
-	if method == http.MethodPost && a.officialDirect {
+	if method == http.MethodPost && a.official {
 		req.Header.Set("X-New-Api-Async", "true")
 	}
 
-	resp, err := a.httpClient.Do(req)
+	resp, err := a.doImageRequest(req)
 	if err != nil {
 		return nil, &CangyuanAdapterError{
 			Code:              "image_upstream_timeout",

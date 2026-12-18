@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"net/http"
 	"regexp"
@@ -201,20 +200,8 @@ func (c *cyCatalogCache) load(ctx context.Context) ([]CangyuanModel, error) {
 		return models, nil
 	}
 	result := c.group.DoChan("pricing", func() (any, error) {
-		client := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		resp, err := client.Get("https://direct-api.cangyuansuanli.cn/api/pricing")
-		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return nil, errors.New("image prices unavailable")
-		}
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parseCangyuanCatalog(raw)
+		client := &http.Client{Timeout: 6 * time.Second, Transport: cyOfficialTransport, CheckRedirect: cyNoRedirect}
+		parsed, err := fetchCangyuanPrices(client)
 		if err == nil {
 			c.mu.Lock()
 			c.models, c.until = parsed, time.Now().Add(5*time.Minute)
@@ -243,7 +230,7 @@ func (s *AccountTestService) SyncCangyuanModels(ctx context.Context, a *Account)
 	if a == nil || !a.IsOpenAIApiKey() || !isOfficialCangyuanBaseURL(a.GetCredential("base_url")) {
 		return nil, errors.New("invalid Cangyuan account")
 	}
-	ids, err := s.FetchUpstreamSupportedModels(ctx, a)
+	ids, err := s.fetchCangyuanModelIDs(ctx, a)
 	if err != nil {
 		return nil, err
 	}
