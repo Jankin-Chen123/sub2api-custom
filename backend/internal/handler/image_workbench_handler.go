@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -18,7 +20,7 @@ import (
 type imageWorkbenchCreateRequest struct {
 	Channel        string   `json:"channel"`
 	ExpectedCost   *float64 `json:"expected_cost"`
-	APIKeyID       int64    `json:"api_key_id" binding:"required"`
+	APIKeyID       int64    `json:"api_key_id"`
 	Operation      string   `json:"operation"`
 	Model          string   `json:"model" binding:"required"`
 	Prompt         string   `json:"prompt" binding:"required"`
@@ -34,7 +36,7 @@ type imageWorkbenchEstimateRequest struct {
 	Channel  string `json:"channel"`
 	Quality  string `json:"quality"`
 	Size     string `json:"size"`
-	APIKeyID int64  `json:"api_key_id" binding:"required"`
+	APIKeyID int64  `json:"api_key_id"`
 	Model    string `json:"model" binding:"required"`
 }
 
@@ -52,14 +54,19 @@ func (h *DedicatedImageHandler) WorkbenchModels(c *gin.Context) {
 		h.writeError(c, 503, "image_orchestration_unavailable", "image workbench is not enabled")
 		return
 	}
-	id, err := strconv.ParseInt(c.Query("api_key_id"), 10, 64)
-	if err != nil || id <= 0 {
-		h.writeError(c, 400, "invalid_request_error", "invalid API key ID")
-		return
+	var id int64
+	// Legacy clients still list models for a selected key. Provisioning is
+	// restricted to POST so prefetching a GET never creates credentials.
+	if c.Request.Method == http.MethodGet {
+		var err error
+		id, err = strconv.ParseInt(c.Query("api_key_id"), 10, 64)
+		if err != nil || id <= 0 {
+			h.writeError(c, 400, "invalid_request_error", "invalid API key ID")
+			return
+		}
 	}
-	key, err := h.openAI.apiKeyService.GetByID(c.Request.Context(), id)
-	if err != nil || !workbenchAPIKeyEligible(subject.UserID, key) {
-		h.writeError(c, 404, "image_task_not_found", "API key is not available for image generation")
+	key := h.resolveWorkbenchKey(c, subject.UserID, id)
+	if key == nil {
 		return
 	}
 	models, err := h.catalog(c.Request.Context(), key)
@@ -90,10 +97,8 @@ func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 		h.writeError(c, http.StatusBadRequest, "image_model_not_allowed", "workbench model must be a supported Cangyuan image model")
 		return
 	}
-	apiKey, err := h.openAI.apiKeyService.GetByID(c.Request.Context(), input.APIKeyID)
-	if err != nil || !workbenchAPIKeyEligible(subject.UserID, apiKey) {
-		// Keep ownership and key availability indistinguishable to the panel.
-		h.writeError(c, http.StatusNotFound, "image_task_not_found", "API key is not available for image generation")
+	apiKey := h.resolveWorkbenchKey(c, subject.UserID, input.APIKeyID)
+	if apiKey == nil {
 		return
 	}
 	req := service.CangyuanImageRequest{Model: input.Model, Prompt: "estimate", Size: input.Size, Quality: input.Quality, N: 1}
@@ -133,11 +138,11 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 		h.writeError(c, http.StatusBadRequest, "invalid_request_error", "invalid image workbench request")
 		return
 	}
-	apiKey, err := h.openAI.apiKeyService.GetByID(c.Request.Context(), input.APIKeyID)
-	if err != nil || !workbenchAPIKeyEligible(subject.UserID, apiKey) {
-		h.writeError(c, http.StatusNotFound, "image_task_not_found", "API key is not available for image generation")
+	apiKey := h.resolveWorkbenchKey(c, subject.UserID, input.APIKeyID)
+	if apiKey == nil {
 		return
 	}
+	var err error
 	var subscription *service.UserSubscription
 	if apiKey.Group.IsSubscriptionType() {
 		if apiKey.GroupID == nil {
@@ -277,13 +282,49 @@ func imageWorkbenchBillingType(subscription *service.UserSubscription) int8 {
 	return service.BillingTypeBalance
 }
 
+func (h *DedicatedImageHandler) resolveWorkbenchKey(c *gin.Context, userID, legacyID int64) *service.APIKey {
+	ctx := c.Request.Context()
+	keys := h.openAI.apiKeyService
+	var key *service.APIKey
+	var err error
+	if legacyID == 0 {
+		key, err = keys.ResolveWorkbenchKey(ctx, userID)
+		if err != nil {
+			switch {
+			case errors.Is(err, service.ErrGroupNotAllowed), errors.Is(err, service.ErrAPIKeyUnavailable), errors.Is(err, service.ErrAPIKeyCountExceeded):
+				h.writeError(c, 403, "image_workbench_unavailable", "image workbench access unavailable")
+			case errors.Is(err, service.ErrAPIKeyCreateLimited):
+				h.writeError(c, 429, "rate_limit_error", "please retry later")
+			default:
+				h.writeError(c, 503, "image_orchestration_unavailable", "image workbench unavailable")
+			}
+			return nil
+		}
+	} else {
+		key, err = keys.GetByID(ctx, legacyID)
+	}
+	if err != nil || !workbenchAPIKeyEligible(userID, key) {
+		h.writeError(c, 404, "image_task_not_found", "API key is not available for image generation")
+		return nil
+	}
+	if len(key.IPWhitelist) > 0 || len(key.IPBlacklist) > 0 {
+		clientIP := ip.GetSecurityClientIP(c, h.cfg.TrustForwardedIPForAPIKeyACL())
+		if allowed, _ := ip.CheckIPRestrictionWithCompiledRules(clientIP, key.CompiledIPWhitelist, key.CompiledIPBlacklist); !allowed {
+			h.writeError(c, 403, "image_workbench_unavailable", "image workbench access unavailable")
+			return nil
+		}
+	}
+	return key
+}
+
 func workbenchAPIKeyEligible(userID int64, apiKey *service.APIKey) bool {
 	return userID > 0 &&
 		apiKey != nil &&
 		apiKey.UserID == userID &&
 		apiKey.IsActive() &&
 		!apiKey.IsExpired() &&
-		apiKey.Group != nil &&
+		!apiKey.IsQuotaExhausted() &&
+		apiKey.Group != nil && apiKey.Group.IsActive() &&
 		apiKey.Group.Platform == service.PlatformOpenAI &&
 		service.GroupAllowsImageGeneration(apiKey.Group)
 }

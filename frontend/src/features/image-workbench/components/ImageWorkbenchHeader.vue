@@ -22,7 +22,7 @@
         </div>
       </div>
 
-      <dl class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+      <dl class="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-4">
         <div class="journal-kpi-warm rounded-xl px-3 py-2">
           <dt class="text-xs font-semibold text-[#6f6252] dark:text-gray-400">{{ t('imageWorkbench.header.model') }}</dt>
           <dd class="mt-0.5 truncate text-sm font-bold text-[#221d17] dark:text-white">{{ headerModel }}</dd>

@@ -368,6 +368,7 @@ type CangyuanMarkups struct {
 // Every switch defaults to false so upgrading cannot route existing text or
 // image traffic to a newly classified account without an explicit rollout.
 type DedicatedImageConfig struct {
+	WorkbenchGroupID        int64           `mapstructure:"workbench_group_id"`
 	Markups                 CangyuanMarkups `mapstructure:"markups"`
 	Enabled                 bool            `mapstructure:"enabled"`
 	WorkerEnabled           bool            `mapstructure:"worker_enabled"`
@@ -2524,6 +2525,7 @@ func setDefaults() {
 	viper.SetDefault("dedicated_image.markups.upscale", 2.4)
 	viper.SetDefault("dedicated_image.markups.native", 1.4)
 	viper.SetDefault("dedicated_image.markups.premium", 1.2)
+	viper.SetDefault("dedicated_image.workbench_group_id", 0)
 	viper.SetDefault("dedicated_image.enabled", false)
 	viper.SetDefault("dedicated_image.worker_enabled", false)
 	viper.SetDefault("dedicated_image.codex_bridge_enabled", false)
@@ -3608,6 +3610,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Idempotency.DefaultTTLSeconds <= 0 {
 		return fmt.Errorf("idempotency.default_ttl_seconds must be positive")
+	}
+	if c.DedicatedImage.WorkbenchGroupID < 0 {
+		return fmt.Errorf("dedicated_image.workbench_group_id must be non-negative")
 	}
 	p := c.DedicatedImage.Markups
 	for name, value := range map[string]float64{"web": p.Web, "upscale": p.Upscale, "native": p.Native, "premium": p.Premium} {

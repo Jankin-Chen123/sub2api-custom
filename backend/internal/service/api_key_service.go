@@ -312,6 +312,7 @@ type APIKeyService struct {
 	authCfg                   apiKeyAuthCacheConfig
 	authGroup                 singleflight.Group
 	subscriptionKeyGroup      singleflight.Group
+	workbenchKeyGroup         singleflight.Group
 	authLookupSlots           chan struct{}
 	authLookupTotal           atomic.Uint64
 	authLookupRejected        atomic.Uint64
@@ -503,6 +504,10 @@ func (s *APIKeyService) canUserBindGroup(ctx context.Context, user *User, group 
 
 // Create 创建API Key
 func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIKeyRequest) (*APIKey, error) {
+	return s.createAPIKey(ctx, userID, req, s.apiKeyRepo.Create)
+}
+
+func (s *APIKeyService) createAPIKey(ctx context.Context, userID int64, req CreateAPIKeyRequest, persist func(context.Context, *APIKey) error) (*APIKey, error) {
 	if err := validateCreateAPIKeyRequest(req); err != nil {
 		return nil, err
 	}
@@ -605,7 +610,7 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		apiKey.ExpiresAt = &expiresAt
 	}
 
-	if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+	if err := persist(ctx, apiKey); err != nil {
 		// 并发创建可能在校验之后抢到同一个 Key（唯一约束冲突），
 		// 对外仍返回同一个通用错误，避免泄露存在性。
 		if isCustomKey && errors.Is(err, ErrAPIKeyExists) {

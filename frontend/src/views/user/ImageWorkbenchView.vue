@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <div class="-mx-4 -mt-2 -mb-4 flex h-[calc(100dvh-4.5rem-1px)] max-w-[1560px] min-h-0 flex-col gap-3 overflow-hidden px-4 pb-4 pt-0 md:-mx-6 md:-mt-4 md:-mb-6 md:h-[calc(100dvh-4.5rem-1px)] lg:-mx-8 lg:-mt-6 lg:-mb-8 lg:h-[calc(100dvh-4.5rem-1px)] lg:px-4">
+    <div class="-mx-4 -mt-2 -mb-4 flex max-w-[1560px] min-h-0 flex-col gap-3 lg:overflow-hidden px-4 pb-4 pt-0 md:-mx-6 md:-mt-4 md:-mb-6 lg:-mx-8 lg:-mt-6 lg:-mb-8 lg:h-[calc(100dvh-4.5rem-1px)] lg:px-4">
       <ImageWorkbenchHeader
         :header-model="headerModel"
         :header-canvas-size="headerCanvasSize"
@@ -17,20 +17,19 @@
         @submit="submitJob"
       />
 
-      <div class="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-3 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-1">
+      <div class="grid min-h-0 grid-cols-1 gap-3 lg:flex-1 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-1">
         <ImageWorkbenchFormPanel
           ref="formPanelRef"
-          v-model:api-key-id="form.apiKeyId"
           v-model:model="form.model"
           v-model:quality="form.quality"
           v-model:width="form.width"
           v-model:height="form.height"
           v-model:prompt="form.prompt"
           v-model:reference-url-input="referenceUrlInput"
-          :loading-keys="loadingKeys"
-          :eligible-keys="eligibleKeys"
           :models="models"
           :loading-models="loadingModels"
+          :models-error="modelsError"
+          @retry-models="loadModels"
           v-model:channel="form.channel"
           :channels="channels"
           :resolutions="selectedChannel?.resolutions || []"
@@ -61,7 +60,7 @@
           @clear-references="clearReferences"
         />
 
-        <section class="min-h-0 min-w-0 space-y-3 overflow-y-auto overscroll-contain pr-1">
+        <section class="min-h-0 min-w-0 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
           <div class="card overflow-hidden p-0">
             <div class="journal-card-band flex flex-wrap items-center justify-between gap-2 px-4 py-3">
               <div class="flex items-center gap-2.5">
@@ -225,9 +224,8 @@ import ImageWorkbenchBatchList from '@/features/image-workbench/components/Image
 import ImageWorkbenchFormPanel from '@/features/image-workbench/components/ImageWorkbenchFormPanel.vue'
 import ImageWorkbenchHeader from '@/features/image-workbench/components/ImageWorkbenchHeader.vue'
 import ImageWorkbenchLibrary from '@/features/image-workbench/components/ImageWorkbenchLibrary.vue'
-import { imageWorkbenchAPI, keysAPI } from '@/api'
+import { imageWorkbenchAPI } from '@/api'
 import type { ImageWorkbenchCostEstimate, ImageWorkbenchJob, ImageWorkbenchModel, ImageWorkbenchQuality, ImageWorkbenchStatus } from '@/api'
-import type { ApiKey } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -274,11 +272,10 @@ const announcementTrackStyle = computed(() => ({
 }))
 
 const models = ref<ImageModelOptions[]>([])
-const loadingModels = ref(false)
+const loadingModels = ref(true)
 const EDITOR_REFERENCE_MAX_BYTES = 10 * 1024 * 1024
 
 const form = reactive({
-  apiKeyId: 0,
   model: '' as ImageWorkbenchModel,
   channel: 'web' as ImageChannel,
   quality: 'medium' as ImageWorkbenchQuality,
@@ -303,7 +300,6 @@ const editor = reactive({
   hasMarks: false
 })
 
-const apiKeys = ref<ApiKey[]>([])
 const jobs = ref<ImageWorkbenchJob[]>([])
 const selectedJobId = ref('')
 const blankCanvasOpen = ref(true)
@@ -312,7 +308,6 @@ const renameDraft = ref('')
 const savingJobNameId = ref('')
 const deletingJobId = ref('')
 const previewingJobId = ref('')
-const loadingKeys = ref(false)
 const loadingJobs = ref(false)
 const submitting = ref(false)
 const downloadingAll = ref(false)
@@ -356,14 +351,14 @@ const availableQualities = computed(() => selectedChannel.value?.qualities || []
 const availableAspectRatios = computed(() => ['', ...(selectedChannel.value?.ratios || [])])
 const automatic = computed(() => form.channel === 'web')
 const imageCacheUserId = computed(() => Number(authStore.user?.id || 0))
-const eligibleKeys = computed(() => apiKeys.value.filter(key => key.status === 'active' && key.group?.platform === 'openai' && key.group.allow_image_generation))
 const currentJob = computed(() => jobs.value.find(job => job.id === selectedJobId.value) || null)
 const previewingJob = computed(() => jobs.value.find(job => job.id === previewingJobId.value) || null)
 const headerModel = computed(() => form.model || '—')
 const headerCanvasSize = computed(() => automatic.value ? t('imageWorkbench.form.auto') : `${form.width} × ${form.height}`)
 const pendingJobs = computed(() => jobs.value.filter(job => job.status === 'queued' || job.status === 'in_progress'))
 const queueSummary = computed(() => t('imageWorkbench.header.queueValue', { count: pendingJobs.value.length }))
-const interfaceConnected = computed(() => form.apiKeyId > 0 && eligibleKeys.value.some(key => key.id === form.apiKeyId))
+const modelsError = ref(false)
+const interfaceConnected = computed(() => models.value.length > 0)
 const interfaceStatus = computed(() => interfaceConnected.value ? t('imageWorkbench.header.connected') : t('imageWorkbench.header.disconnected'))
 const blankCanvasSize = computed(() => `${form.width}x${form.height}`)
 const activeCanvasSize = computed(() => {
@@ -457,24 +452,19 @@ const editorStageStyle = computed(() => ({ aspectRatio: editor.width + ' / ' + e
 watch([() => form.width, () => form.height], () => {
   form.size = clampDimension(Number(form.width)) + 'x' + clampDimension(Number(form.height))
 })
-watch([() => form.apiKeyId, interfaceConnected], async ([key, connected], previous, onCleanup) => {
-  let active = true
-  onCleanup(() => { active = false })
-  models.value = []
-  loadingModels.value = connected
-  if (!connected) return
-  if (previous?.[1] && previous[0] !== key) form.channel = 'web'
+async function loadModels() {
+  loadingModels.value = true
+  modelsError.value = false
   try {
-    const options = await imageWorkbenchAPI.listModels(key)
-    if (!active) return
+    const options = await imageWorkbenchAPI.listModels()
     models.value = options
     if (!options.some(entry => entry.model === form.model)) form.model = options[0]?.model || ''
-  } catch (error) {
-    if (active) appStore.showError(extractErrorMessage(error, t('imageWorkbench.form.noModels')))
+  } catch {
+    modelsError.value = true
   } finally {
-    if (active) loadingModels.value = false
+    loadingModels.value = false
   }
-}, { immediate: true })
+}
 
 watch(channels, options => {
   if (options.length && !options.some(item => item.channel === form.channel)) form.channel = 'web'
@@ -487,7 +477,7 @@ watch(selectedChannel, channel => {
 
 const quoteRefresh = ref(0)
 const quoteRequest = computed(() => ({
-  api_key_id: form.apiKeyId, model: form.model, channel: form.channel,
+  model: form.model, channel: form.channel,
   ...(automatic.value ? {} : { size: form.size, quality: form.quality })
 }))
 watch([quoteRequest, selectedChannel, interfaceConnected, quoteRefresh], async ([params, channel, connected], _, onCleanup) => {
@@ -506,21 +496,6 @@ watch([quoteRequest, selectedChannel, interfaceConnected, quoteRefresh], async (
     if (active) loadingEstimate.value = false
   }
 }, { immediate: true })
-
-async function loadKeys() {
-  loadingKeys.value = true
-  try {
-    const response = await keysAPI.list(1, 100, { status: 'active', sort_by: 'created_at', sort_order: 'desc' })
-    apiKeys.value = response.items || []
-    if (!eligibleKeys.value.some(key => key.id === form.apiKeyId)) form.apiKeyId = eligibleKeys.value[0]?.id || 0
-  } catch (error: unknown) {
-    appStore.showError(extractErrorMessage(error, t('imageWorkbench.errors.loadKeys')))
-  } finally {
-    loadingKeys.value = false
-  }
-}
-
-
 
 async function restoreCachedLibrary() {
   const restored = await restoreCachedPreviewLibrary()
@@ -617,7 +592,6 @@ function normalizeDimensions() {
 }
 
 function resetForm() {
-  form.apiKeyId = eligibleKeys.value[0]?.id || 0
   form.model = models.value[0]?.model || ''
   form.channel = 'web'
   form.quality = 'medium'
@@ -848,9 +822,9 @@ watch([workbenchAnnouncements, announcementIntervalSeconds], restartAnnouncement
 
 onMounted(async () => {
   await restoreDraft()
-  const keysPromise = loadKeys()
+  const modelsPromise = loadModels()
   await restoreCachedLibrary()
-  await Promise.all([keysPromise, loadJobs()])
+  await Promise.all([modelsPromise, loadJobs()])
   pollTimer = setInterval(refreshPendingJobs, 2000)
   elapsedTimer = setInterval(() => { elapsedClock.value = Date.now() }, 1000)
   restartAnnouncementRotation()

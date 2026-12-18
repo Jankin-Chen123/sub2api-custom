@@ -80,6 +80,36 @@ type imageWorkbenchAPIKeyRepo struct {
 	key *service.APIKey
 }
 
+func (r *imageWorkbenchAPIKeyRepo) WorkbenchGroupByName(context.Context, string) (*service.Group, error) {
+	return r.key.Group, nil
+}
+
+func (r *imageWorkbenchAPIKeyRepo) ListWorkbenchKeys(_ context.Context, userID, groupID int64) ([]service.APIKey, error) {
+	if r.key.UserID != userID || *r.key.GroupID != groupID {
+		return nil, service.ErrGroupNotAllowed
+	}
+	return []service.APIKey{*r.key}, nil
+}
+
+func (r *imageWorkbenchAPIKeyRepo) CreateWorkbenchKeyIfAbsent(context.Context, *service.APIKey) error {
+	return service.ErrGroupNotAllowed
+}
+
+type workbenchUsers struct{ service.UserRepository }
+
+func (workbenchUsers) GetByID(_ context.Context, id int64) (*service.User, error) {
+	return &service.User{ID: id, Status: service.StatusActive}, nil
+}
+
+type workbenchGroups struct {
+	service.GroupRepository
+	group *service.Group
+}
+
+func (r workbenchGroups) GetByIDLite(context.Context, int64) (*service.Group, error) {
+	return r.group, nil
+}
+
 func (r *imageWorkbenchAPIKeyRepo) GetByID(context.Context, int64) (*service.APIKey, error) {
 	return r.key, nil
 }
@@ -364,7 +394,7 @@ func TestWorkbenchDeleteRejectsRunningTask(t *testing.T) {
 func TestWorkbenchAPIKeyMustBelongToJWTUser(t *testing.T) {
 	apiKey := &service.APIKey{
 		ID: 21, UserID: 11, Status: service.StatusActive,
-		Group: &service.Group{Platform: service.PlatformOpenAI, AllowImageGeneration: true},
+		Group: &service.Group{Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowImageGeneration: true},
 	}
 
 	require.True(t, workbenchAPIKeyEligible(11, apiKey))
@@ -413,17 +443,17 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 		Status: service.StatusActive, User: &service.User{ID: userID},
 		GroupID: &groupID,
 		Group: &service.Group{
-			ID: groupID, Platform: service.PlatformOpenAI,
+			ID: groupID, Status: service.StatusActive, Platform: service.PlatformOpenAI,
 			AllowImageGeneration: true, RateMultiplier: 1, ImagePrice4K: &price,
 		},
 	}
 
 	cfg := &config.Config{
 		RunMode:        config.RunModeSimple,
-		DedicatedImage: config.DedicatedImageConfig{Enabled: true, WorkerEnabled: true},
+		DedicatedImage: config.DedicatedImageConfig{Enabled: true, WorkerEnabled: true, WorkbenchGroupID: groupID},
 	}
 	apiKeyService := service.NewAPIKeyService(
-		&imageWorkbenchAPIKeyRepo{key: apiKey}, nil, nil, nil, nil, nil, cfg,
+		&imageWorkbenchAPIKeyRepo{key: apiKey}, workbenchUsers{}, workbenchGroups{group: apiKey.Group}, nil, nil, nil, cfg,
 	)
 	billingCache := service.NewBillingCacheService(nil, nil, nil, nil, nil, nil, cfg, nil)
 	defer billingCache.Stop()
@@ -462,7 +492,24 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 			require.Equal(t, 404, rec.Code)
 		}
 	}
-	estimateReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/estimate", bytes.NewReader([]byte(`{"api_key_id":22,"channel":"native","model":"gpt-image-2.6-sunburst","size":"3840x2160","quality":"max"}`)))
+	for _, uid := range []int64{0, userID, userID + 1} {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/prepare?api_key_id=999", nil)
+		if uid > 0 {
+			setWorkbenchSubject(ctx, uid)
+		}
+		h.WorkbenchModels(ctx)
+		if uid == userID {
+			require.Equal(t, 200, rec.Code)
+			require.Contains(t, rec.Body.String(), "native")
+			require.NotContains(t, rec.Body.String(), apiKey.Key)
+			require.NotContains(t, rec.Body.String(), "api_key_id")
+		} else {
+			require.GreaterOrEqual(t, rec.Code, 400)
+		}
+	}
+	estimateReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/estimate", bytes.NewReader([]byte(`{"channel":"native","model":"gpt-image-2.6-sunburst","size":"3840x2160","quality":"max"}`)))
 	estimateReq.Header.Set("Content-Type", "application/json")
 	estimateRec := httptest.NewRecorder()
 	estimateCtx, _ := gin.CreateTestContext(estimateRec)
@@ -491,7 +538,7 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 		require.Empty(t, repo.jobs)
 	}
 
-	body := []byte(`{"api_key_id":22,"channel":"native","model":"gpt-image-2.6-sunburst","prompt":"draw a small orange puppy","size":"3840x2160","quality":"max"}`)
+	body := []byte(`{"channel":"native","model":"gpt-image-2.6-sunburst","prompt":"draw a small orange puppy","size":"3840x2160","quality":"max"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/jobs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -504,6 +551,9 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	require.Len(t, repo.jobs, 1)
 	job := repo.jobs[0]
+	require.Equal(t, &userID, job.UserID)
+	require.Equal(t, &apiKeyID, job.APIKeyID)
+	require.Equal(t, &groupID, job.GroupID)
 	require.Equal(t, service.ImageGenerationJobSourceWorkbench, job.Source)
 	require.Equal(t, service.ImageGenerationJobOperationGeneration, job.Operation)
 	require.Equal(t, "gpt-image-2.6-sunburst", job.PublicModel)

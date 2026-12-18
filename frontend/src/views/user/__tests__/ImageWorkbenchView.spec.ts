@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import ImageWorkbenchView from '../ImageWorkbenchView.vue'
 
-const listKeys = vi.hoisted(() => vi.fn())
+const listModels = vi.hoisted(() => vi.fn())
 const listJobs = vi.hoisted(() => vi.fn())
 const createJob = vi.hoisted(() => vi.fn())
 const estimateCost = vi.hoisted(() => vi.fn())
@@ -21,14 +21,7 @@ const saveImageWorkbenchDraft = vi.hoisted(() => vi.fn())
 const clearImageWorkbenchDraft = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api', () => ({
-  imageWorkbenchAPI: { listModels: async () => ['gpt-image-2', 'gpt-image-2.6-sunburst'].map(model => ({
-    model, channels: [
-      { channel: 'web', references: true, mask: true },
-      { channel: 'upscale', references: true, mask: true, qualities: ['medium', 'high'], ratios: ['1:1'], resolutions: ['1K','2K','4K'] },
-      { channel: 'native', references: true, mask: true, qualities: ['low', 'medium', 'high', 'xhigh', 'max'], ratios: ['1:1','21:9','16:9'], resolutions: ['1K','2K','4K'] }
-    ]
-  })), createJob, estimateCost, listJobs, getJob, getContent, renameJob, deleteJob },
-  keysAPI: { list: listKeys }
+  imageWorkbenchAPI: { listModels, createJob, estimateCost, listJobs, getJob, getContent, renameJob, deleteJob }
 }))
 
 vi.mock('@/stores/app', () => ({
@@ -63,13 +56,13 @@ vi.mock('vue-i18n', async () => {
   }
 })
 
-const eligibleKey = {
-  id: 7,
-  name: 'image-key',
-  status: 'active',
-  group_id: 3,
-  group: { name: 'image-group', platform: 'openai', allow_image_generation: true }
-}
+const models = ['gpt-image-2', 'gpt-image-2.6-sunburst'].map(model => ({
+  model, channels: [
+    { channel: 'web', references: true, mask: true },
+    { channel: 'upscale', references: true, mask: true, qualities: ['medium', 'high'], ratios: ['1:1'], resolutions: ['1K','2K','4K'] },
+    { channel: 'native', references: true, mask: true, qualities: ['low', 'medium', 'high', 'xhigh', 'max'], ratios: ['1:1','21:9','16:9'], resolutions: ['1K','2K','4K'] }
+  ]
+}))
 
 const completedJob = {
   id: 'imgjob_completed',
@@ -86,8 +79,7 @@ const completedJob = {
   updated_at: '2026-08-04T00:00:00.000Z'
 } as const
 
-async function mountWorkbench(jobs: unknown[] = [], keys: unknown[] = [eligibleKey], createdJob: unknown = { ...completedJob, id: 'imgjob_created' }) {
-  listKeys.mockResolvedValue({ items: keys })
+async function mountWorkbench(jobs: unknown[] = [], createdJob: unknown = { ...completedJob, id: 'imgjob_created' }) {
   listJobs.mockResolvedValue({ data: jobs, limit: 30, offset: 0 })
   getJob.mockResolvedValue(jobs[0])
   estimateCost.mockResolvedValue({ model: 'gpt-image-2-1k', size_tier: '1K', base_cost: 0.01, rate_multiplier: 1, estimated_cost: 0.01 })
@@ -116,7 +108,7 @@ function setInputFiles(input: HTMLInputElement, files: File[]) {
 describe('ImageWorkbenchView', () => {
   beforeEach(() => {
     vi.useRealTimers()
-    listKeys.mockReset()
+    listModels.mockReset().mockResolvedValue(models)
     listJobs.mockReset()
     createJob.mockReset()
     estimateCost.mockReset()
@@ -147,7 +139,7 @@ describe('ImageWorkbenchView', () => {
     const referenceDataURL = 'data:image/png;base64,aW1hZ2U='
     loadImageWorkbenchDraft.mockResolvedValue({
       form: {
-        apiKeyId: 7,
+        apiKeyId: 999,
         model: 'gpt-image-2-2k',
         quality: 'high',
         size: '1536x1024',
@@ -183,10 +175,10 @@ describe('ImageWorkbenchView', () => {
     wrapper.unmount()
   })
 
-  it('estimates cost after a restored eligible key finishes loading without a model change', async () => {
+  it('ignores a stale draft key and estimates using the signed-in session', async () => {
     loadImageWorkbenchDraft.mockResolvedValue({
       form: {
-        apiKeyId: 7,
+        apiKeyId: 999,
         model: 'gpt-image-2-1k',
         quality: 'auto',
         size: '1024x1024',
@@ -202,7 +194,7 @@ describe('ImageWorkbenchView', () => {
 
     const wrapper = await mountWorkbench()
 
-    expect(estimateCost).toHaveBeenCalledWith({ api_key_id: 7, model: 'gpt-image-2', channel: 'web' })
+    expect(estimateCost).toHaveBeenCalledWith({ model: 'gpt-image-2', channel: 'web' })
     wrapper.unmount()
   })
 
@@ -223,7 +215,7 @@ describe('ImageWorkbenchView', () => {
     await wrapper.get('[data-testid="image-ratio-16-9"]').trigger('click')
     await quality.setValue('max')
     await flushPromises()
-    expect(estimateCost).toHaveBeenLastCalledWith({ api_key_id: 7, model: 'gpt-image-2.6-sunburst', size: '3840x2160', channel: 'native', quality: 'max' })
+    expect(estimateCost).toHaveBeenLastCalledWith({ model: 'gpt-image-2.6-sunburst', size: '3840x2160', channel: 'native', quality: 'max' })
     await wrapper.get('textarea').setValue('a lake')
     await wrapper.get('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
     await flushPromises()
@@ -257,18 +249,33 @@ describe('ImageWorkbenchView', () => {
     wrapper.unmount()
   })
 
-  it('shows only the image-key empty state until an eligible key exists', async () => {
-    const emptyWrapper = await mountWorkbench([], [])
+  it('opens directly on model and channel and keeps the catalog on reset', async () => {
+    const wrapper = await mountWorkbench()
+    expect(listModels.mock.calls).toEqual([[]])
+    expect(wrapper.find('select[required]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('imageWorkbench.form.apiKey')
+    expect(wrapper.get('form select').attributes('data-testid')).toBe('image-model-select')
+    await wrapper.get('[data-testid="image-channel-select"]').setValue('native')
+    await wrapper.get('form button').trigger('click')
+    await flushPromises()
+    expect(listModels).toHaveBeenCalledTimes(1)
+    expect(estimateCost).toHaveBeenLastCalledWith({ model: 'gpt-image-2', channel: 'web' })
+    wrapper.unmount()
+  })
 
-    expect(emptyWrapper.find('[data-testid="no-image-api-key"]').text()).toBe('imageWorkbench.form.noApiKey')
-    expect(emptyWrapper.find('select[required]').exists()).toBe(false)
-    expect(emptyWrapper.text()).not.toContain('imageWorkbench.form.confirmSize')
-    emptyWrapper.unmount()
-
-    const keyedWrapper = await mountWorkbench()
-    expect(keyedWrapper.find('[data-testid="no-image-api-key"]').exists()).toBe(false)
-    expect(keyedWrapper.find('select[required]').text()).toContain('image-key')
-    keyedWrapper.unmount()
+  it('keeps history available and stops estimates and submission when loading models fails', async () => {
+    listModels.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = await mountWorkbench([completedJob])
+    expect(wrapper.text()).toContain('imageWorkbench.errors.loadModels')
+    expect(wrapper.text()).toContain(completedJob.name)
+    await wrapper.get('textarea').setValue('test')
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter', ctrlKey: true })
+    expect(estimateCost).not.toHaveBeenCalled()
+    expect(createJob).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="retry-workbench"]').trigger('click')
+    await flushPromises()
+    expect(estimateCost).toHaveBeenCalledWith({ model: 'gpt-image-2', channel: 'web' })
+    wrapper.unmount()
   })
 
   it('shows a canvas before any task and switches to the submitted task dimensions', async () => {
@@ -279,7 +286,7 @@ describe('ImageWorkbenchView', () => {
       requested_size: '1024x768',
       actual_size: ''
     }
-    const wrapper = await mountWorkbench([], [eligibleKey], queuedJob)
+    const wrapper = await mountWorkbench([], queuedJob)
 
     expect(wrapper.find('[data-testid="preview-canvas"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="preview-canvas"]').text()).toContain('1024x1024')
@@ -318,7 +325,7 @@ describe('ImageWorkbenchView', () => {
     wrapper.unmount()
   })
 
-  it('submits from the prompt with Ctrl/⌘ + Enter and uses the eligible key', async () => {
+  it('submits from the prompt with Ctrl/⌘ + Enter and does not send a key', async () => {
     const wrapper = await mountWorkbench()
     const prompt = wrapper.find('textarea')
     await wrapper.get('[data-testid="image-channel-select"]').setValue('upscale')
@@ -330,11 +337,11 @@ describe('ImageWorkbenchView', () => {
     await flushPromises()
 
     expect(createJob).toHaveBeenCalledWith(expect.objectContaining({
-      api_key_id: 7,
       model: 'gpt-image-2',
       prompt: 'a dog under a blue sky',
       operation: 'generation'
     }))
+    expect(createJob.mock.calls[0][0]).not.toHaveProperty('api_key_id')
     expect(createJob.mock.calls[0][0].channel).toBe('web')
     expect(createJob.mock.calls[0][0]).not.toHaveProperty('size')
     expect(createJob.mock.calls[0][0]).not.toHaveProperty('quality')

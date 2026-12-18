@@ -93,7 +93,6 @@ describe('useImageWorkbenchDraft', () => {
     })
 
     const form = reactive<ImageWorkbenchFormState>({
-      apiKeyId: 0,
       model: 'gpt-image-2-1k',
       quality: 'medium',
       size: '1024x1024',
@@ -122,7 +121,7 @@ describe('useImageWorkbenchDraft', () => {
 
     await restoreDraft()
 
-    expect(form.apiKeyId).toBe(12)
+    expect(form).not.toHaveProperty('apiKeyId')
     expect(form.quality).toBe('high')
     expect(form.aspectRatio).toBe('')
     expect(form.width).toBe(1024)
@@ -139,10 +138,11 @@ describe('useImageWorkbenchDraft', () => {
       7,
       expect.objectContaining({
         referenceUrlInput: 'https://example.com/pending.png',
-        form: expect.objectContaining({ apiKeyId: 12, prompt: 'a clean desk diagram' }),
+        form: expect.objectContaining({ prompt: 'a clean desk diagram' }),
       })
     )
 
+    expect(saveDraftMock.mock.calls[0][1].form).not.toHaveProperty('apiKeyId')
     clearDraft()
     expect(clearDraftMock).toHaveBeenCalledWith(7)
   })

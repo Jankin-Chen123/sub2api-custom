@@ -10,24 +10,11 @@
       <button class="btn btn-secondary btn-sm" type="button" @click="$emit('reset')">{{ t('imageWorkbench.form.reset') }}</button>
     </div>
 
-    <div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain pr-1 pt-3 sm:pt-4">
-      <div>
-        <label class="input-label">{{ t('imageWorkbench.form.apiKey') }}</label>
-        <div v-if="loadingKeys" class="input flex items-center text-gray-400" aria-live="polite">{{ t('common.loading') }}</div>
-        <p v-else-if="eligibleKeys.length === 0" class="input flex items-center text-amber-600 dark:text-amber-400" data-testid="no-image-api-key">
-          {{ t('imageWorkbench.form.noApiKey') }}
-        </p>
-        <select v-else v-model.number="apiKeyIdModel" class="input" required>
-          <option v-for="key in eligibleKeys" :key="key.id" :value="key.id">
-            {{ key.name }} · {{ key.group?.name || '#' + key.group_id }}
-          </option>
-        </select>
-      </div>
-
-      <div class="grid grid-cols-2 gap-2">
+    <div class="min-h-0 space-y-3 lg:flex-1 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 pt-3 sm:pt-4">
+      <div class="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-2">
         <div>
           <label class="input-label">{{ t('imageWorkbench.form.model') }}</label>
-          <select v-model="modelValue" class="input" data-testid="image-model-select">
+          <select v-model="modelValue" class="input" data-testid="image-model-select" :disabled="!models.length">
             <option v-for="item in models" :key="item.model" :value="item.model">{{ item.model }}</option>
           </select>
         </div>
@@ -40,7 +27,10 @@
         </div>
       </div>
       <p v-if="loadingModels" class="input-hint">{{ t('common.loading') }}</p>
-      <p v-else-if="apiKeyId && !models.length" class="input-hint">{{ t('imageWorkbench.form.noModels') }}</p>
+      <div v-else-if="!models.length" class="flex items-center justify-between gap-2 text-sm text-amber-700 dark:text-amber-300" role="status">
+        <span>{{ t(modelsError ? 'imageWorkbench.errors.loadModels' : 'imageWorkbench.form.noModels') }}</span>
+        <button type="button" class="btn btn-secondary btn-sm shrink-0" data-testid="retry-workbench" @click="$emit('retry-models')">{{ t('imageWorkbench.form.retry') }}</button>
+      </div>
       <details class="rounded-xl border border-[#e3d2b6] p-3 dark:border-dark-700" data-testid="image-extra">
         <summary class="cursor-pointer text-xs font-semibold">{{ t('imageWorkbench.form.extra') }}</summary>
         <p v-if="channel === 'web'" class="input-hint">{{ t('imageWorkbench.form.webHint') }}</p>
@@ -171,14 +161,11 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CraftIcon from '@/components/craft/CraftIcon.vue'
 import type { ImageWorkbenchCostEstimate, ImageWorkbenchModel, ImageWorkbenchQuality } from '@/api'
-import type { ApiKey } from '@/types'
 import type { ImageChannel, ImageChannelOptions, ImageModelOptions } from '@/api'
 import { formatCost } from '../imageWorkbenchFormatters'
 
 const props = defineProps<{
-  loadingKeys: boolean
-  eligibleKeys: ApiKey[]
-  apiKeyId: number
+  modelsError: boolean
   model: ImageWorkbenchModel
   quality: ImageWorkbenchQuality
   models: ReadonlyArray<ImageModelOptions>
@@ -218,7 +205,7 @@ const emit = defineEmits<{
   (e: 'drop-reference', event: DragEvent): void
   (e: 'import-reference-url'): void
   (e: 'clear-references'): void
-  (e: 'update:apiKeyId', value: number): void
+  (e: 'retry-models'): void
   (e: 'update:model', value: ImageWorkbenchModel): void
   (e: 'update:channel', value: ImageChannel): void
   (e: 'update:quality', value: ImageWorkbenchQuality): void
@@ -241,10 +228,6 @@ const { t } = useI18n()
 const isReferenceDragOver = ref(false)
 const referenceInputRef = ref<HTMLInputElement | null>(null)
 
-const apiKeyIdModel = computed({
-  get: () => props.apiKeyId,
-  set: (value: number) => emit('update:apiKeyId', value),
-})
 const modelValue = computed({
   get: () => props.model,
   set: (value: ImageWorkbenchModel) => emit('update:model', value),

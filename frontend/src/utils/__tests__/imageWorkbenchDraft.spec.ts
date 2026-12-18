@@ -6,7 +6,6 @@ import {
 
 const draft = {
   form: {
-    apiKeyId: 7,
     model: 'gpt-image-2-2k',
     quality: 'high',
     size: '1536x1024',

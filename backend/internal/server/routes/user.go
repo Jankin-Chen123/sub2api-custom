@@ -52,6 +52,7 @@ func RegisterUserRoutes(
 			imageWorkbench := user.Group("/image-workbench")
 			{
 				imageWorkbench.GET("/models", h.DedicatedImage.WorkbenchModels)
+				imageWorkbench.POST("/prepare", panelRateLimiter.Heavy(), h.DedicatedImage.WorkbenchModels)
 				imageWorkbench.POST("/estimate", panelRateLimiter.Heavy(), h.DedicatedImage.EstimateWorkbenchCost)
 				imageWorkbench.POST("/jobs", panelRateLimiter.Heavy(), h.DedicatedImage.CreateWorkbenchJob)
 				imageWorkbench.GET("/jobs", h.DedicatedImage.ListWorkbenchJobs)

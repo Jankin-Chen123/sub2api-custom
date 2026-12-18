@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../client'
-import { createJob, estimateCost, renameJob } from '../imageWorkbench'
+import { createJob, estimateCost, listModels, renameJob } from '../imageWorkbench'
 
 vi.mock('../client', () => ({
   apiClient: { post: vi.fn(), patch: vi.fn() }
@@ -12,11 +12,17 @@ describe('image workbench API', () => {
     vi.mocked(apiClient.patch).mockReset()
   })
 
+  it('loads the signed-in user catalog without a key or group', async () => {
+    const result = { models: [] }
+    vi.mocked(apiClient.post).mockResolvedValue({ data: result })
+    expect(await listModels()).toEqual(result.models)
+    expect(apiClient.post).toHaveBeenCalledWith('/user/image-workbench/prepare')
+  })
+
   it('reuses the caller-provided idempotency key', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ data: { id: 'imgjob_1' } })
 
     await createJob({
-      api_key_id: 7,
       operation: 'generation',
       model: 'gpt-image-2-2k',
       prompt: 'a dog'
@@ -32,10 +38,9 @@ describe('image workbench API', () => {
   it('posts a read-only cost estimate without a submission key', async () => {
     vi.mocked(apiClient.post).mockResolvedValue({ data: { estimated_cost: 0.08 } })
 
-    await estimateCost({ api_key_id: 7, model: 'gpt-image-2-4k' })
+    await estimateCost({ model: 'gpt-image-2-4k' })
 
     expect(apiClient.post).toHaveBeenCalledWith('/user/image-workbench/estimate', {
-      api_key_id: 7,
       model: 'gpt-image-2-4k'
     })
   })

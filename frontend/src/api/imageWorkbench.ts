@@ -15,15 +15,14 @@ export interface ImageModelOptions {
   channels: ImageChannelOptions[]
 }
 export interface ImageQuoteRequest {
-  api_key_id: number
   model: string
   channel?: ImageChannel
   size?: string
   quality?: ImageWorkbenchQuality
 }
 
-export async function listModels(apiKeyId: number): Promise<ImageModelOptions[]> {
-  const { data } = await apiClient.get<{ models: ImageModelOptions[] }>('/user/image-workbench/models', { params: { api_key_id: apiKeyId } })
+export async function listModels(): Promise<ImageModelOptions[]> {
+  const { data } = await apiClient.post<{ models: ImageModelOptions[] }>('/user/image-workbench/prepare')
   return data.models
 }
 export type ImageWorkbenchQuality = 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'

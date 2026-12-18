@@ -13,7 +13,6 @@ import {
 import { clampDimension, parseSize } from './imageWorkbenchFormatters'
 
 export interface ImageWorkbenchFormState {
-  apiKeyId: number
   channel?: ImageChannel
   model: ImageWorkbenchModel
   quality: ImageWorkbenchQuality
@@ -70,7 +69,6 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
   function currentDraft(): ImageWorkbenchDraft {
     return {
       form: {
-        apiKeyId: Number(form.apiKeyId) || 0,
         model: form.model,
         channel: form.channel,
         quality: form.quality,
@@ -105,7 +103,6 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
       const draft = await loadImageWorkbenchDraft(currentUserId)
       if (draft) {
         const savedForm = draft.form || ({} as ImageWorkbenchDraft['form'])
-        form.apiKeyId = Number(savedForm.apiKeyId) || 0
         const baseModel = String(savedForm.model ?? '').replace(/-[124]k$/i, '')
         form.model = baseModel
         form.channel = savedForm.channel === 'native' || savedForm.channel === 'upscale' ? savedForm.channel : 'web'

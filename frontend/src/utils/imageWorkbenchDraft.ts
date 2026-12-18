@@ -6,7 +6,6 @@ const DRAFT_META_PREFIX = 'sub2api:image-workbench:draft-meta'
 const DRAFT_FALLBACK_MAX_CHARS = 1_500_000
 
 export type ImageWorkbenchDraftForm = {
-  apiKeyId: number
   channel?: string
   model: string
   quality: string
