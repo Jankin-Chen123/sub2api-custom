@@ -84,7 +84,7 @@ func (a *CangyuanImageAdapter) uploadReference(ctx context.Context, data []byte,
 	request.Header.Set("Authorization", "Bearer "+a.apiKey)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
-	response, err := a.httpClient.Do(request) //nolint:gosec // Only invoked for the fixed Cangyuan direct origin.
+	response, err := a.doImageRequest(request)
 	if err != nil {
 		return "", cangyuanReferenceUploadFailure(0, true)
 	}

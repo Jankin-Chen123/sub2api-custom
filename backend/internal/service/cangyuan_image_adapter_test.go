@@ -250,7 +250,7 @@ func TestCangyuanImageAdapterAsyncSubmissionAndStickyPollPath(t *testing.T) {
 	require.NotEmpty(t, completed.Data[0].B64JSON)
 }
 
-func TestCangyuanImageAdapterDirectEditAndUnifiedPoll(t *testing.T) {
+func TestCangyuanImageAdapterConfiguredEditAndUnifiedPoll(t *testing.T) {
 	var requests []string
 	png := imageAssetDataURL("image/png", encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 32, 32))))
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -292,8 +292,8 @@ func TestCangyuanImageAdapterDirectEditAndUnifiedPoll(t *testing.T) {
 	require.EqualValues(t, 1732867200, result.Created)
 	require.Equal(t, []CangyuanImageData{{URL: "https://images.example/result.png"}}, result.Data)
 	require.Equal(t, []string{
-		"POST https://direct-api.cangyuansuanli.cn/v1/images/edits",
-		"GET https://direct-api.cangyuansuanli.cn/v1/images/tasks/task_42",
+		"POST https://ai.cangyuansuanli.cn/v1/images/edits",
+		"GET https://ai.cangyuansuanli.cn/v1/images/tasks/task_42",
 	}, requests)
 }
 
