@@ -23,8 +23,14 @@ For this turn, the private tool also supports previous images. The reference_ima
 
 func addCodexImageHistoryOptions(tool map[string]any, ids []string) {
 	tool["description"] = "Generate an independent image, inspect selected previous images, or edit them. Never use generate to modify an existing result."
-	params := tool["parameters"].(map[string]any)
-	props := params["properties"].(map[string]any)
+	params, ok := tool["parameters"].(map[string]any)
+	if !ok {
+		return
+	}
+	props, ok := params["properties"].(map[string]any)
+	if !ok {
+		return
+	}
 	props["action"] = map[string]any{"type": "string", "enum": []string{"generate", "inspect", "edit"}}
 	props["prompt"] = map[string]any{"type": "string", "description": "Self-contained question for inspect or generation/edit instructions. Do not include private image IDs or external URLs."}
 	props["reference_image_ids"] = map[string]any{

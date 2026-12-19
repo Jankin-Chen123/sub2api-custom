@@ -74,14 +74,14 @@ func NormalizeCodexPreviewHistory(body []byte) []byte {
 		rest := field.Str[len(match[0]):]
 		summary := codexImageSummary(match[2], match[1])
 		raw, _ := json.Marshal(summary + rest)
-		out.Write(body[offset:field.Index])
-		out.Write(raw)
+		_, _ = out.Write(body[offset:field.Index])
+		_, _ = out.Write(raw)
 		offset = field.Index + len(field.Raw)
 	})
 	if offset == 0 {
 		return body
 	}
-	out.Write(body[offset:])
+	_, _ = out.Write(body[offset:])
 	return out.Bytes()
 }
 

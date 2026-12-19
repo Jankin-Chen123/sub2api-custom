@@ -80,7 +80,7 @@ func codexPreviewCaption(plan *codexDedicatedImagePlan) string {
 	length := 0
 	for _, r := range label {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" ，。、·-+", r) {
-			caption.WriteRune(r)
+			_, _ = caption.WriteRune(r)
 			length++
 			if length == 60 {
 				break
