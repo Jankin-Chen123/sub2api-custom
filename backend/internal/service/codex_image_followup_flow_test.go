@@ -1,10 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -142,6 +145,54 @@ func testCodexDurableEdit(t *testing.T, options map[string]string, model, size, 
 	require.NotContains(t, string(raw), original)
 	require.ErrorIs(t, repo.worker.RunOnce(context.Background()), ErrImageGenerationWorkerIdle)
 	require.Empty(t, calls)
+}
+
+func TestCodexImageFollowupEditLarge4KOriginal(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		oversize bool
+	}{
+		{"above old 10 MiB limit", false},
+		{"above upload limit", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, key, _, store, _ := newCodexFollowup(t, codexFollowupPlan("edit", codexFirstImage))
+			b.maxReadBytes = 64 << 20
+			bounds := image.Rect(0, 0, 3840, 2160)
+			var src image.Image
+			if tc.oversize {
+				src = image.NewNRGBA(bounds)
+			} else {
+				src = image.NewGray16(bounds)
+			}
+			var buf bytes.Buffer
+			enc := png.Encoder{CompressionLevel: png.NoCompression}
+			require.NoError(t, enc.Encode(&buf, src))
+			require.Greater(t, buf.Len(), 10<<20)
+			require.Equal(t, tc.oversize, buf.Len() > 20_000_000)
+			original := base64.StdEncoding.EncodeToString(buf.Bytes())
+			saved := store.saved[CodexPreviewRef(codexFirstImage)].CodexResult
+			saved.Base64 = original
+			ids := []string{codexFirstImage}
+			plan := &codexDedicatedImagePlan{Action: "edit", ReferenceImageIDs: ids}
+			refs, msg := b.loadCodexReferences(context.Background(), key, plan, ids)
+			require.Empty(t, msg)
+			require.Len(t, refs, 1)
+			data, mime, err := decodeCangyuanImageDataURL(refs[0])
+			require.NoError(t, err)
+			require.Equal(t, "image/png", mime)
+			require.LessOrEqual(t, len(data), 20_000_000)
+			require.Equal(t, !tc.oversize, bytes.Equal(data, buf.Bytes()))
+			decoded, err := png.Decode(bytes.NewReader(data))
+			require.NoError(t, err)
+			require.Equal(t, bounds, decoded.Bounds())
+			if tc.oversize {
+				_, _, _, alpha := decoded.At(0, 0).RGBA()
+				require.Zero(t, alpha)
+			}
+			require.True(t, original == saved.Base64)
+		})
+	}
 }
 
 func TestCodexImageFollowupInspectScalesLargeImagesOnlyForVision(t *testing.T) {

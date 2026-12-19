@@ -113,7 +113,7 @@ func (r *CangyuanImageAssetResolver) Resolve(ctx context.Context, rawValue strin
 		return nil, &CangyuanAdapterError{Code: "image_reference_download_failed", Retryable: true, Err: errors.New("reference image body could not be read")}
 	}
 	if int64(len(data)) > r.maxBytes {
-		return nil, &CangyuanAdapterError{Code: "image_invalid_reference", HTTPStatus: http.StatusBadRequest, Err: errors.New("reference image exceeds 10 MB")}
+		return nil, &CangyuanAdapterError{Code: "image_invalid_reference", HTTPStatus: http.StatusBadRequest, Err: errors.New("reference image exceeds 20 MB")}
 	}
 	declaredType := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
 	return inspectCangyuanResolvedAsset(data, declaredType)
@@ -170,7 +170,7 @@ func (r *CangyuanImageAssetResolver) ResolveEditAssets(ctx context.Context, imag
 
 func inspectCangyuanResolvedAsset(data []byte, declaredType string) (*CangyuanResolvedAsset, error) {
 	if len(data) == 0 || int64(len(data)) > cangyuanMaxReferenceImageBytes {
-		return nil, &CangyuanAdapterError{Code: "image_invalid_reference", HTTPStatus: http.StatusBadRequest, Err: errors.New("reference image is empty or exceeds 10 MB")}
+		return nil, &CangyuanAdapterError{Code: "image_invalid_reference", HTTPStatus: http.StatusBadRequest, Err: errors.New("reference image is empty or exceeds 20 MB")}
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || validateCangyuanDecodedImageDimensions(config.Width, config.Height) != nil {

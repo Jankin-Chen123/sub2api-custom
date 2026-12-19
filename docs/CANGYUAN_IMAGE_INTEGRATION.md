@@ -224,9 +224,9 @@ Codex 请求中的原生 `image_generation` 工具会被服务端规划工具替
 ### 参考图与 mask
 
 - JSON 参考图别名：`image`、`images`、`imageUrls`、`image_urls`、`reference_images`、`referenceImages`、`image_refs`。
-- 去重后最多 9 张，每张不超过 10 MB。
+- 去重后最多 9 张，每张不超过 20 MB。
 - multipart edits 使用重复 `image` 字段。
-- mask 仅一个，PNG/HTTPS，带 alpha，与第一张图同格式同尺寸，不超过 10 MB。
+- mask 仅一个，PNG/HTTPS，带 alpha，与第一张图同格式同尺寸，不超过 20 MB。
 
 向沧元官方节点提交 JSON 请求时，所有内嵌参考图和蒙版均先通过 `POST /v1/images/uploads` 获取签名，再按签发的请求头用 `PUT` 上传原始字节。PUT 不携带沧元 API 密钥。全部上传成功后，按原顺序使用返回的临时 HTTPS 地址提交生图任务。已有 HTTPS 地址在适配器内直接保留，multipart 编辑仍按文件提交。临时地址可匿名读取，禁止记录到普通日志。
 

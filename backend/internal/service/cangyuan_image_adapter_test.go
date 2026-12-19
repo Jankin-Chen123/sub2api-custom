@@ -316,11 +316,11 @@ func TestCangyuanImageAdapterSendsMaskOnOfficialBaseModel(t *testing.T) {
 }
 
 func TestCangyuanImageAdapterUploadsLargeReferencesBeforeStartingJob(t *testing.T) {
-	input := image.NewNRGBA(image.Rect(0, 0, 1400, 1200))
+	input := image.NewNRGBA(image.Rect(0, 0, 2048, 1536))
 	_, err := rand.Read(input.Pix)
 	require.NoError(t, err)
 	pngBytes := encodePNG(t, input)
-	require.Greater(t, len(pngBytes), 5<<20)
+	require.Greater(t, len(pngBytes), 10<<20)
 
 	for _, uploadSucceeds := range []bool{true, false} {
 		t.Run(map[bool]string{true: "upload then submit", false: "failed upload does not submit"}[uploadSucceeds], func(t *testing.T) {

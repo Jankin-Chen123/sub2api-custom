@@ -10,6 +10,12 @@ function file(name: string, type: string, size = 1) {
 }
 
 describe('imageWorkbenchValidation', () => {
+  it('accepts a 4K reference and mask up to the provider upload limit', () => {
+    const original = file('4k.png', 'image/png', 20_000_000)
+    expect(validateReferenceFiles([original])).toBeNull()
+    expect(validateMaskFile(original)).toBeNull()
+  })
+
   it('accepts up to nine image references under the size limit', () => {
     expect(validateReferenceFiles(Array.from({ length: 9 }, (_, index) => file(`${index}.png`, 'image/png')))).toBeNull()
   })

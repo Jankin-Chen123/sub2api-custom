@@ -66,11 +66,11 @@ func validateCodexImageAction(plan *codexDedicatedImagePlan) error {
 }
 
 const (
-	codexInspectMaxEdge     = 1536
-	codexInspectMaxBytes    = 1 << 20
-	codexImageUnavailable   = "无法读取所选原图。原图保留 1 小时，请重新上传需要使用的图片。本次没有提交生图任务。"
-	codexImageTooLarge      = "所选原图超过单张 10 MiB 的编辑上限，请压缩后重新上传。本次没有提交生图任务。"
-	codexImageInspectFailed = "本次未能完成看图分析，请稍后重试。没有提交生图任务。"
+	codexInspectMaxEdge      = 1536
+	codexInspectMaxBytes     = 1 << 20
+	codexImageUnavailable    = "无法读取所选原图。原图保留 1 小时，请重新上传需要使用的图片。本次没有提交生图任务。"
+	codexImageEditCopyFailed = "未能准备编辑用的图片副本，原图未被修改。本次没有提交生图任务。"
+	codexImageInspectFailed  = "本次未能完成看图分析，请稍后重试。没有提交生图任务。"
 )
 
 // loadCodexReferences is called only after the planner selects images. A
@@ -101,9 +101,15 @@ func (b *CodexDedicatedImageBridge) loadCodexReferences(ctx context.Context, key
 		if err != nil {
 			return nil, codexImageUnavailable
 		}
-		n := base64.StdEncoding.DecodedLen(len(img.Base64)) - min(2, len(img.Base64)-len(strings.TrimRight(img.Base64, "=")))
+		encodedLen := len(img.Base64) - strings.Count(img.Base64, "\r") - strings.Count(img.Base64, "\n")
+		n := base64.StdEncoding.DecodedLen(encodedLen) - min(2, len(img.Base64)-len(strings.TrimRight(img.Base64, "=")))
 		if plan.Action == "edit" && int64(n) > cangyuanMaxReferenceImageBytes {
-			return nil, codexImageTooLarge
+			ref := codexEditReference(ctx, img.Base64, int(cangyuanMaxReferenceImageBytes))
+			if ref == "" {
+				return nil, codexImageEditCopyFailed
+			}
+			refs = append(refs, ref)
+			continue
 		}
 		w, h, err := parseCangyuanImageSize(img.ActualSize)
 		if err != nil {

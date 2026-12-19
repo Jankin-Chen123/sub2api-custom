@@ -25,7 +25,7 @@ const (
 	cangyuanMinPixels              int64 = 655360
 	cangyuanMaxEdge                      = 3840
 	cangyuanMaxReferenceImages           = 9
-	cangyuanMaxReferenceImageBytes int64 = 10 << 20
+	cangyuanMaxReferenceImageBytes int64 = 20_000_000 // Cangyuan /v1/images/uploads, per image.
 	cangyuanMaxPromptRunes               = 12000
 	cangyuanMaxDecodedPixels       int64 = 16 << 20
 )
@@ -132,7 +132,7 @@ func ValidateCangyuanImageRequest(operation CangyuanImageOperation, request Cang
 		if strings.HasPrefix(strings.ToLower(request.Mask), "data:") {
 			data, contentType, err := decodeCangyuanImageDataURL(request.Mask)
 			if err != nil || contentType != "image/png" {
-				return &CangyuanAdapterError{Code: "image_invalid_mask", HTTPStatus: http.StatusBadRequest, Err: errors.New("mask data URL must contain a valid PNG no larger than 10 MB")}
+				return &CangyuanAdapterError{Code: "image_invalid_mask", HTTPStatus: http.StatusBadRequest, Err: errors.New("mask data URL must contain a valid PNG no larger than 20 MB")}
 			}
 			decoded, format, decodeErr := image.Decode(bytes.NewReader(data))
 			if decodeErr != nil || format != "png" || !colorModelHasAlpha(decoded.ColorModel()) {
@@ -306,7 +306,7 @@ func decodeCangyuanImageDataURL(value string) ([]byte, string, error) {
 		return nil, "", errors.New("image data URL contains invalid base64")
 	}
 	if int64(len(data)) > cangyuanMaxReferenceImageBytes {
-		return nil, "", errors.New("reference image exceeds 10 MB")
+		return nil, "", errors.New("reference image exceeds 20 MB")
 	}
 	return data, contentType, nil
 }
@@ -329,7 +329,7 @@ func ValidateCangyuanResolvedEditAssets(images []CangyuanResolvedImageAsset, mas
 	var firstConfig image.Config
 	for index, asset := range images {
 		if int64(len(asset.Data)) > cangyuanMaxReferenceImageBytes {
-			return &CangyuanAdapterError{Code: "image_invalid_reference", HTTPStatus: http.StatusBadRequest, Err: errors.New("reference image exceeds 10 MB")}
+			return &CangyuanAdapterError{Code: "image_invalid_reference", HTTPStatus: http.StatusBadRequest, Err: errors.New("reference image exceeds 20 MB")}
 		}
 		config, format, err := image.DecodeConfig(bytes.NewReader(asset.Data))
 		if err != nil || validateCangyuanDecodedImageDimensions(config.Width, config.Height) != nil {
@@ -344,7 +344,7 @@ func ValidateCangyuanResolvedEditAssets(images []CangyuanResolvedImageAsset, mas
 		return nil
 	}
 	if int64(len(mask.Data)) > cangyuanMaxReferenceImageBytes || !strings.EqualFold(strings.TrimSpace(mask.ContentType), "image/png") {
-		return &CangyuanAdapterError{Code: "image_invalid_mask", HTTPStatus: http.StatusBadRequest, Err: errors.New("mask must be a PNG no larger than 10 MB")}
+		return &CangyuanAdapterError{Code: "image_invalid_mask", HTTPStatus: http.StatusBadRequest, Err: errors.New("mask must be a PNG no larger than 20 MB")}
 	}
 	maskConfig, _, configErr := image.DecodeConfig(bytes.NewReader(mask.Data))
 	if configErr != nil || validateCangyuanDecodedImageDimensions(maskConfig.Width, maskConfig.Height) != nil {

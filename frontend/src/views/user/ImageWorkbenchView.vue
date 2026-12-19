@@ -227,7 +227,7 @@ import {
 import { useImageMaskEditor } from '@/features/image-workbench/useImageMaskEditor'
 import { draftReferenceToFile, useImageWorkbenchDraft } from '@/features/image-workbench/useImageWorkbenchDraft'
 import { useImageWorkbenchPreviews } from '@/features/image-workbench/useImageWorkbenchPreviews'
-import { IMAGE_WORKBENCH_MAX_REFERENCE_FILES } from './imageWorkbenchValidation'
+import { IMAGE_WORKBENCH_MAX_FILE_BYTES, IMAGE_WORKBENCH_MAX_REFERENCE_FILES } from './imageWorkbenchValidation'
 import { useImageWorkbenchReferences } from '@/features/image-workbench/useImageWorkbenchReferences'
 
 const { t, locale } = useI18n()
@@ -245,7 +245,6 @@ const announcementTrackStyle = computed(() => ({
 
 const models = ref<ImageModelOptions[]>([])
 const loadingModels = ref(true)
-const EDITOR_REFERENCE_MAX_BYTES = 10 * 1024 * 1024
 
 const form = reactive({
   model: '' as ImageWorkbenchModel,
@@ -313,7 +312,7 @@ const {
   editorCanvasRef,
   editorMaskCanvasRef,
   editorImageRef,
-  maxReferenceBytes: EDITOR_REFERENCE_MAX_BYTES,
+  maxReferenceBytes: IMAGE_WORKBENCH_MAX_FILE_BYTES,
   fileTooLargeMessage: () => t('imageWorkbench.errors.fileTooLarge')
 })
 watch(() => editor.open, (isOpen) => {
@@ -787,7 +786,7 @@ async function submitEditFromEditor() {
   editingSubmitting.value = true
   try {
     const mask = maskCanvas.toDataURL('image/png')
-    if (dataURLByteLength(mask) > EDITOR_REFERENCE_MAX_BYTES) {
+    if (dataURLByteLength(mask) > IMAGE_WORKBENCH_MAX_FILE_BYTES) {
       appStore.showError(t('imageWorkbench.errors.fileTooLarge'))
       return
     }

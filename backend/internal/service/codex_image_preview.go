@@ -98,6 +98,13 @@ func codexThumbnail(ctx context.Context, encoded string) string {
 }
 
 func resizeCodexImage(ctx context.Context, encoded string, maxEdge, maxBytes int) string {
+	return renderCodexImageCopy(ctx, encoded, func(src image.Image, format string) string {
+		return encodeCodexPreview(ctx, src, format, maxEdge, maxBytes)
+	})
+}
+
+// Keep the decoder slot until encoding finishes, including large edit copies.
+func renderCodexImageCopy(ctx context.Context, encoded string, render func(image.Image, string) string) string {
 	select {
 	case codexPreviewDecoders <- struct{}{}:
 		defer func() { <-codexPreviewDecoders }()
@@ -112,18 +119,67 @@ func resizeCodexImage(ctx context.Context, encoded string, maxEdge, maxBytes int
 		return ""
 	}
 	src, _, err := image.Decode(reader())
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		return ""
 	}
+	return render(src, format)
+}
+
+// An edit references the saved original, never the small chat preview. Only
+// encode a disposable copy when the original cannot be uploaded as-is.
+func codexEditReference(ctx context.Context, encoded string, maxBytes int) string {
+	return renderCodexImageCopy(ctx, encoded, func(src image.Image, _ string) string {
+		var out bytes.Buffer
+		enc := png.Encoder{CompressionLevel: png.BestSpeed}
+		if enc.Encode(&out, src) != nil {
+			return ""
+		}
+		if out.Len() <= maxBytes {
+			return imageAssetDataURL("image/png", out.Bytes())
+		}
+		opaque, ok := src.(interface{ Opaque() bool })
+		if ok && opaque.Opaque() {
+			for _, quality := range []int{96, 90, 82} {
+				out.Reset()
+				if ctx.Err() != nil || jpeg.Encode(&out, src, &jpeg.Options{Quality: quality}) != nil {
+					return ""
+				}
+				if out.Len() <= maxBytes {
+					return imageAssetDataURL("image/jpeg", out.Bytes())
+				}
+			}
+		}
+		// Preserve transparency. Always resample from the original to avoid
+		// cumulative loss when an unusually large PNG needs multiple passes.
+		bounds := src.Bounds()
+		longest := max(bounds.Dx(), bounds.Dy())
+		for edge := longest * 7 / 8; edge > 0 && ctx.Err() == nil; edge = edge * 7 / 8 {
+			w, h := max(1, bounds.Dx()*edge/longest), max(1, bounds.Dy()*edge/longest)
+			dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+			draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, bounds, draw.Src, nil)
+			out.Reset()
+			if enc.Encode(&out, dst) != nil {
+				return ""
+			}
+			if out.Len() <= maxBytes {
+				return imageAssetDataURL("image/png", out.Bytes())
+			}
+		}
+		return ""
+	})
+}
+
+func encodeCodexPreview(ctx context.Context, src image.Image, format string, maxEdge, maxBytes int) string {
+	width, height := src.Bounds().Dx(), src.Bounds().Dy()
 	// Preserve alpha and lossless text when a small PNG fits the budget.
-	edge := min(maxEdge, max(cfg.Width, cfg.Height))
+	edge := min(maxEdge, max(width, height))
 	var out bytes.Buffer
 	for edge > 0 {
 		if ctx.Err() != nil {
 			return ""
 		}
-		w := max(1, cfg.Width*edge/max(cfg.Width, cfg.Height))
-		h := max(1, cfg.Height*edge/max(cfg.Width, cfg.Height))
+		w := max(1, width*edge/max(width, height))
+		h := max(1, height*edge/max(width, height))
 		thumb := image.NewRGBA(image.Rect(0, 0, w, h))
 		draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), src, src.Bounds(), draw.Src, nil)
 		if format == "png" && (edge <= 256 || !thumb.Opaque()) {

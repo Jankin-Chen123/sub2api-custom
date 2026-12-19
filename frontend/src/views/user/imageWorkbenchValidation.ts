@@ -1,5 +1,5 @@
 export const IMAGE_WORKBENCH_MAX_REFERENCE_FILES = 9
-export const IMAGE_WORKBENCH_MAX_FILE_BYTES = 10 * 1024 * 1024
+export const IMAGE_WORKBENCH_MAX_FILE_BYTES = 20_000_000
 
 export type ImageWorkbenchFileError =
   | 'too_many_reference_files'

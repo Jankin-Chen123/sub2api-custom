@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math/rand/v2"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,35 @@ func codexPreviewTestPNG(w, h int) []byte {
 		panic(err)
 	}
 	return out.Bytes()
+}
+
+func TestCodexEditReferencePreservesDetailAndTransparency(t *testing.T) {
+	const budget = 240_000
+	for _, alpha := range []uint8{255, 128} {
+		src := image.NewNRGBA(image.Rect(0, 0, 512, 256))
+		noise := rand.NewPCG(31, 29)
+		for i := 0; i < len(src.Pix); i += 4 {
+			rgb := noise.Uint64()
+			src.Pix[i], src.Pix[i+1], src.Pix[i+2], src.Pix[i+3] = byte(rgb), byte(rgb>>8), byte(rgb>>16), alpha
+		}
+		data := encodePNG(t, src)
+		require.Greater(t, len(data), budget)
+		ref := codexEditReference(context.Background(), base64.StdEncoding.EncodeToString(data), budget)
+		raw, mime, err := decodeCangyuanImageDataURL(ref)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(raw), budget)
+		copyImage, _, err := image.Decode(bytes.NewReader(raw))
+		require.NoError(t, err)
+		if alpha == 255 {
+			require.Equal(t, "image/jpeg", mime)
+			require.Equal(t, src.Bounds(), copyImage.Bounds())
+		} else {
+			require.Equal(t, "image/png", mime)
+			require.InDelta(t, 2, float64(copyImage.Bounds().Dx())/float64(copyImage.Bounds().Dy()), 0.01)
+			_, _, _, a := copyImage.At(1, 1).RGBA()
+			require.InDelta(t, 128, a>>8, 1)
+		}
+	}
 }
 
 func TestCodexPreviewDesktopDelivery(t *testing.T) {
