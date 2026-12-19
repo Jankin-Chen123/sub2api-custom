@@ -43,7 +43,7 @@ func (b *CodexDedicatedImageBridge) codexImageMessage(ctx context.Context, job *
 	link := b.saveCodexPreview(ctx, job, result)
 	src := codexThumbnail(ctx, result.Base64)
 	if src == "" && link == "" {
-		return "", errors.New("Codex image result could not be delivered")
+		return "", errors.New("codex image result could not be delivered")
 	}
 	var lines []string
 	if src != "" {
