@@ -318,15 +318,15 @@ func (b *CodexDedicatedImageBridge) runCodexImageTurn(
 	}
 	source = NormalizeCodexPreviewHistory(source)
 	ids := collectCodexImageIDs(source, prior)
-	turn.plannerBody, err = buildCodexDedicatedImagePlannerBody(source, ids...)
-	if err != nil {
-		return turn, err
-	}
 	if ws {
-		turn.plannerBody, err = prepareCodexDedicatedImagePlannerHTTPBody(turn.plannerBody)
+		source, err = prepareCodexDedicatedImagePlannerHTTPBody(source)
 		if err != nil {
 			return turn, fmt.Errorf("prepare Codex planner HTTP body: %w", err)
 		}
+	}
+	turn.plannerBody, err = buildCodexDedicatedImagePlannerBody(source, ids...)
+	if err != nil {
+		return turn, err
 	}
 	turn.result, turn.recorder, err = b.forwardCodexPlanner(ctx, c, account, turn.plannerBody, false)
 	if err != nil {
@@ -338,7 +338,9 @@ func (b *CodexDedicatedImageBridge) runCodexImageTurn(
 	if ws {
 		turn.result.OpenAIWSMode = true
 	}
-	plan, found, err := extractCodexDedicatedImagePlan(turn.recorder.Body.Bytes(), turn.plannerBody)
+	// The private planner replaces the client's image tool. Read its options
+	// from the current request, never from the filtered planner body.
+	plan, found, err := extractCodexDedicatedImagePlan(turn.recorder.Body.Bytes(), source)
 	if err != nil {
 		return turn, err
 	}

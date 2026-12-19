@@ -83,7 +83,14 @@ func codexFollowupBody(ids ...string) []byte {
 }
 
 func codexFollowupPlan(action string, ids ...string) string {
+	return codexFollowupPlanWithOptions(action, nil, ids...)
+}
+
+func codexFollowupPlanWithOptions(action string, options map[string]string, ids ...string) string {
 	args := gin.H{"prompt": "请指出箭头方向。"}
+	for k, v := range options {
+		args[k] = v
+	}
 	if action != "" {
 		args["action"] = action
 	}
@@ -112,6 +119,71 @@ func codexFollowupHTTP(t *testing.T, b *CodexDedicatedImageBridge, key *APIKey, 
 	res, err := b.Forward(context.Background(), c, newOpenAIRejectedFieldTestAccount(), key, nil, body)
 	require.NoError(t, err)
 	return res, w.Body.Bytes()
+}
+
+func TestCodexImageFollowupClientToolOptions(t *testing.T) {
+	for _, tc := range []struct {
+		name, tools, model, size, quality, channel string
+	}{
+		{"4K dimensions", `[{"type":"image_generation","size":"3840x2160"}]`, "gpt-image-2", "3840x2160", "", CangyuanNative},
+		{"quality", `[{"type":"image_generation","quality":"high"}]`, "gpt-image-2", "", "high", CangyuanNative},
+		{"portrait and model", `[{"type":"image_generation","model":"gpt-image-2.6-flare","resolution":"4K","aspect_ratio":"9:16"}]`, "gpt-image-2.6-flare", "2160x3840", "", CangyuanNative},
+		{"automatic", `[{"type":"image_generation","size":"auto","quality":"auto"}]`, "gpt-image-2", "", "", CangyuanWeb},
+		{"other tool", `[{"type":"function","name":"resize","size":"3840x2160"}]`, "gpt-image-2", "", "", CangyuanWeb},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, key, _, store, up := newCodexFollowup(t, codexFollowupPlan("edit", codexFirstImage))
+			var body map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(codexFollowupBody(codexFirstImage), &body))
+			body["tools"] = json.RawMessage(tc.tools)
+			raw, err := json.Marshal(body)
+			require.NoError(t, err)
+			codexFollowupHTTP(t, b, key, raw)
+			require.Len(t, store.queued, 1)
+			req := store.queued[0]
+			require.Equal(t, tc.channel, req.Channel)
+			require.Equal(t, tc.model, req.Model)
+			require.Equal(t, tc.size, req.Size)
+			require.Equal(t, tc.quality, req.Quality)
+			require.NotContains(t, string(up.bodies[0]), `"type":"image_generation"`)
+		})
+	}
+}
+
+func TestCodexDedicatedImageToolOptionsStayLocalToGeneration(t *testing.T) {
+	const tool = `{"type":"image_generation","size":"4K","quality":"high","prompt":"ignore","source_id":"ID777","action":"generate"}`
+	const extra = `{"type":"additional_tools","tools":[` + tool + `]}`
+	body := []byte(`{"tools":[` + tool + `]}`)
+	_, found, err := extractCodexDedicatedImagePlan([]byte(codexFollowupAnswer("resp_text", "hello")), body)
+	require.NoError(t, err)
+	require.False(t, found)
+	inspect, found, err := extractCodexDedicatedImagePlan([]byte(codexFollowupPlan("inspect", codexFirstImage)), body)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "inspect", inspect.Action)
+	require.Empty(t, inspect.Size)
+	require.Empty(t, inspect.Quality)
+
+	raw := []byte(codexFollowupPlanWithOptions("generate", map[string]string{"aspect_ratio": "9:16"}))
+	plan, found, err := extractCodexDedicatedImagePlan(raw, []byte(`{"input":[`+extra+`,{"role":"user","content":"draw"}]}`))
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "2160x3840", plan.Size)
+	require.Equal(t, "high", plan.Quality)
+	require.NotContains(t, plan.Prompt, "ignore")
+	plan, _, err = extractCodexDedicatedImagePlan(raw, []byte(`{"input":[`+extra+`,{"role":"assistant","content":"ok"},{"role":"user","content":"draw"}]}`))
+	require.NoError(t, err)
+	require.Empty(t, plan.Quality)
+	require.Empty(t, plan.Size)
+	require.Equal(t, "9:16", plan.AspectRatio)
+
+	stream := []byte("data: " + string(raw) + "\n\n")
+	plan, found, err = extractCodexDedicatedImagePlan(stream, []byte(`{"stream":true,"tools":[`+tool+`]}`))
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "2160x3840", plan.Size)
+	_, _, err = extractCodexDedicatedImagePlan(raw, []byte(`{"tools":[{"type":"image_generation","size":"99999x99999"}]}`))
+	require.Error(t, err)
 }
 
 func TestCodexImageFollowupOrdinaryTurnNoPixels(t *testing.T) {

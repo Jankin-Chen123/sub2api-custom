@@ -252,7 +252,7 @@ func TestCangyuanImageAdapterAsyncSubmissionAndStickyPollPath(t *testing.T) {
 
 func TestCangyuanImageAdapterConfiguredEditAndUnifiedPoll(t *testing.T) {
 	var requests []string
-	png := imageAssetDataURL("image/png", encodePNG(t, image.NewNRGBA(image.Rect(0, 0, 32, 32))))
+	const png = "https://assets.example/reference.png"
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		requests = append(requests, r.Method+" "+r.URL.String())
 		require.Equal(t, "Bearer test-secret", r.Header.Get("Authorization"))
@@ -320,7 +320,7 @@ func TestCangyuanImageAdapterUploadsLargeReferencesBeforeStartingJob(t *testing.
 	_, err := rand.Read(input.Pix)
 	require.NoError(t, err)
 	pngBytes := encodePNG(t, input)
-	require.Greater(t, len(pngBytes), cangyuanMaxInlineReferenceBytes)
+	require.Greater(t, len(pngBytes), 5<<20)
 
 	for _, uploadSucceeds := range []bool{true, false} {
 		t.Run(map[bool]string{true: "upload then submit", false: "failed upload does not submit"}[uploadSucceeds], func(t *testing.T) {

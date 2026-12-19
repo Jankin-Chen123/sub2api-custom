@@ -11,10 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 )
-
-const cangyuanMaxInlineReferenceBytes = 5 << 20
 
 var cangyuanSignedUploadClient = func() *http.Client {
 	client := newSSRFSafeHTTPClient(cangyuanAssetDownloadTimeout)
@@ -26,21 +23,6 @@ type cangyuanReferenceUpload struct {
 	UploadURL string            `json:"upload_url"`
 	URL       string            `json:"url"`
 	Headers   map[string]string `json:"headers"`
-}
-
-// Values have already passed the Data URI validator. Calculate the decoded
-// length without allocating another copy of each image.
-func cangyuanInlineReferenceBytes(images []string) int {
-	total := 0
-	for _, ref := range images {
-		if strings.EqualFold(ref[:min(len(ref), 5)], "data:") {
-			_, encoded, _ := strings.Cut(ref, ",")
-			payload := strings.TrimRight(encoded, "=\r\n")
-			length := len(payload) - strings.Count(payload, "\r") - strings.Count(payload, "\n")
-			total += length * 3 / 4
-		}
-	}
-	return total
 }
 
 func (a *CangyuanImageAdapter) uploadReferences(ctx context.Context, images []string) ([]string, error) {

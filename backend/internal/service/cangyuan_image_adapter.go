@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	cangyuanDefaultResponseBytes int64 = 96 << 20
-	cangyuanDirectImageHost            = "direct-api.cangyuansuanli.cn"
-	cangyuanTaskIDHeader               = "X-Cangyuan-Task-Id"
+	cangyuanDefaultResponseBytes     int64 = 96 << 20
+	cangyuanDirectImageHost                = "direct-api.cangyuansuanli.cn"
+	cangyuanTaskIDHeader                   = "X-Cangyuan-Task-Id"
+	cangyuanReferenceRejectedMessage       = "The image provider could not read the reference image or mask. Please re-upload it and try again."
 )
 
 type CangyuanImageData struct {
@@ -144,6 +145,7 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 	if request.SourceID != "" && (a == nil || !a.official) {
 		return nil, cyRequestError("image_invalid_channel", "image source requires the official Cangyuan endpoint")
 	}
+	multipartEdit := operation == CangyuanImageOperationEdit && request.Multipart
 	if a != nil && a.official {
 		if request.SourceID == "" {
 			load := a.catalog
@@ -166,7 +168,10 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 		// Upstream async tasks deliver the result URL. The public API and
 		// Codex can still encode the downloaded image locally when requested.
 		request.ResponseFormat = "url"
-		if !request.Multipart && cangyuanInlineReferenceBytes(request.Images)+cangyuanInlineReferenceBytes([]string{request.Mask}) > cangyuanMaxInlineReferenceBytes {
+		// The standard endpoint can queue a Data URI edit and reject it only
+		// during polling. Both official hosts may handle a request after dial
+		// failover, so use signed uploads for JSON references of any size.
+		if !multipartEdit && (len(request.Images) > 0 || request.Mask != "") {
 			if request.Mask != "" {
 				masks, uploadErr := a.uploadReferences(ctx, []string{request.Mask})
 				if uploadErr != nil {
@@ -182,7 +187,7 @@ func (a *CangyuanImageAdapter) submit(ctx context.Context, operation CangyuanIma
 	}
 	var body io.Reader
 	contentType := "application/json"
-	if operation == CangyuanImageOperationEdit && request.Multipart {
+	if multipartEdit {
 		encoded, formContentType, err := encodeCangyuanMultipartRequest(request)
 		if err != nil {
 			return nil, &CangyuanAdapterError{Code: "image_request_encode_failed", Err: err}
@@ -446,8 +451,24 @@ type cangyuanImageDataItem struct {
 }
 
 type cangyuanErrorObject struct {
-	Code string `json:"code"`
-	Type string `json:"type"`
+	Code    string `json:"code"`
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+func (e *cangyuanErrorObject) publicCode() string {
+	if e == nil {
+		return "image_upstream_rejected"
+	}
+	// Never forward raw upstream messages, which may contain signed URLs.
+	if strings.EqualFold(e.Code, "invalid_request") {
+		message := strings.ToLower(strings.TrimSpace(e.Message))
+		if strings.HasPrefix(message, "the reference image or mask url is invalid") ||
+			strings.HasPrefix(message, "reference image was not delivered correctly") {
+			return "image_invalid_reference"
+		}
+	}
+	return normalizeCangyuanErrorCode(e.Code, e.Type)
 }
 
 func parseCangyuanImageResponse(raw []byte) (*CangyuanImageResult, error) {
@@ -456,7 +477,7 @@ func parseCangyuanImageResponse(raw []byte) (*CangyuanImageResult, error) {
 		return nil, &CangyuanAdapterError{Code: "image_upstream_invalid_response", Err: errors.New("upstream returned invalid JSON")}
 	}
 	if response.Error != nil {
-		return nil, &CangyuanAdapterError{Code: normalizeCangyuanErrorCode(response.Error.Code, response.Error.Type), Err: errors.New("upstream returned an error")}
+		return nil, &CangyuanAdapterError{Code: response.Error.publicCode(), Err: errors.New("upstream returned an error")}
 	}
 	status := strings.ToLower(strings.TrimSpace(response.Status))
 	if status == "" {
@@ -511,13 +532,7 @@ func parseCangyuanImageResponse(raw []byte) (*CangyuanImageResult, error) {
 func normalizeCangyuanHTTPError(status int, raw []byte) error {
 	var response cangyuanImageResponse
 	_ = json.Unmarshal(raw, &response)
-	upstreamCode := ""
-	upstreamType := ""
-	if response.Error != nil {
-		upstreamCode = response.Error.Code
-		upstreamType = response.Error.Type
-	}
-	code := normalizeCangyuanErrorCode(upstreamCode, upstreamType)
+	code := response.Error.publicCode()
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		code = "image_upstream_auth_failed"
 	} else if status == http.StatusTooManyRequests {

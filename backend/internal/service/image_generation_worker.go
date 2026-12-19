@@ -308,6 +308,12 @@ func (w *ImageGenerationWorker) handleSubmitError(ctx context.Context, job *Imag
 		if adapterErr.Retryable && job.AttemptCount < w.opts.MaxSubmitAttempts {
 			return w.retry(ctx, job, ImageGenerationJobStatusQueued, adapterErr.Code, "image provider temporarily rejected the submission")
 		}
+		if adapterErr.Code == "image_reference_upload_failed" {
+			return w.fail(ctx, job, adapterErr.Code, "Reference upload failed before image submission. Please try again.")
+		}
+		if adapterErr.Code == "image_invalid_reference" {
+			return w.fail(ctx, job, adapterErr.Code, cangyuanReferenceRejectedMessage)
+		}
 		return w.fail(ctx, job, adapterErr.Code, "image provider rejected the submission")
 	}
 	return w.markSubmissionUnknown(ctx, job, "image_submission_unknown", "image submission outcome is unknown")
@@ -365,6 +371,9 @@ func (w *ImageGenerationWorker) poll(ctx context.Context, job *ImageGenerationJo
 		code := "image_upstream_rejected"
 		if adapterErr != nil && strings.TrimSpace(adapterErr.Code) != "" {
 			code = adapterErr.Code
+		}
+		if code == "image_invalid_reference" {
+			return w.fail(ctx, job, code, cangyuanReferenceRejectedMessage)
 		}
 		return w.fail(ctx, job, code, "image provider polling failed")
 	}

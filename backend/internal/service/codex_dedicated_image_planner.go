@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/tidwall/gjson"
 )
 
 func buildCodexDedicatedImagePlannerBody(body []byte, imageIDs ...string) ([]byte, error) {
@@ -289,6 +291,9 @@ func extractCodexDedicatedImagePlan(raw []byte, requestBody []byte) (*codexDedic
 			if err := json.Unmarshal(args, &plan); err != nil {
 				return nil, true, errors.New("codex image planner returned invalid arguments")
 			}
+			if plan.Action != "inspect" {
+				applyCodexImageToolOptions(&plan, requestBody)
+			}
 			if err := normalizeAndValidateCodexDedicatedImagePlan(&plan); err != nil {
 				return nil, true, err
 			}
@@ -312,6 +317,54 @@ func extractCodexDedicatedImagePlan(raw []byte, requestBody []byte) (*codexDedic
 		return selectedPlan, true, ValidateCangyuanImageRequest(CangyuanImageOperationGeneration, CangyuanImageRequest{Model: selectedPlan.Model, Prompt: selectedPlan.Prompt, Size: codexDedicatedImagePlanSize(selectedPlan), Quality: selectedPlan.Quality, N: 1, ResponseFormat: "b64_json", Async: true})
 	}
 	return nil, false, nil
+}
+
+// Only a planner call can authorize generation. The native tool declaration
+// supplies render options, never an action, prompt, account or source ID.
+func applyCodexImageToolOptions(plan *codexDedicatedImagePlan, body []byte) {
+	tool := gjson.GetBytes(body, `tools.#(type=="image_generation")`)
+	if !tool.Exists() {
+		// Additional tools may be embedded in a conversation transcript. Do
+		// not inherit a previous turn's settings after an assistant response.
+		gjson.GetBytes(body, "input").ForEach(func(_, item gjson.Result) bool {
+			if item.Get("role").String() == "assistant" || item.Get("type").String() == "function_call" {
+				tool = gjson.Result{}
+			} else if item.Get("type").String() == "additional_tools" {
+				if current := item.Get(`tools.#(type=="image_generation")`); current.Exists() {
+					tool = current
+				}
+			}
+			return true
+		})
+	}
+	if !tool.Exists() {
+		return
+	}
+	option := func(name string) string {
+		value := openAIJSONString(tool.Get(name))
+		if strings.EqualFold(value, "auto") {
+			return ""
+		}
+		return value
+	}
+	if model := option("model"); model != "" {
+		plan.Model = model
+	}
+	if quality := option("quality"); quality != "" {
+		plan.Quality = quality
+	}
+	size, ratio, resolution := option("size"), option("aspect_ratio"), option("resolution")
+	if size != "" || ratio != "" || resolution != "" {
+		// An inferred pixel size would otherwise override a requested tier
+		// or orientation. Keep a complementary ratio/tier from the prompt.
+		plan.Size = size
+		if ratio != "" {
+			plan.AspectRatio = ratio
+		}
+		if resolution != "" || size != "" {
+			plan.Resolution = resolution
+		}
+	}
 }
 
 func codexDedicatedImageArgumentsEqual(left, right []byte) bool {

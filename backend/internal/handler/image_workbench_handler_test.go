@@ -476,7 +476,11 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	h := NewDedicatedImageHandler(orchestrator, repo, nil, payloads, billing, runtime, openAI, nil, cfg)
 
 	h.catalog = func(context.Context, *service.APIKey) ([]service.CangyuanModel, error) {
-		return []service.CangyuanModel{{Model: "gpt-image-2.6-sunburst", Channels: []service.CangyuanChannel{{Channel: "native", Code: "ID123", Qualities: []string{"max"}, Resolutions: []string{"4K"}, Prices: map[string]float64{"1K": .18, "2K": .2, "4K": .22, "4K xhigh": .44}}}}}, nil
+		return []service.CangyuanModel{{Model: "gpt-image-2.6-sunburst", Channels: []service.CangyuanChannel{
+			{Channel: "web", Code: "ID111", Fixed: .01},
+			{Channel: "upscale", Code: "ID222", Fixed: .015, Resolutions: []string{"4K"}},
+			{Channel: "native", Code: "ID123", Qualities: []string{"max"}, Resolutions: []string{"4K"}, Prices: map[string]float64{"1K": .18, "2K": .2, "4K": .22, "4K xhigh": .44}},
+		}}}, nil
 	}
 	for _, uid := range []int64{userID, userID + 1} {
 		rec := httptest.NewRecorder()
@@ -577,4 +581,29 @@ func TestWorkbenchCreateHTTPHandlerPersistsDedicatedJobAndPayload(t *testing.T) 
 	require.Equal(t, "draw a small orange puppy", response["name"])
 	require.Equal(t, "max", response["quality"])
 	require.Equal(t, "queued", response["status"])
+
+	for _, tc := range []struct{ channel, size, source string }{
+		{"web", "", "ID111"},
+		{"upscale", "3840x2160", "ID222"},
+	} {
+		t.Run(tc.channel, func(t *testing.T) {
+			before := len(repo.jobs)
+			body, err := json.Marshal(gin.H{"model": "gpt-image-2.6-sunburst", "channel": tc.channel, "prompt": "draw a puppy", "size": tc.size})
+			require.NoError(t, err)
+			rec := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(rec)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/user/image-workbench/jobs", bytes.NewReader(body))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			setWorkbenchSubject(ctx, userID)
+			h.CreateWorkbenchJob(ctx)
+			require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+			require.Len(t, repo.jobs, before+1)
+			ref := repo.jobs[before].PayloadObjectRef
+			require.NotNil(t, ref)
+			payload := payloads.saved[*ref]
+			require.NotNil(t, payload)
+			require.Equal(t, tc.source, payload.Request.SourceID)
+			require.Equal(t, tc.size, payload.Request.Size)
+		})
+	}
 }

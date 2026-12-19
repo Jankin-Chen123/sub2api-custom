@@ -536,6 +536,27 @@ func TestImageGenerationWorkerAsyncPollStaysOnOriginalAccount(t *testing.T) {
 	require.Equal(t, []bool{true, false, false}, providerFactory.requireImageOnly)
 }
 
+func TestImageGenerationWorkerInvalidReferenceReleasesHoldWithoutResubmission(t *testing.T) {
+	worker, repo, _, _, billing, _, client := newImageWorkerFixture(ImageGenerationJobStatusQueued)
+	client.submitResults = []*CangyuanImageResult{{Status: "queued", UpstreamTaskID: "bound-task"}}
+	_, err := parseCangyuanImageResponse([]byte(`{"status":"failed","error":{"code":"invalid_request","message":"The reference image or mask URL is invalid. Use a publicly accessible HTTP or HTTPS URL. https://example.com/?secret=CANARY"}}`))
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "CANARY")
+	client.pollErrors = []error{err}
+	require.NoError(t, worker.RunOnce(context.Background()))
+	require.NoError(t, worker.RunOnce(context.Background()))
+	require.Equal(t, ImageGenerationJobStatusFailed, repo.job.Status)
+	require.Equal(t, "image_invalid_reference", *repo.job.ErrorCode)
+	require.Equal(t, cangyuanReferenceRejectedMessage, *repo.job.ErrorMessage)
+	require.Equal(t, 1, client.submitCalls)
+	require.Equal(t, 1, billing.releaseCalls)
+	require.Zero(t, billing.settleCalls)
+	var public *CangyuanAdapterError
+	require.ErrorAs(t, codexDedicatedImageJobError(repo.job.ErrorCode, repo.job.ErrorMessage, 502), &public)
+	require.Equal(t, 400, public.HTTPStatus)
+	require.NotContains(t, public.Error(), "CANARY")
+}
+
 func TestImageGenerationWorkerTransientPollFailureDoesNotResubmit(t *testing.T) {
 	worker, repo, _, results, billing, accounts, client := newImageWorkerFixture(ImageGenerationJobStatusQueued)
 	client.submitResults = []*CangyuanImageResult{{Status: "queued", UpstreamTaskID: "bound-task"}}

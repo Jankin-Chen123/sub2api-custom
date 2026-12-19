@@ -5,9 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -36,7 +36,27 @@ func (r *codexEditFlowRepo) GetImageGenerationJobForOwner(ctx context.Context, u
 }
 
 func TestCodexImageFollowupDurableEditUsesOriginalOnce(t *testing.T) {
-	b, key, prior, store, planner := newCodexFollowup(t, codexFollowupPlan("edit", codexFirstImage))
+	for _, tc := range []struct {
+		name                 string
+		options              map[string]string
+		model, size, quality string
+	}{
+		{"default web", nil, "gpt-image-2@ID999", "", ""},
+		{"native 4K", map[string]string{"resolution": "4K"}, "gpt-image-2@ID13321", "3840x2160", ""},
+		{"native quality", map[string]string{"quality": "high"}, "gpt-image-2@ID13321", "", "high"},
+		{"native ratio", map[string]string{"aspect_ratio": "16:9"}, "gpt-image-2@ID13321", "16:9", ""},
+		{"native size", map[string]string{"size": "2048x2048"}, "gpt-image-2@ID13321", "2048x2048", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testCodexDurableEdit(t, tc.options, tc.model, tc.size, tc.quality)
+		})
+	}
+}
+
+func testCodexDurableEdit(t *testing.T, options map[string]string, model, size, quality string) {
+	t.Helper()
+	plan := codexFollowupPlanWithOptions("edit", options, codexFirstImage)
+	b, key, prior, store, planner := newCodexFollowup(t, plan)
 	original := store.saved[CodexPreviewRef(codexFirstImage)].CodexResult.Base64
 	output := base64.StdEncoding.EncodeToString(codexPreviewTestPNG(96, 72))
 	type call struct {
@@ -47,7 +67,7 @@ func TestCodexImageFollowupDurableEditUsesOriginalOnce(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		c := call{path: req.Method + " " + req.URL.Path, auth: req.Header.Get("Authorization"), async: req.Header.Get("X-New-Api-Async")}
-		if req.Method == http.MethodPost {
+		if req.URL.Path == "/v1/images/edits" {
 			if err := json.NewDecoder(req.Body).Decode(&c.request); err != nil {
 				w.WriteHeader(400)
 				return
@@ -55,6 +75,13 @@ func TestCodexImageFollowupDurableEditUsesOriginalOnce(t *testing.T) {
 		}
 		calls <- c
 		switch c.path {
+		case "POST /v1/images/uploads":
+			_, _ = fmt.Fprintf(w, `{"upload_url":"https://%s/put","url":"https://assets.example/original.png","headers":{"Content-Type":"image/png"}}`, req.Host)
+		case "PUT /put":
+			data, err := io.ReadAll(req.Body)
+			if err != nil || base64.StdEncoding.EncodeToString(data) != original || req.Header.Get("Content-Type") != "image/png" {
+				w.WriteHeader(http.StatusBadRequest)
+			}
 		case "POST /v1/images/edits":
 			_, _ = fmt.Fprint(w, `{"task_id":"edit-111","status":"queued"}`)
 		case "GET /v1/images/tasks/edit-111":
@@ -68,6 +95,7 @@ func TestCodexImageFollowupDurableEditUsesOriginalOnce(t *testing.T) {
 	require.NoError(t, err)
 	// Exercise the official channel serialization against loopback only.
 	adapter.official, adapter.catalog = true, testImageCatalog
+	adapter.uploadClient = server.Client()
 	account := imageOnlyTestAccount()
 	account.ID = 707
 	accounts := &imageWorkerAccountSelector{account: account}
@@ -85,14 +113,27 @@ func TestCodexImageFollowupDurableEditUsesOriginalOnce(t *testing.T) {
 	require.Equal(t, int64(707), *repo.job.AccountID)
 	require.Equal(t, 1, accounts.selectCalls)
 	require.Equal(t, 1, billing.settleCalls)
-	require.Len(t, calls, 2)
+	require.Len(t, calls, 4)
+	sign, put := <-calls, <-calls
+	require.Equal(t, "POST /v1/images/uploads", sign.path)
+	require.Equal(t, "Bearer local-test-only", sign.auth)
+	require.Equal(t, "PUT /put", put.path)
+	require.Empty(t, put.auth)
 	post, poll := <-calls, <-calls
 	require.Equal(t, "POST /v1/images/edits", post.path)
 	require.Equal(t, "Bearer local-test-only", post.auth)
 	require.Equal(t, "true", post.async)
-	require.True(t, strings.HasPrefix(post.request.Model, CangyuanImageBaseModel+"@"))
-	require.Equal(t, "改为蓝色背景，保留原图中的细节。", post.request.Prompt)
-	require.Equal(t, []string{"data:image/png;base64," + original}, post.request.Images)
+	require.Equal(t, model, post.request.Model)
+	require.Equal(t, size, post.request.Size)
+	require.Equal(t, quality, post.request.Quality)
+	require.Empty(t, post.request.SourceID)
+	require.Empty(t, post.request.Channel)
+	wantPrompt := "改为蓝色背景，保留原图中的细节。"
+	if ratio := options["aspect_ratio"]; ratio != "" {
+		wantPrompt += "\nAspect ratio: " + ratio
+	}
+	require.Equal(t, wantPrompt, post.request.Prompt)
+	require.Equal(t, []string{"https://assets.example/original.png"}, post.request.Images)
 	require.Equal(t, "GET /v1/images/tasks/edit-111", poll.path)
 	require.Equal(t, output, store.saved[CodexPreviewRef(repo.job.JobID)].CodexResult.Base64)
 	require.Equal(t, original, store.saved[CodexPreviewRef(codexFirstImage)].CodexResult.Base64)
