@@ -2,6 +2,16 @@ export default {
   imageWorkbench: {
     title: '生图工作台',
     description: '集中创建和管理图片生成任务。',
+    codex: {
+      title: 'Codex 原图预览',
+      zoom: '查看实际尺寸',
+      fit: '适应窗口',
+      download: '下载原图',
+      loading: '正在读取原图…',
+      unavailable: '图片已过期或当前账号无权查看。请确认登录的是发起请求的账号。',
+      failed: '暂时无法加载图片，请稍后重试。',
+      notice: '原图仅保留 1 小时，请及时下载。'
+    },
     header: {
       brandAlt: 'Sub2API 品牌图标',
       subtitle: 'Image Studio',

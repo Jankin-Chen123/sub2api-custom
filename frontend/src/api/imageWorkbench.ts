@@ -99,6 +99,14 @@ export async function getContent(id: string): Promise<Blob> {
   return data
 }
 
+export async function getCodexPreview(id: string, signal?: AbortSignal): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(`/user/image-workbench/codex/${encodeURIComponent(id)}/content`, {
+    responseType: 'blob',
+    signal
+  })
+  return data
+}
+
 export async function renameJob(id: string, name: string): Promise<ImageWorkbenchJob> {
   const { data } = await apiClient.patch<ImageWorkbenchJob>(`/user/image-workbench/jobs/${encodeURIComponent(id)}`, { name })
   return data

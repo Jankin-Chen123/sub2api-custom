@@ -51,10 +51,11 @@ func (a *openAICompactSSEKeepaliveAccounting) load() int {
 // 原 JSON+状态码链路（Codex 按 HTTP 状态码重试）；首拍之后状态码固化为 200，
 // 后续错误由写回方降级为 response.failed 流内终止事件。
 type openAICompactSSEKeepalive struct {
-	mu      sync.Mutex
-	writer  gin.ResponseWriter
-	started bool
-	stopped bool
+	mu           sync.Mutex
+	writer       gin.ResponseWriter
+	cacheControl string
+	started      bool
+	stopped      bool
 	// accounting 是本请求所有心跳器已写出的注释字节累计（跨重试/嵌套实例
 	// 共享）。心跳不构成语义响应，handler 的"Forward 期间是否已写响应"判定
 	// （failover 放弃换号的依据）必须扣除这部分字节，见
@@ -86,7 +87,7 @@ func startOpenAISSEKeepalive(c *gin.Context, interval time.Duration) func() {
 	if c == nil || c.Writer == nil || interval <= 0 {
 		return func() {}
 	}
-	return startOpenAIResponsesSSEKeepalive(c, interval)
+	return startOpenAIResponsesSSEKeepalive(c, interval, "no-cache")
 }
 
 // StartCodexDedicatedImageSSEKeepalive keeps the legacy synthetic Codex image
@@ -98,15 +99,17 @@ func StartCodexDedicatedImageSSEKeepalive(c *gin.Context, interval time.Duration
 	if c == nil || c.Writer == nil || interval <= 0 {
 		return func() {}
 	}
-	return startOpenAIResponsesSSEKeepalive(c, interval)
+	// Image jobs often outlast the first heartbeat, which commits the headers.
+	return startOpenAIResponsesSSEKeepalive(c, interval, "private, no-store")
 }
 
-func startOpenAIResponsesSSEKeepalive(c *gin.Context, interval time.Duration) func() {
+func startOpenAIResponsesSSEKeepalive(c *gin.Context, interval time.Duration, cacheControl string) func() {
 	originalWriter := c.Writer
 	k := &openAICompactSSEKeepalive{
-		writer:     originalWriter,
-		accounting: openAICompactSSEKeepaliveAccountingFor(c),
-		stop:       make(chan struct{}),
+		writer:       originalWriter,
+		cacheControl: cacheControl,
+		accounting:   openAICompactSSEKeepaliveAccountingFor(c),
+		stop:         make(chan struct{}),
 	}
 	c.Set(openAICompactSSEKeepaliveKey, k)
 	wrappedWriter := &openAICompactKeepaliveWriter{ResponseWriter: originalWriter, k: k}
@@ -154,7 +157,7 @@ func (k *openAICompactSSEKeepalive) beat() bool {
 	if !k.started {
 		header := k.writer.Header()
 		header.Set("Content-Type", "text/event-stream")
-		header.Set("Cache-Control", "no-cache")
+		header.Set("Cache-Control", k.cacheControl)
 		header.Set("Connection", "keep-alive")
 		header.Set("X-Accel-Buffering", "no")
 		k.writer.WriteHeader(http.StatusOK)

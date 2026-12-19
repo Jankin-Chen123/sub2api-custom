@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { apiClient } from '../client'
-import { createJob, estimateCost, listModels, renameJob } from '../imageWorkbench'
+import { createJob, estimateCost, getCodexPreview, listModels, renameJob } from '../imageWorkbench'
 
 vi.mock('../client', () => ({
-  apiClient: { post: vi.fn(), patch: vi.fn() }
+  apiClient: { get: vi.fn(), post: vi.fn(), patch: vi.fn() }
 }))
 
 describe('image workbench API', () => {
@@ -43,6 +43,17 @@ describe('image workbench API', () => {
     expect(apiClient.post).toHaveBeenCalledWith('/user/image-workbench/estimate', {
       model: 'gpt-image-2-4k'
     })
+  })
+
+  it('reads an authenticated Codex result as a Blob without submitting a job', async () => {
+    const signal = new AbortController().signal
+    const blob = new Blob(['image'], { type: 'image/png' })
+    vi.mocked(apiClient.get).mockResolvedValue({ data: blob })
+    expect(await getCodexPreview('imgjob_1', signal)).toBe(blob)
+    expect(apiClient.get).toHaveBeenCalledWith('/user/image-workbench/codex/imgjob_1/content', {
+      responseType: 'blob', signal
+    })
+    expect(apiClient.post).not.toHaveBeenCalled()
   })
 
   it('renames an owned workbench job', async () => {

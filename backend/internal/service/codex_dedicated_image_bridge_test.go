@@ -375,7 +375,7 @@ func (r *codexDedicatedImageBridgeJobRepo) GetImageGenerationJobForOwner(context
 type codexDedicatedImageBridgeResultReader struct{}
 
 func (codexDedicatedImageBridgeResultReader) Open(context.Context, string) (io.ReadCloser, string, int64, error) {
-	data := []byte("fake-png-result")
+	data := codexPreviewTestPNG(64, 32)
 	return io.NopCloser(bytes.NewReader(data)), "image/png", int64(len(data)), nil
 }
 
@@ -383,9 +383,10 @@ func newCodexDedicatedImageBridgeImageFixture(upstreamResponse string) (*CodexDe
 	upstream := &httpUpstreamRecorder{responses: []*http.Response{
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, upstreamResponse),
 	}}
-	jobID := "imgjob_bridge_completed"
+	jobID := "imgjob_1234567890abcdef1234567890abcdef"
 	job := &ImageGenerationJob{
 		JobID:            jobID,
+		UserID:           int64Pointer(88),
 		Status:           ImageGenerationJobStatusCompleted,
 		ResultObjectRefs: []string{"objects/" + jobID + "/0.png"},
 		PublicModel:      CangyuanImageModel1K,
@@ -428,9 +429,10 @@ func TestCodexDedicatedImageBridgeForward_CompletesImageAndStoresReplay(t *testi
 	upstream := &httpUpstreamRecorder{responses: []*http.Response{
 		newOpenAIRejectedFieldTestResponse(http.StatusOK, upstreamResponse),
 	}}
-	jobID := "imgjob_bridge_completed"
+	jobID := "imgjob_1234567890abcdef1234567890abcdef"
 	job := &ImageGenerationJob{
 		JobID:            jobID,
+		UserID:           int64Pointer(88),
 		Status:           ImageGenerationJobStatusCompleted,
 		ResultObjectRefs: []string{"objects/" + jobID + "/0.png"},
 		PublicModel:      CangyuanImageModel1K,
@@ -474,8 +476,11 @@ func TestCodexDedicatedImageBridgeForward_CompletesImageAndStoresReplay(t *testi
 	require.Equal(t, result.ResponseID, result.RequestID)
 	require.Equal(t, 0, result.ImageCount)
 	require.Equal(t, "completed", gjson.Get(recorder.Body.String(), "status").String())
-	require.Equal(t, "image_generation_call", gjson.Get(recorder.Body.String(), "output.0.type").String())
-	require.Equal(t, "ZmFrZS1wbmctcmVzdWx0", gjson.Get(recorder.Body.String(), "output.0.result").String())
+	require.Equal(t, "message", gjson.Get(recorder.Body.String(), "output.0.type").String())
+	require.Equal(t, "final_answer", gjson.Get(recorder.Body.String(), "output.0.phase").String())
+	require.Contains(t, gjson.Get(recorder.Body.String(), "output.0.content.0.text").String(), "](data:image/")
+	require.NotContains(t, recorder.Body.String(), "image_generation_call")
+	require.NotContains(t, recorder.Body.String(), "PRIVATE_CONTEXT_CANARY")
 	require.Equal(t, int64(10), gjson.Get(recorder.Body.String(), "usage.input_tokens").Int())
 	require.Equal(t, int64(5), gjson.Get(recorder.Body.String(), "usage.output_tokens").Int())
 	require.Equal(t, int64(15), gjson.Get(recorder.Body.String(), "usage.total_tokens").Int())
@@ -488,28 +493,33 @@ func TestCodexDedicatedImageBridgeForward_CompletesImageAndStoresReplay(t *testi
 	require.Contains(t, plan.Prompt, "chloroplast", "the image plan must carry the relevant knowledge point")
 	require.NotContains(t, plan.Prompt, "PRIVATE_CONTEXT_CANARY", "private unrelated context must not be copied into Cangyuan prompt")
 
-	replayedBody, err := bridge.resolveDedicatedImageReplay(context.Background(), []byte(`{"previous_response_id":"`+result.ResponseID+`","input":"continue"}`))
+	replayedBody, _, err := bridge.resolveDedicatedImageReplay(context.Background(), []byte(`{"previous_response_id":"`+result.ResponseID+`","input":"continue"}`), apiKey)
 	require.NoError(t, err)
 	require.Equal(t, "resp_planner_image", gjson.GetBytes(replayedBody, "previous_response_id").String())
 	require.Equal(t, "function_call_output", gjson.GetBytes(replayedBody, "input.0.type").String())
+	require.Contains(t, gjson.GetBytes(replayedBody, "input.0.output").String(), jobID)
+	require.NotContains(t, string(replayedBody), "PRIVATE_CONTEXT_CANARY")
+	require.NotContains(t, string(replayedBody), "a friendly dog")
+	require.NotContains(t, string(replayedBody), "base64,")
 }
 
 func TestCodexDedicatedImageBridgeUsesStagedProviderBase64WithoutObjectRead(t *testing.T) {
-	raw := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDAT\x08\xd7c\xf8\xcf\xc0\xf0\x1f\x00\x05\x00\x01\xff\x89\x99=\x1d\x00\x00\x00\x00IEND\xaeB`\x82")
+	raw := codexPreviewTestPNG(1, 1)
 	encoded := base64.StdEncoding.EncodeToString(raw)
-	payloadRef := ImageGenerationPayloadRef("imgjob_direct_codex")
+	payloadRef := ImageGenerationPayloadRef("imgjob_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	payloads := &imageOrchestratorPayloadStore{saved: map[string]*ImageGenerationPayload{
 		payloadRef: {CodexResult: &CodexImageResult{Base64: encoded, OutputFormat: "png", ActualSize: "1x1"}},
 	}}
 	bridge := &CodexDedicatedImageBridge{payloads: payloads, maxReadBytes: 1 << 20}
-	job := &ImageGenerationJob{JobID: "imgjob_direct_codex", Source: ImageGenerationJobSourceCodex, PayloadObjectRef: &payloadRef}
+	job := &ImageGenerationJob{JobID: "imgjob_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Source: ImageGenerationJobSourceCodex, PayloadObjectRef: &payloadRef}
 
-	_, response, _, err := bridge.buildCodexImageResponse(context.Background(), &OpenAIForwardResult{Model: "gpt-5.5"}, job, &codexDedicatedImagePlan{Prompt: "draw"})
+	_, response, err := bridge.buildCodexImageResponse(context.Background(), &OpenAIForwardResult{Model: "gpt-5.5"}, job, &codexDedicatedImagePlan{Prompt: "draw"})
 	require.NoError(t, err)
 	rawResponse, err := json.Marshal(response)
 	require.NoError(t, err)
-	require.Equal(t, encoded, gjson.GetBytes(rawResponse, "output.0.result").String())
-	require.Equal(t, "png", gjson.GetBytes(rawResponse, "output.0.output_format").String())
+	require.Equal(t, "message", gjson.GetBytes(rawResponse, "output.0.type").String())
+	require.Contains(t, gjson.GetBytes(rawResponse, "output.0.content.0.text").String(), "data:image/png;base64,")
+	require.NotContains(t, string(rawResponse), "image_generation_call")
 }
 
 func TestCodexDedicatedImageJobRequestsProviderBase64(t *testing.T) {
@@ -525,7 +535,7 @@ func TestCodexDedicatedImageJobRequestsProviderBase64(t *testing.T) {
 	apiKey := &APIKey{ID: 7, UserID: 8, GroupID: &groupID, Group: &Group{ID: groupID, Platform: PlatformOpenAI, AllowImageGeneration: true, RateMultiplier: 1}}
 	plan := &codexDedicatedImagePlan{Prompt: "draw", Model: CangyuanImageModel1K, Size: "1024x1024"}
 
-	job, err := bridge.createCodexImageJob(context.Background(), nil, apiKey, nil, plan, []byte(`{"input":"draw"}`))
+	job, err := bridge.createCodexImageJob(context.Background(), apiKey, nil, plan, []byte(`{"input":"draw"}`), nil)
 	require.NoError(t, err)
 	require.NotNil(t, job.PayloadObjectRef)
 	request := payloads.saved[*job.PayloadObjectRef].Request
@@ -569,14 +579,20 @@ func TestCodexDedicatedImageBridgeForwardWebSocket_CompletesImageEventsAndReplay
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.True(t, strings.HasPrefix(result.ResponseID, codexDedicatedImageResponsePrefix))
-	require.Len(t, events, 8)
+	require.Len(t, events, 9)
 	require.Equal(t, "response.created", gjson.GetBytes(events[0], "type").String())
-	require.Equal(t, "response.image_generation_call.in_progress", gjson.GetBytes(events[3], "type").String())
-	require.Equal(t, "response.image_generation_call.completed", gjson.GetBytes(events[5], "type").String())
-	require.Equal(t, "response.output_item.done", gjson.GetBytes(events[6], "type").String())
-	require.Equal(t, "completed", gjson.GetBytes(events[6], "item.status").String())
-	require.Equal(t, "response.completed", gjson.GetBytes(events[7], "type").String())
+	require.Equal(t, "response.output_text.delta", gjson.GetBytes(events[4], "type").String())
+	require.Contains(t, gjson.GetBytes(events[4], "delta").String(), "data:image/")
+	require.Equal(t, "response.output_item.done", gjson.GetBytes(events[7], "type").String())
+	require.Equal(t, "message", gjson.GetBytes(events[7], "item.type").String())
+	require.Equal(t, "completed", gjson.GetBytes(events[7], "item.status").String())
+	require.Equal(t, "response.completed", gjson.GetBytes(events[8], "type").String())
+	require.Equal(t, gjson.GetBytes(events[4], "delta").String(), gjson.GetBytes(events[8], "response.output.0.content.0.text").String())
 	require.True(t, result.wsReplayInputExists)
+	require.Len(t, result.wsReplayInput, 2)
+	require.Contains(t, gjson.GetBytes(result.wsReplayInput[1], "output").String(), codexPreviewTestID)
+	require.NotContains(t, string(result.wsReplayInput[1]), "base64,")
+	require.NotContains(t, string(result.wsReplayInput[1]), "draw a dog")
 }
 
 func TestCodexDedicatedImageBridgeForwardSSE_CompletesImageEvents(t *testing.T) {
@@ -600,7 +616,9 @@ func TestCodexDedicatedImageBridgeForwardSSE_CompletesImageEvents(t *testing.T) 
 	require.True(t, strings.HasPrefix(result.ResponseID, codexDedicatedImageResponsePrefix))
 	require.Contains(t, recorder.Body.String(), "event: response.created")
 	require.Contains(t, recorder.Body.String(), "event: response.completed")
-	require.Contains(t, recorder.Body.String(), `"sequence_number":7`)
+	require.Contains(t, recorder.Body.String(), `"sequence_number":8`)
+	require.Contains(t, recorder.Body.String(), "event: response.output_text.delta")
+	require.NotContains(t, recorder.Body.String(), "image_generation_call")
 }
 
 func TestCodexDedicatedImagePlannerPreservesPartialTextBeforeImageCall(t *testing.T) {
@@ -614,23 +632,18 @@ func TestCodexDedicatedImagePlannerPreservesPartialTextBeforeImageCall(t *testin
 	response := map[string]any{
 		"id": "resp_img_partial", "model": "gpt-5.5",
 		"output": []any{
-			codexDedicatedImageMessageItem("resp_img_partial", 0, plan.PartialText[0], true),
-			map[string]any{"id": "ig_partial", "type": "image_generation_call", "status": "completed"},
+			codexDedicatedImageMessageItem("resp_img_partial", 0, plan.PartialText[0], "commentary"),
+			codexDedicatedImageMessageItem("resp_img_partial", 1, "preview", "final_answer"),
 		},
 	}
-	outputItems, ok := response["output"].([]any)
-	require.True(t, ok)
-	imageCall, ok := outputItems[1].(map[string]any)
-	require.True(t, ok)
-	events, err := buildCodexDedicatedImageEvents(response, imageCall)
+	events, err := buildCodexDedicatedImageEventPayloads(response)
 	require.NoError(t, err)
-	require.Len(t, events, 10)
-	messageRaw, err := json.Marshal(events[3].data)
-	require.NoError(t, err)
-	imageRaw, err := json.Marshal(events[4].data)
-	require.NoError(t, err)
-	require.Equal(t, "message", gjson.GetBytes(messageRaw, "item.type").String())
-	require.Equal(t, "image_generation_call", gjson.GetBytes(imageRaw, "item.type").String())
+	require.Len(t, events, 15)
+	require.Equal(t, "commentary", gjson.GetBytes(events[7], "item.phase").String())
+	require.Equal(t, plan.PartialText[0], gjson.GetBytes(events[7], "item.content.0.text").String())
+	require.Equal(t, "final_answer", gjson.GetBytes(events[13], "item.phase").String())
+	require.Equal(t, int64(1), gjson.GetBytes(events[13], "output_index").Int())
+	require.Equal(t, "preview", gjson.GetBytes(events[13], "item.content.0.text").String())
 }
 
 func TestExtractCodexDedicatedImagePlanRejectsDistinctDuplicateToolCalls(t *testing.T) {
@@ -682,13 +695,14 @@ func TestNormalizeCodexDedicatedImagePlanRemovesProviderConflictingSize(t *testi
 func TestCodexDedicatedImageReplayReplacesSyntheticPreviousResponse(t *testing.T) {
 	bridge := &CodexDedicatedImageBridge{}
 	plan := &codexDedicatedImagePlan{Model: CangyuanImageModel2K, CallID: "call_image_1"}
-	require.NoError(t, bridge.rememberDedicatedImageReplay(context.Background(), "resp_sub2api_image", "resp_planner_1", plan, nil, 0))
+	output := bridge.buildDedicatedImageFunctionCallOutput(plan, codexPreviewTestID)
+	require.NoError(t, bridge.rememberDedicatedImageReplay(context.Background(), "resp_sub2api_image", codexDedicatedImageReplay{UpstreamResponseID: "resp_planner_1", FunctionCallOutput: output}, nil, 0))
 
-	resolved, err := bridge.resolveDedicatedImageReplay(context.Background(), []byte(`{
+	resolved, _, err := bridge.resolveDedicatedImageReplay(context.Background(), []byte(`{
 		"model":"gpt-5",
 		"previous_response_id":"resp_sub2api_image",
 		"input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}]
-	}`))
+	}`), nil)
 	require.NoError(t, err)
 
 	require.Equal(t, "resp_planner_1", gjson.GetBytes(resolved, "previous_response_id").String())
@@ -701,19 +715,21 @@ func TestCodexDedicatedImageReplayLoadsFromCrossInstanceStore(t *testing.T) {
 	store := &codexDedicatedImageReplayStoreStub{values: make(map[string][]byte)}
 	first := &CodexDedicatedImageBridge{replayStore: store}
 	plan := &codexDedicatedImagePlan{Model: CangyuanImageModel2K, CallID: "call_cross_instance"}
-	require.NoError(t, first.rememberDedicatedImageReplay(context.Background(), "resp_sub2api_cross", "resp_planner_cross", plan, nil, 0))
+	output := first.buildDedicatedImageFunctionCallOutput(plan, codexPreviewTestID)
+	require.NoError(t, first.rememberDedicatedImageReplay(context.Background(), "resp_sub2api_cross", codexDedicatedImageReplay{UpstreamResponseID: "resp_planner_cross", FunctionCallOutput: output}, nil, 0))
 	require.Equal(t, 7*24*time.Hour, store.ttl)
 
 	second := &CodexDedicatedImageBridge{replayStore: store}
-	resolved, err := second.resolveDedicatedImageReplay(context.Background(), []byte(`{
+	resolved, _, err := second.resolveDedicatedImageReplay(context.Background(), []byte(`{
 		"model":"gpt-5",
 		"previous_response_id":"resp_sub2api_cross",
 		"input":"continue"
-	}`))
+	}`), nil)
 	require.NoError(t, err)
 
 	require.Equal(t, "resp_planner_cross", gjson.GetBytes(resolved, "previous_response_id").String())
 	require.Equal(t, "function_call_output", gjson.GetBytes(resolved, "input.0.type").String())
+	require.Contains(t, gjson.GetBytes(resolved, "input.0.output").String(), codexPreviewTestID)
 }
 
 func TestCodexDedicatedImageReplayBindsSyntheticResponseToPlannerAccount(t *testing.T) {
@@ -722,7 +738,8 @@ func TestCodexDedicatedImageReplayBindsSyntheticResponseToPlannerAccount(t *test
 	bridge := &CodexDedicatedImageBridge{gateway: gateway, replays: make(map[string]codexDedicatedImageReplay)}
 	plan := &codexDedicatedImagePlan{CallID: "call_bind", Prompt: "a dog"}
 
-	require.NoError(t, bridge.rememberDedicatedImageReplay(context.Background(), "resp_img_bind", "resp_planner_bind", plan, &groupID, 42))
+	output := bridge.buildDedicatedImageFunctionCallOutput(plan, codexPreviewTestID)
+	require.NoError(t, bridge.rememberDedicatedImageReplay(context.Background(), "resp_img_bind", codexDedicatedImageReplay{UpstreamResponseID: "resp_planner_bind", FunctionCallOutput: output}, &APIKey{GroupID: &groupID}, 42))
 	accountID, err := gateway.getOpenAIWSStateStore().GetResponseAccount(context.Background(), groupID, "resp_img_bind")
 	require.NoError(t, err)
 	require.Equal(t, int64(42), accountID)
@@ -731,7 +748,7 @@ func TestCodexDedicatedImageReplayBindsSyntheticResponseToPlannerAccount(t *test
 func TestCodexDedicatedImageReplayMissLeavesBodyUnchanged(t *testing.T) {
 	bridge := &CodexDedicatedImageBridge{}
 	body := []byte(`{"previous_response_id":"resp_unknown","input":"hello"}`)
-	resolved, err := bridge.resolveDedicatedImageReplay(context.Background(), body)
+	resolved, _, err := bridge.resolveDedicatedImageReplay(context.Background(), body, nil)
 	require.NoError(t, err)
 	require.Equal(t, string(body), string(resolved))
 }
@@ -803,7 +820,7 @@ func TestCodexDedicatedImageReplayStoreFailureIsReturned(t *testing.T) {
 		getErr: errors.New("redis unavailable"),
 	}}
 	body := []byte(`{"previous_response_id":"resp_sub2api_image","input":"hello"}`)
-	_, err := bridge.resolveDedicatedImageReplay(context.Background(), body)
+	_, _, err := bridge.resolveDedicatedImageReplay(context.Background(), body, nil)
 	require.Error(t, err)
 	require.ErrorContains(t, err, "redis unavailable")
 }
@@ -814,7 +831,7 @@ func TestCodexDedicatedImageReplayCorruptRecordIsDeletedAndReturned(t *testing.T
 	}}
 	bridge := &CodexDedicatedImageBridge{replayStore: store}
 	body := []byte(`{"previous_response_id":"resp_sub2api_corrupt","input":"hello"}`)
-	_, err := bridge.resolveDedicatedImageReplay(context.Background(), body)
+	_, _, err := bridge.resolveDedicatedImageReplay(context.Background(), body, nil)
 	require.ErrorIs(t, err, ErrCodexDedicatedImageReplayCorrupt)
 	_, exists := store.values["resp_sub2api_corrupt"]
 	require.False(t, exists)
@@ -825,7 +842,7 @@ func TestBuildCodexDedicatedImageFunctionCallOutputUsesCallID(t *testing.T) {
 	raw := bridge.buildDedicatedImageFunctionCallOutput(&codexDedicatedImagePlan{
 		Model:  CangyuanImageModel4K,
 		CallID: "call_4k",
-	})
+	}, codexPreviewTestID)
 	require.Equal(t, "function_call_output", gjson.GetBytes(raw, "type").String())
 	require.Equal(t, "call_4k", gjson.GetBytes(raw, "call_id").String())
 	require.Contains(t, gjson.GetBytes(raw, "output").String(), "4K")
@@ -835,7 +852,7 @@ func TestBuildCodexDedicatedImageFunctionCallReplayPairMatchesCallID(t *testing.
 	bridge := &CodexDedicatedImageBridge{}
 	plan := &codexDedicatedImagePlan{Model: CangyuanImageModel2K, Prompt: "a dog", CallID: "call_image_2"}
 	contextItem := bridge.buildDedicatedImageFunctionCallContext(plan)
-	outputItem := bridge.buildDedicatedImageFunctionCallOutput(plan)
+	outputItem := bridge.buildDedicatedImageFunctionCallOutput(plan, codexPreviewTestID)
 	require.Equal(t, "function_call", gjson.GetBytes(contextItem, "type").String())
 	require.Equal(t, "call_image_2", gjson.GetBytes(contextItem, "call_id").String())
 	require.Equal(t, "sub2api_generate_image", gjson.GetBytes(contextItem, "name").String())
@@ -844,11 +861,10 @@ func TestBuildCodexDedicatedImageFunctionCallReplayPairMatchesCallID(t *testing.
 
 func TestBuildCodexDedicatedImageEventPayloadsIncludeSequenceNumbers(t *testing.T) {
 	events, err := buildCodexDedicatedImageEventPayloads(
-		map[string]any{"id": "resp_image", "model": "gpt-5"},
-		map[string]any{"id": "ig_1", "type": "image_generation_call"},
+		map[string]any{"id": "resp_image", "model": "gpt-5", "output": []any{codexDedicatedImageMessageItem("resp_image", 0, "preview", "final_answer")}},
 	)
 	require.NoError(t, err)
-	require.Len(t, events, 8)
+	require.Len(t, events, 9)
 	for index, event := range events {
 		require.Equal(t, index, int(gjson.GetBytes(event, "sequence_number").Int()))
 	}

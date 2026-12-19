@@ -50,12 +50,10 @@ func isCodexDedicatedImagePlannerContext(c *gin.Context) bool {
 	return ok && flag
 }
 
-// CodexDedicatedImageBridge is the two-stage Codex path:
-//
-//  1. a normal OpenAI-compatible account receives the complete Responses
-//     context and decides whether to call the private planner tool;
-//  2. the generated, self-contained plan becomes a durable image job whose
-//     execution is pinned to an image_only account.
+// CodexDedicatedImageBridge sends a text summary of prior generated images
+// to the general account. Only an explicit inspection loads selected pixels
+// into an isolated vision turn. Generation and editing use durable jobs on
+// image_only accounts.
 //
 // The bridge is deliberately separate from the existing image_generation
 // passthrough logic. It is disabled unless dedicated_image.codex_bridge_enabled
@@ -88,6 +86,10 @@ type CodexDedicatedImageBridge struct {
 type codexDedicatedImageReplay struct {
 	UpstreamResponseID string
 	FunctionCallOutput json.RawMessage
+	UserID             int64
+	APIKeyID           int64
+	ImageIDs           []string `json:",omitempty"`
+	HasInspection      bool     `json:",omitempty"`
 	ExpiresAt          time.Time
 }
 
@@ -212,7 +214,7 @@ func (b *CodexDedicatedImageBridge) ShouldHandleWebSocket(c *gin.Context, body [
 // Forward runs the planner using the already selected general account. A
 // normal planner response is replayed unchanged. When the private tool is
 // called, the planner response is suppressed and replaced with a synthetic
-// Responses image_generation_call containing the durable job result.
+// Responses assistant message with a bounded preview and a private result link.
 func (b *CodexDedicatedImageBridge) Forward(
 	ctx context.Context,
 	c *gin.Context,
@@ -232,189 +234,194 @@ func (b *CodexDedicatedImageBridge) Forward(
 		stopSSEKeepalive = StartCodexDedicatedImageSSEKeepalive(c, b.sseKeepalive)
 	}
 	defer stopSSEKeepalive()
-	plannerSourceBody, err := b.resolveDedicatedImageReplay(ctx, body)
+	turn, err := b.runCodexImageTurn(ctx, c, account, apiKey, subscription, body, false)
 	if err != nil {
-		return nil, fmt.Errorf("resolve Codex image replay: %w", err)
+		return turn.result, err
 	}
-	plannerBody, err := buildCodexDedicatedImagePlannerBody(plannerSourceBody)
-	if err != nil {
-		return nil, err
-	}
-
-	recorder := httptest.NewRecorder()
-	plannerCtx, err := cloneGinContextForCodexPlanner(c, ctx, plannerBody, recorder)
-	if err != nil {
-		return nil, err
-	}
-	plannerCtx.Set(codexDedicatedImagePlannerMarker, true)
-	plannerResult, forwardErr := b.gateway.Forward(ctx, plannerCtx, account, plannerBody)
-	if forwardErr != nil {
-		return plannerResult, forwardErr
-	}
-	if plannerResult == nil {
-		return nil, errors.New("codex planner returned no forwarding result")
-	}
-
-	plan, found, err := extractCodexDedicatedImagePlan(recorder.Body.Bytes(), plannerBody)
-	if err != nil {
-		return plannerResult, err
-	}
-	if !found {
-		if err := replayCodexPlannerResponse(c, recorder); err != nil {
-			return plannerResult, err
-		}
-		return plannerResult, nil
-	}
-	job, err := b.createCodexImageJob(ctx, c, apiKey, subscription, plan, body)
-	if err != nil {
-		return plannerResult, err
-	}
-	completed, err := b.waitForCompletion(ctx, apiKey, job)
-	if err != nil {
-		return plannerResult, err
-	}
-	responseID, response, item, err := b.buildCodexImageResponse(ctx, plannerResult, completed, plan)
-	if err != nil {
-		b.finishCodexImageDelivery(completed, false)
-		return plannerResult, err
-	}
-	// Persist the synthetic response replay before writing any bytes. A client
-	// may receive the response ID even when its connection drops immediately;
-	// the next turn must be able to resolve that ID across instances.
-	if err := b.rememberDedicatedImageReplay(ctx, responseID, plannerResult.ResponseID, plan, codexDedicatedImageGroupID(apiKey), account.ID); err != nil {
-		b.finishCodexImageDelivery(completed, false)
-		return plannerResult, err
+	if turn.response == nil {
+		return turn.result, replayCodexPlannerResponse(c, turn.recorder)
 	}
 	delivered := false
-	defer func() { b.finishCodexImageDelivery(completed, delivered) }()
-	if plannerResult.Stream {
-		if err := writeCodexDedicatedImageSSE(c, response, item); err != nil {
-			return plannerResult, err
-		}
+	defer func() { b.finishCodexImageDelivery(turn.completed, delivered) }()
+	if turn.result.Stream {
+		err = writeCodexDedicatedImageSSE(c, turn.response)
 	} else {
 		c.Header("Content-Type", "application/json")
-		c.Header("Cache-Control", "no-cache")
-		if err := writeJSONBytes(c, response); err != nil {
-			return plannerResult, err
-		}
+		c.Header("Cache-Control", "private, no-store")
+		err = writeJSONBytes(c, turn.response)
+	}
+	if err != nil {
+		return turn.result, err
 	}
 	delivered = true
-	plannerResult.ResponseID = responseID
-	plannerResult.RequestID = responseID
-	plannerResult.ImageCount = 0 // image billing is settled by the durable job.
-	plannerResult.ResponseHeaders = c.Writer.Header().Clone()
-	return plannerResult, nil
+	turn.result.ResponseHeaders = c.Writer.Header().Clone()
+	return turn.result, nil
 }
 
-// ForwardWebSocket plans a single Responses WebSocket turn through the same
-// general text account used by HTTP/SSE and returns protocol event payloads for
-// the WebSocket relay. The image-only account is used only by the durable job;
-// it never receives the conversation context.
+// ForwardWebSocket uses the same planner, references, billing and replay as
+// HTTP. Only the event transport and delivery acknowledgement differ.
 func (b *CodexDedicatedImageBridge) ForwardWebSocket(
-	ctx context.Context,
-	c *gin.Context,
-	account *Account,
-	apiKey *APIKey,
-	subscription *UserSubscription,
-	body []byte,
+	ctx context.Context, c *gin.Context, account *Account, apiKey *APIKey,
+	subscription *UserSubscription, body []byte,
 ) (*OpenAIForwardResult, []json.RawMessage, error) {
 	if b == nil || b.gateway == nil || account == nil || apiKey == nil {
 		return nil, nil, errors.New("codex dedicated image bridge is not configured")
 	}
-	plannerSourceBody, err := b.resolveDedicatedImageReplay(ctx, body)
+	turn, err := b.runCodexImageTurn(ctx, c, account, apiKey, subscription, body, true)
 	if err != nil {
-		return nil, nil, fmt.Errorf("resolve Codex image replay: %w", err)
+		return turn.result, nil, err
 	}
-	plannerBody, err := buildCodexDedicatedImagePlannerBody(plannerSourceBody)
+	if turn.response == nil {
+		raw := turn.recorder.Body.Bytes()
+		events, err := extractCodexPlannerEventPayloads(raw, turn.plannerBody)
+		if err != nil {
+			return turn.result, nil, err
+		}
+		input, err := extractCodexPlannerReplayInput(raw, turn.plannerBody)
+		if err != nil {
+			return turn.result, nil, err
+		}
+		if len(input) > 0 {
+			turn.result.wsReplayInput, turn.result.wsReplayInputExists = input, true
+		}
+		return turn.result, events, nil
+	}
+	events, err := buildCodexDedicatedImageEventPayloads(turn.response)
 	if err != nil {
-		return nil, nil, err
+		b.finishCodexImageDelivery(turn.completed, false)
+		return turn.result, nil, err
 	}
-	// A Responses WebSocket frame is not itself an HTTP Responses request:
-	// remove the frame envelope and force streaming so the planner result can
-	// be relayed back as WebSocket event payloads. Replay input, when present,
-	// remains in the body and carries the prior conversation context.
-	plannerBody, err = prepareCodexDedicatedImagePlannerHTTPBody(plannerBody)
-	if err != nil {
-		return nil, nil, fmt.Errorf("prepare Codex planner HTTP body: %w", err)
+	turn.result.ResponseHeaders = turn.recorder.Header().Clone()
+	if job := turn.completed; job != nil {
+		turn.result.codexImageDeliveryCleanup = func(delivered bool) {
+			b.finishCodexImageDelivery(job, delivered)
+		}
 	}
-	recorder := httptest.NewRecorder()
-	plannerCtx, err := cloneGinContextForCodexPlanner(c, ctx, plannerBody, recorder)
-	if err != nil {
-		return nil, nil, err
-	}
-	plannerCtx.Set(codexDedicatedImagePlannerMarker, true)
-	plannerResult, forwardErr := b.gateway.Forward(ctx, plannerCtx, account, plannerBody)
-	if forwardErr != nil {
-		return plannerResult, nil, forwardErr
-	}
-	if plannerResult == nil {
-		return nil, nil, errors.New("codex planner returned no forwarding result")
-	}
-	plannerResult.OpenAIWSMode = true
+	return turn.result, events, nil
+}
 
-	plan, found, err := extractCodexDedicatedImagePlan(recorder.Body.Bytes(), plannerBody)
+type codexImageTurn struct {
+	plannerBody []byte
+	recorder    *httptest.ResponseRecorder
+	result      *OpenAIForwardResult
+	response    map[string]any
+	completed   *ImageGenerationJob
+}
+
+func (b *CodexDedicatedImageBridge) runCodexImageTurn(
+	ctx context.Context, c *gin.Context, account *Account, key *APIKey,
+	subscription *UserSubscription, body []byte, ws bool,
+) (turn codexImageTurn, err error) {
+	source, prior, err := b.resolveDedicatedImageReplay(ctx, body, key)
 	if err != nil {
-		return plannerResult, nil, err
+		return turn, fmt.Errorf("resolve Codex image replay: %w", err)
+	}
+	source = NormalizeCodexPreviewHistory(source)
+	ids := collectCodexImageIDs(source, prior)
+	turn.plannerBody, err = buildCodexDedicatedImagePlannerBody(source, ids...)
+	if err != nil {
+		return turn, err
+	}
+	if ws {
+		turn.plannerBody, err = prepareCodexDedicatedImagePlannerHTTPBody(turn.plannerBody)
+		if err != nil {
+			return turn, fmt.Errorf("prepare Codex planner HTTP body: %w", err)
+		}
+	}
+	turn.result, turn.recorder, err = b.forwardCodexPlanner(ctx, c, account, turn.plannerBody, false)
+	if err != nil {
+		return turn, err
+	}
+	if turn.result == nil {
+		return turn, errors.New("codex planner returned no forwarding result")
+	}
+	if ws {
+		turn.result.OpenAIWSMode = true
+	}
+	plan, found, err := extractCodexDedicatedImagePlan(turn.recorder.Body.Bytes(), turn.plannerBody)
+	if err != nil {
+		return turn, err
 	}
 	if !found {
-		events, err := extractCodexPlannerEventPayloads(recorder.Body.Bytes(), plannerBody)
+		if len(ids) > 0 {
+			// A best-effort index for incremental turns must not block a valid
+			// ordinary response if the shared cache is down.
+			_ = b.rememberDedicatedImageReplay(ctx, turn.result.ResponseID, codexDedicatedImageReplay{ImageIDs: ids}, key, 0)
+		}
+		return turn, nil
+	}
+
+	replay := codexDedicatedImageReplay{UpstreamResponseID: turn.result.ResponseID, ImageIDs: ids}
+	var refs []string
+	var text, responseID string
+	switch {
+	case plan.Action == "" && len(ids) > 0:
+		text = "请确认是要生成一张新图、查看已有图片，还是修改其中一张。本次没有提交生图任务。"
+	case plan.Action == "edit" || plan.Action == "inspect":
+		refs, text = b.loadCodexReferences(ctx, key, plan, ids)
+		if ctx.Err() != nil {
+			return turn, ctx.Err()
+		}
+	}
+	if plan.Action == "inspect" && text == "" {
+		text, err = b.inspectCodexImages(ctx, c, account, turn.plannerBody, turn.result, plan.Prompt, refs)
+		if ctx.Err() != nil {
+			return turn, ctx.Err()
+		}
 		if err != nil {
-			return plannerResult, nil, err
+			text = codexImageInspectFailed
+		} else {
+			replay.HasInspection = true
 		}
-		replayInput, replayErr := extractCodexPlannerReplayInput(recorder.Body.Bytes(), plannerBody)
-		if replayErr != nil {
-			return plannerResult, nil, replayErr
+	}
+	if text != "" {
+		responseID, turn.response = buildCodexAssistantResponse(turn.result, plan, text)
+		// Keep sensitive analysis out of the shared replay index. A later
+		// delta-only turn can restore the answer from the encrypted store.
+		summary := text
+		if replay.HasInspection {
+			summary = "Image inspection completed and the answer was shown to the user. Image IDs: " + strings.Join(plan.ReferenceImageIDs, ", ")
+			replay.HasInspection = b.payloads.Save(ctx, codexInspectionRef(responseID), &ImageGenerationPayload{CodexInspectionText: text}, codexPreviewTTL) == nil
 		}
-		if len(replayInput) > 0 {
-			plannerResult.wsReplayInput = replayInput
-			plannerResult.wsReplayInputExists = true
+		replay.FunctionCallOutput = codexImageToolOutput(plan.CallID, summary)
+	} else {
+		job, createErr := b.createCodexImageJob(ctx, key, subscription, plan, body, refs)
+		if createErr != nil {
+			return turn, createErr
 		}
-		return plannerResult, events, nil
+		turn.completed, err = b.waitForCompletion(ctx, key, job)
+		if err != nil {
+			return turn, err
+		}
+		responseID, turn.response, err = b.buildCodexImageResponse(ctx, turn.result, turn.completed, plan)
+		if err != nil {
+			b.finishCodexImageDelivery(turn.completed, false)
+			return turn, err
+		}
+		replay.ImageIDs = appendCodexImageID(ids, turn.completed.JobID)
+		replay.FunctionCallOutput = b.buildDedicatedImageFunctionCallOutput(plan, turn.completed.JobID)
 	}
-	job, err := b.createCodexImageJob(ctx, c, apiKey, subscription, plan, body)
-	if err != nil {
-		return plannerResult, nil, err
+	// Persist before writing the synthetic ID, including on a disconnect.
+	if err = b.rememberDedicatedImageReplay(ctx, responseID, replay, key, account.ID); err != nil {
+		b.finishCodexImageDelivery(turn.completed, false)
+		return turn, err
 	}
-	completed, err := b.waitForCompletion(ctx, apiKey, job)
-	if err != nil {
-		return plannerResult, nil, err
+	turn.result.ResponseID, turn.result.RequestID = responseID, responseID
+	turn.result.ImageCount = 0 // only the durable worker settles generation/edit costs.
+	if ws {
+		turn.result.wsReplayInput = []json.RawMessage{b.buildDedicatedImageFunctionCallContext(plan), replay.FunctionCallOutput}
+		turn.result.wsReplayInputExists = true
 	}
-	responseID, response, item, err := b.buildCodexImageResponse(ctx, plannerResult, completed, plan)
-	if err != nil {
-		b.finishCodexImageDelivery(completed, false)
-		return plannerResult, nil, err
-	}
-	events, err := buildCodexDedicatedImageEventPayloads(response, item)
-	if err != nil {
-		b.finishCodexImageDelivery(completed, false)
-		return plannerResult, nil, err
-	}
-	if err := b.rememberDedicatedImageReplay(ctx, responseID, plannerResult.ResponseID, plan, codexDedicatedImageGroupID(apiKey), account.ID); err != nil {
-		b.finishCodexImageDelivery(completed, false)
-		return plannerResult, nil, err
-	}
-	plannerResult.ResponseID = responseID
-	plannerResult.RequestID = responseID
-	plannerResult.ImageCount = 0
-	plannerResult.wsReplayInput = []json.RawMessage{
-		b.buildDedicatedImageFunctionCallContext(plan),
-		b.buildDedicatedImageFunctionCallOutput(plan),
-	}
-	plannerResult.wsReplayInputExists = true
-	plannerResult.ResponseHeaders = recorder.Header().Clone()
-	plannerResult.codexImageDeliveryCleanup = func(delivered bool) {
-		b.finishCodexImageDelivery(completed, delivered)
-	}
-	return plannerResult, events, nil
+	return turn, nil
 }
 
 func (b *CodexDedicatedImageBridge) createCodexImageJob(
 	ctx context.Context,
-	c *gin.Context,
 	apiKey *APIKey,
 	subscription *UserSubscription,
 	plan *codexDedicatedImagePlan,
 	originalBody []byte,
+	refs []string,
 ) (*ImageGenerationJob, error) {
 	if b.orchestrator == nil || b.billing == nil || apiKey == nil || plan == nil {
 		return nil, errors.New("codex image job dependencies are unavailable")
@@ -429,7 +436,19 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 		Model: plan.Model, Prompt: plan.Prompt, Size: codexDedicatedImagePlanSize(plan), N: 1,
 		Quality: plan.Quality, ResponseFormat: "b64_json", Async: true,
 	}
-	if err := ValidateCangyuanImageRequest(CangyuanImageOperationGeneration, request); err != nil {
+	operation := CangyuanImageOperationGeneration
+	switch plan.Action {
+	case "edit":
+		operation = CangyuanImageOperationEdit
+		request.Images = refs
+	case "", "generate":
+		if len(refs) > 0 || len(plan.ReferenceImageIDs) > 0 {
+			return nil, codexDedicatedImagePlanError("unexpected generation references")
+		}
+	default:
+		return nil, codexDedicatedImagePlanError("invalid image job action")
+	}
+	if err := ValidateCangyuanImageRequest(operation, request); err != nil {
 		return nil, err
 	}
 	if plan.defaultModel {
@@ -446,7 +465,7 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 	job, _, err := b.orchestrator.Create(ctx, CreateDedicatedImageJobParams{
 		UserID: apiKey.UserID, APIKeyID: apiKey.ID, GroupID: codexDedicatedImageGroupID(apiKey),
 		SubscriptionID: subscriptionID, BillingType: billingType,
-		Source: ImageGenerationJobSourceCodex, Operation: ImageGenerationJobOperationGeneration,
+		Source: ImageGenerationJobSourceCodex, Operation: string(operation),
 		PublicModel: request.Model, Request: request,
 		IdempotencyKey: idempotencyKey,
 		BaseCost:       cost.BaseCost, RateMultiplier: cost.RateMultiplier, EstimatedCost: cost.ActualCost,
@@ -454,7 +473,6 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 	if err != nil {
 		return nil, err
 	}
-	_ = c // kept in the signature for future per-request audit metadata.
 	return job, nil
 }
 
@@ -573,35 +591,33 @@ func codexDedicatedImageJobError(code, message *string, defaultStatus int) error
 	return &CangyuanAdapterError{Code: errorCode, HTTPStatus: status, Err: errors.New(RedactImageGenerationErrorMessage(publicMessage, 1024))}
 }
 
-func (b *CodexDedicatedImageBridge) buildCodexImageResponse(ctx context.Context, plannerResult *OpenAIForwardResult, job *ImageGenerationJob, plan *codexDedicatedImagePlan) (string, map[string]any, map[string]any, error) {
+func (b *CodexDedicatedImageBridge) buildCodexImageResponse(ctx context.Context, plannerResult *OpenAIForwardResult, job *ImageGenerationJob, plan *codexDedicatedImagePlan) (string, map[string]any, error) {
 	if plannerResult == nil || job == nil || plan == nil {
-		return "", nil, nil, errors.New("codex image result is unavailable")
+		return "", nil, errors.New("codex image result is unavailable")
 	}
 	result, err := b.loadCodexImageResult(ctx, job)
 	if err != nil {
-		return "", nil, nil, err
+		return "", nil, err
 	}
+	// Codex >= 0.144 persists hosted image_generation_call data but does not
+	// publish it as a visible item. Do not send the full image through chat.
+	text, err := b.codexImageMessage(ctx, job, plan, result)
+	if err != nil {
+		return "", nil, err
+	}
+	id, response := buildCodexAssistantResponse(plannerResult, plan, text)
+	return id, response, nil
+}
+
+func buildCodexAssistantResponse(plannerResult *OpenAIForwardResult, plan *codexDedicatedImagePlan, text string) (string, map[string]any) {
 	responseID := codexDedicatedImageResponsePrefix + uuid.NewString()
-	itemID := "ig_" + uuid.NewString()
-	item := map[string]any{
-		"id": itemID, "type": "image_generation_call", "status": "completed",
-		"result": result.Base64, "revised_prompt": plan.Prompt,
-		"output_format": result.OutputFormat,
-	}
-	// Report the decoded dimensions, even if a provider returned a
-	// different size than requested.
-	if result.ActualSize != "" {
-		item["size"] = result.ActualSize
-	}
 	output := make([]any, 0, len(plan.PartialText)+1)
-	for index, text := range plan.PartialText {
-		text = strings.TrimSpace(text)
-		if text == "" {
-			continue
+	for _, partial := range plan.PartialText {
+		if line := strings.TrimSpace(partial); line != "" {
+			output = append(output, codexDedicatedImageMessageItem(responseID, len(output), line, "commentary"))
 		}
-		output = append(output, codexDedicatedImageMessageItem(responseID, index, text, true))
 	}
-	output = append(output, item)
+	output = append(output, codexDedicatedImageMessageItem(responseID, len(output), text, "final_answer"))
 	usage := plannerResult.Usage
 	// Codex CLI requires total_tokens on response.completed. The planner's
 	// internal usage model historically tracked input/output separately, so
@@ -615,7 +631,7 @@ func (b *CodexDedicatedImageBridge) buildCodexImageResponse(ctx context.Context,
 		"status": "completed", "model": plannerResult.Model, "output": output,
 		"usage": usage,
 	}
-	return responseID, response, item, nil
+	return responseID, response
 }
 
 func (b *CodexDedicatedImageBridge) loadCodexImageResult(ctx context.Context, job *ImageGenerationJob) (*CodexImageResult, error) {
@@ -623,6 +639,17 @@ func (b *CodexDedicatedImageBridge) loadCodexImageResult(ctx context.Context, jo
 		payload, err := b.payloads.Get(ctx, *job.PayloadObjectRef)
 		if err == nil && payload != nil && payload.CodexResult != nil {
 			return payload.CodexResult, nil
+		}
+		if err != nil && !errors.Is(err, ErrImageGenerationPayloadNotFound) {
+			return nil, err
+		}
+	}
+	// An idempotent retry can arrive after the original request payload
+	// has been deleted. Reuse the unexpired, owner-scoped result.
+	if b.payloads != nil && job.Source == ImageGenerationJobSourceCodex && job.UserID != nil {
+		cached, err := b.payloads.Get(ctx, CodexPreviewRef(job.JobID))
+		if err == nil && cached != nil && cached.CodexResult != nil {
+			return cached.CodexResult, nil
 		}
 		if err != nil && !errors.Is(err, ErrImageGenerationPayloadNotFound) {
 			return nil, err

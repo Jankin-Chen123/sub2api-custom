@@ -263,6 +263,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/image-workbench/codex/:id',
+    name: 'CodexImagePreview',
+    component: () => import('@/views/user/CodexImagePreviewView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Codex Image',
+      titleKey: 'imageWorkbench.codex.title'
+    }
+  },
+  {
     path: '/image-workbench',
     name: 'ImageWorkbench',
     component: () => import('@/views/user/ImageWorkbenchView.vue'),

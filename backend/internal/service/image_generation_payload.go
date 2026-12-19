@@ -24,6 +24,9 @@ type ImageGenerationPayload struct {
 	// without downloading, decoding, storing, reopening, and re-encoding the
 	// generated image.
 	CodexResult *CodexImageResult `json:"codex_result,omitempty"`
+	// Only the synthetic response ID points to this short-lived encrypted
+	// answer. Copies in the replay cache never include user-visible analysis.
+	CodexInspectionText string `json:"codex_inspection_text,omitempty"`
 }
 
 type CodexImageResult struct {

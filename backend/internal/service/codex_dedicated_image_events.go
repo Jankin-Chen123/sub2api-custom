@@ -17,129 +17,85 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func writeCodexDedicatedImageSSE(c *gin.Context, response, item map[string]any) error {
+func writeCodexDedicatedImageSSE(c *gin.Context, response map[string]any) error {
 	c.Header("Content-Type", "text/event-stream")
-	c.Header("Cache-Control", "no-cache")
+	c.Header("Cache-Control", "private, no-store")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
-	events, err := buildCodexDedicatedImageEvents(response, item)
+	events, err := buildCodexDedicatedImageEventPayloads(response)
 	if err != nil {
 		return err
 	}
-	for _, event := range events {
-		raw, err := json.Marshal(event.data)
-		if err != nil {
-			return err
-		}
-		if object, ok := event.data.(map[string]any); ok {
-			object["sequence_number"] = event.sequence
-			raw, err = json.Marshal(object)
-			if err != nil {
-				return err
-			}
-		}
-		if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event.kind, raw); err != nil {
+	for _, raw := range events {
+		if _, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", gjson.GetBytes(raw, "type").String(), raw); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-type codexDedicatedImageEvent struct {
-	kind     string
-	data     any
-	sequence int
-}
-
-func buildCodexDedicatedImageEvents(response, item map[string]any) ([]codexDedicatedImageEvent, error) {
-	if response == nil || item == nil {
-		return nil, errors.New("codex image response is incomplete")
-	}
-	created := cloneMap(response)
-	created["status"] = "in_progress"
-	created["output"] = []any{}
-	events := []codexDedicatedImageEvent{
-		{kind: "response.created", data: map[string]any{"type": "response.created", "response": created}, sequence: 0},
-		{kind: "response.in_progress", data: map[string]any{"type": "response.in_progress", "response": created}, sequence: 1},
-	}
-	outputItems, _ := response["output"].([]any)
-	sequence := 2
-	for index, rawOutput := range outputItems {
-		outputItem, ok := rawOutput.(map[string]any)
-		if !ok || strings.TrimSpace(codexStringValue(outputItem["type"])) != "message" {
-			continue
-		}
-		added := map[string]any{"type": "response.output_item.added", "output_index": index, "item": map[string]any{
-			"id": outputItem["id"], "type": "message", "role": "assistant", "status": "in_progress",
-		}}
-		done := map[string]any{"type": "response.output_item.done", "output_index": index, "item": outputItem}
-		events = append(events,
-			codexDedicatedImageEvent{kind: "response.output_item.added", data: added, sequence: sequence},
-			codexDedicatedImageEvent{kind: "response.output_item.done", data: done, sequence: sequence + 1},
-		)
-		sequence += 2
-	}
-	imageIndex := len(outputItems) - 1
-	if imageIndex < 0 {
-		imageIndex = 0
-	}
-	imageID := codexStringValue(item["id"])
-	added := map[string]any{"type": "response.output_item.added", "output_index": imageIndex, "item": map[string]any{
-		"id": item["id"], "type": "image_generation_call", "status": "in_progress",
-	}}
-	imageInProgress := map[string]any{
-		"type": "response.image_generation_call.in_progress", "output_index": imageIndex, "item_id": imageID,
-	}
-	imageGenerating := map[string]any{
-		"type": "response.image_generation_call.generating", "output_index": imageIndex, "item_id": imageID,
-	}
-	done := map[string]any{"type": "response.output_item.done", "output_index": imageIndex, "item": item}
-	imageCompleted := map[string]any{
-		"type": "response.image_generation_call.completed", "output_index": imageIndex, "item_id": imageID,
-	}
-	completed := map[string]any{"type": "response.completed", "response": response}
-	events = append(events,
-		codexDedicatedImageEvent{kind: "response.output_item.added", data: added, sequence: sequence},
-		codexDedicatedImageEvent{kind: "response.image_generation_call.in_progress", data: imageInProgress, sequence: sequence + 1},
-		codexDedicatedImageEvent{kind: "response.image_generation_call.generating", data: imageGenerating, sequence: sequence + 2},
-		codexDedicatedImageEvent{kind: "response.image_generation_call.completed", data: imageCompleted, sequence: sequence + 3},
-		codexDedicatedImageEvent{kind: "response.output_item.done", data: done, sequence: sequence + 4},
-		codexDedicatedImageEvent{kind: "response.completed", data: completed, sequence: sequence + 5},
-	)
-	return events, nil
-}
-
-func codexDedicatedImageMessageItem(responseID string, index int, text string, completed bool) map[string]any {
-	status := "in_progress"
-	if completed {
-		status = "completed"
-	}
+func codexDedicatedImageMessageItem(responseID string, index int, text, phase string) map[string]any {
 	return map[string]any{
-		"id": "msg_" + responseID + "_" + strconv.Itoa(index), "type": "message", "role": "assistant", "status": status,
+		"id": "msg_" + responseID + "_" + strconv.Itoa(index), "type": "message", "role": "assistant", "status": "completed", "phase": phase,
 		"content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}},
 	}
 }
 
-func buildCodexDedicatedImageEventPayloads(response, item map[string]any) ([]json.RawMessage, error) {
-	events, err := buildCodexDedicatedImageEvents(response, item)
-	if err != nil {
-		return nil, err
+// HTTP streaming and WebSocket clients must receive the same ordered
+// Responses message lifecycle. Each delta is a complete Markdown block, so a
+// client never has to display an incomplete data URL as ordinary text.
+func buildCodexDedicatedImageEventPayloads(response map[string]any) ([]json.RawMessage, error) {
+	output, _ := response["output"].([]any)
+	if len(output) == 0 {
+		return nil, errors.New("empty Codex image response")
 	}
-	result := make([]json.RawMessage, 0, len(events))
-	for _, event := range events {
-		data := event.data
-		if object, ok := event.data.(map[string]any); ok {
-			cloned := cloneMap(object)
-			cloned["sequence_number"] = event.sequence
-			data = cloned
+	events := make([]map[string]any, 0, 3+6*len(output))
+	emit := func(kind string, fields map[string]any) {
+		fields["type"] = "response." + kind
+		fields["sequence_number"] = len(events)
+		events = append(events, fields)
+	}
+	created := cloneMap(response)
+	created["status"] = "in_progress"
+	created["output"] = []any{}
+	emit("created", map[string]any{"response": created})
+	emit("in_progress", map[string]any{"response": created})
+	for index, raw := range output {
+		msg, _ := raw.(map[string]any)
+		parts, _ := msg["content"].([]any)
+		if msg["type"] != "message" || len(parts) != 1 {
+			return nil, errors.New("invalid Codex image message")
 		}
-		raw, err := json.Marshal(data)
+		part, _ := parts[0].(map[string]any)
+		text, ok := part["text"].(string)
+		if !ok || part["type"] != "output_text" {
+			return nil, errors.New("invalid Codex image message content")
+		}
+		started := cloneMap(msg)
+		started["status"] = "in_progress"
+		started["content"] = []any{}
+		empty := cloneMap(part)
+		empty["text"] = ""
+		emit("output_item.added", map[string]any{"output_index": index, "item": started})
+		field := func(name string, value any) map[string]any {
+			return map[string]any{"item_id": msg["id"], "output_index": index, "content_index": 0, name: value}
+		}
+		emit("content_part.added", field("part", empty))
+		emit("output_text.delta", field("delta", text))
+		emit("output_text.done", field("text", text))
+		emit("content_part.done", field("part", part))
+		emit("output_item.done", map[string]any{"output_index": index, "item": msg})
+	}
+	emit("completed", map[string]any{"response": response})
+	payloads := make([]json.RawMessage, 0, len(events))
+	for _, event := range events {
+		raw, err := json.Marshal(event)
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, raw)
+		payloads = append(payloads, raw)
 	}
-	return result, nil
+	return payloads, nil
 }
 
 func extractCodexPlannerEventPayloads(raw, requestBody []byte) ([]json.RawMessage, error) {

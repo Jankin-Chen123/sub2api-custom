@@ -1931,7 +1931,11 @@ func normalizeOpenAIResponsesWebSocketCompatibilityBody(body []byte, account *Ac
 }
 
 func normalizeOpenAIResponsesWebSocketCompatibilityBodyWithConfig(cfg *config.Config, body []byte, account *Account, responsesLite bool) ([]byte, bool, error) {
-	return normalizeOpenAIResponsesCompatibilityBodyWithOptions(body, account, openAIResponsesCompatibilityOptions{Config: cfg, ResponsesLite: responsesLite, WebSocket: true})
+	// Both the pooled bridge and passthrough relay use this for the first
+	// response.create and all subsequent turns, including resumed sessions.
+	clean := NormalizeCodexPreviewHistory(body)
+	normalized, changed, err := normalizeOpenAIResponsesCompatibilityBodyWithOptions(clean, account, openAIResponsesCompatibilityOptions{Config: cfg, ResponsesLite: responsesLite, WebSocket: true})
+	return normalized, changed || !bytes.Equal(body, clean), err
 }
 
 type openAIResponsesCompatibilityOptions struct {

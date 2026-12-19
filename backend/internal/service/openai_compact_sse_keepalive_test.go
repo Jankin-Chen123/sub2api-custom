@@ -73,6 +73,7 @@ func TestCodexDedicatedImageSSEKeepalive_DoesNotRequireCompactMarker(t *testing.
 
 	require.True(t, StopOpenAICompactSSEKeepaliveCommitted(c))
 	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "private, no-store", rec.Header().Get("Cache-Control"))
 	require.Equal(t, "text/event-stream", rec.Header().Get("Content-Type"))
 	require.Equal(t, "no", rec.Header().Get("X-Accel-Buffering"))
 	require.Contains(t, rec.Body.String(), ": keepalive\n\n")

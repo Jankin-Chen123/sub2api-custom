@@ -1,6 +1,6 @@
 # 沧元专用生图与工作台 API 契约
 
-> 状态：Images API、用户工作台与 Codex HTTP/SSE/WebSocket 两阶段桥接代码已实现但默认关闭；沧元 generation、异步轮询、1K/2K/4K、JSON 基础 edit、multipart 重复 `image`、multipart mask 和 1K `b64_json` 的真实脱敏 POC 已记录。沧元 JSON-mask 直传实测返回 502，服务端会在资产归一化后内部转为 multipart；本机 Codex CLI 0.116.0 的 HTTP/SSE 与 WebSocket 图片呈现已在本地 fake-upstream 验证，Responses Lite 和完整断线/usage 语义仍未完成。本文按当前代码行为记录。日期：2026-08-06。
+> 本文记录服务端接口和新版 Codex 的图片预览、追问与编辑行为。Codex 桥接受独立开关控制。历史验证涵盖沧元异步生图、轮询、1K/2K/4K、JSON 编辑、multipart 多图与遮罩。JSON 遮罩直传曾返回 502，服务端在素材归一化后改用 multipart。新版客户端流程已用本地模拟上游回放，未验证线上模型的意图判断。
 
 本文定义三类接口：已有 OpenAI 兼容 Images API 的扩展语义、建议新增的用户生图工作台 API、现有管理员账号 API 的字段扩展。沧元上游协议仅在服务端内部使用。
 
@@ -539,19 +539,32 @@ POST /api/v1/admin/accounts/{id}/test-image
 - 分组允许生图；客户端不必预先声明原生 `image_generation` 工具，因为真实 Codex CLI 可能在普通轮次和生图轮次都省略该声明；
 - 调度器选中的账号仍是 `general`，绝不会把对话切给 `image_only`。
 
-服务端把原始完整 `input` 交给具备 Responses 能力的 `general` 账号，并注入内部 `sub2api_generate_image` 函数。普通模型未调用该函数时，响应原样回放；调用时，服务端校验 `prompt/model/size/quality`，创建 `source=codex` 的持久任务，由 `image_only` 沧元账号执行，再合成 Responses `image_generation_call`。图片任务的计费独立于普通模型转发计费。合成响应 ID 使用专用 `resp_img_...` 前缀；后续普通文本轮次即使不再携带被动图片 namespace，也会由桥接层把该 ID 还原为原文本账号的真实 `previous_response_id`，不会把对话断在沧元任务上。
+HTTP 非流式、SSE 和 WebSocket 共用同一套处理逻辑。每轮先把本服务生成的助手预览替换为图片编号和简短说明，保留用户主动上传的图片及其他工具输出。普通文本账号收到清理后的对话和内部工具 `sub2api_generate_image`，由模型结合当前问题和上下文决定是否调用。用户无需手动填写编号。
 
-当前支持 HTTP 非流式、HTTP SSE 与 Responses WebSocket 回放；WebSocket 会话整段走 HTTP planner，普通文本仍回到 `general` 账号，图片任务才切到 `image_only`。桥接任务等待至 `sync_wait_timeout_seconds`，超时会保留可查询的持久任务并返回错误。Responses Lite 暂不进入该桥接。
+| 当前意图 | 文本模型收到的内容 | 图片任务 |
+| --- | --- | --- |
+| 普通聊天，或可根据文字直接回答 | 一次请求，历史生图只保留文字引用 | 无 |
+| 查看细节、读图或比较多张图 | 首次请求选择图片，再向同一账号发一次独立的视觉请求，只附问题和所选图片 | 无，按两轮模型实际用量计费 |
+| 修改已有图片 | 首次请求给出编辑指令和图片编号 | 按选择顺序将原图交给现有 `edit` 队列 |
+| 独立生成新图 | 首次请求给出自包含的生图参数 | 进入现有 `generation` 队列，不读取历史原图 |
 
-当前本地 Codex CLI POC 使用 `codex-cli 0.116.0`：其 `image_generation` feature 默认关闭，普通请求也可能没有原生 `image_generation` 工具声明；服务端因此不把该声明作为进入规划桥的必要条件，而是注入私有规划函数。非 `--json` 交互模式已在 HTTP/SSE 与 WebSocket 两种传输下显示 `image generation started` 和 `generated image`；`--json` 是不同的事件投影，不作为图片呈现验收依据。Responses Lite 和完整断线/usage 语义仍保持独立门槛。
+有历史图片时，工具增加 `action` 和 `reference_image_ids`。动作取值为 `generate`、`inspect` 或 `edit`。候选项按生成顺序列出最近 12 张图，查看或编辑一次最多选 4 张。普通聊天无需工具调用。指代不清时要求模型询问用户。所选编号必须出现在本轮候选中，且任务须属于当前用户和 API 密钥，来源为 Codex，已完成且仍在 1 小时保留期内。任一原图不可用时终止本次操作，提示重新上传，不自动改为付费新生图。
+
+看图副本保持比例，单张长边最多 1536 像素，文件最多 1 MiB。视觉请求设置 `store=false`，不带上一轮响应 ID、历史对话或工具。编辑使用原始文件，单张上限 10 MiB，继续沿用现有沧元账号调度、渠道定价、上传、轮询和结算逻辑。已提交的任务由持久化队列执行，桥接等待时间受 `sync_wait_timeout_seconds` 限制。
 
 ### 6.1 工具调用、断线与重连契约
 
 同一轮 planner 可能在非流式响应、SSE 事件或 WebSocket 回放中重复发送同一个工具调用的快照/参数增量。网关按工具 `call_id` 和规范化后的参数去重：完全相同的重复事件只创建一个 `source=codex` 图片任务；同一响应出现不同 `call_id` 或不同图片参数时返回 `image_plan_invalid`，不会猜测要生成哪一张，也不会把 `n>1` 转发给沧元。
 
-planner 在工具调用前已经产生的短文本会保留在合成 Responses 输出中，并排在 `image_generation_call` 之前。这些文本仅用于恢复客户端可见的输出顺序，不会被拼入发给沧元的自包含 `prompt`；沧元始终只接收通过校验的图片计划。
+生图完成后，中转站合成带 `phase=final_answer` 的助手消息，正文包含 Markdown 预览和受登录保护的原图链接。模型在工具调用前产生的简短说明保留在前面的 `commentary` 消息里。HTTP SSE 和 WebSocket 使用相同的消息事件顺序。原图和会话内容分开存放，沧元只接收通过校验的任务参数和编辑所需的参考图。
 
 客户端断线、取消等待或桥接等待超时不会撤销已创建的持久任务。任务一旦拿到上游 `task_id`，后续查询固定原沧元账号，不能因为重连或轮询暂时失败而重新提交。客户端重连应复用同一个工具 `call_id`/幂等键；桥接会复用原任务，完成后再写入 `resp_img_...` 回放记录。HTTP/SSE/WebSocket 的 planner token usage 保留在合成响应中，图片任务费用独立结算，不把图片字节或上游 task ID 填入 usage。
+
+### 6.2 续聊与原图访问
+
+只带 `previous_response_id` 的后续请求通过 `resp_img_…` 找回首次规划的上游响应和工具结果。看图请求的上游响应 ID 不进入续聊链。合成响应的回放记录保留 7 天，普通文字响应的图片编号索引保留 1 小时。索引按用户及 API 密钥校验，原图的有效期始终从任务完成时计算。看图回答通过加密存储单独保留 1 小时，后续可继续根据分析文字作答。
+
+客户端会话可保留小图，预览长边最多 768 像素，二进制文件最多 24 KiB。原图页为 `/image-workbench/codex/:id`，登录后通过 `GET /api/v1/user/image-workbench/codex/:id/content` 获取当前用户的原图。未登录返回 401，非本人或非 Codex 任务返回 404，原图过期返回 410。没有可信站点地址时省略下载链接，仍可在有效期内按编号追问和编辑。
 
 ## 7. 尺寸校验参考
 
@@ -572,6 +585,8 @@ w * h >= 655360
 - 任务状态响应：`Cache-Control: no-store`。
 - 用户内容：`Cache-Control: private, no-store`，除非对象存储私有签名策略另有安全定义。
 - 上游临时 URL 不作为公开持久字段。
+- Codex 的共享回放索引只保留关联信息和简短的工具执行状态。图片、用户提示词、看图分析正文均不写入该索引。
+- 原图与看图回答使用现有加密存储和过期清理机制。重试或继续聊天不会刷新原图的有效期。
 - 完整 prompt、图片、mask、base64、Authorization 和签名 URL query 不写普通日志。
 - 任务/对象保留期必须由产品配置明确展示；删除策略不得早于计费和争议审计所需期限。
 

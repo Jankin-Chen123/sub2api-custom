@@ -16,7 +16,7 @@ const (
 	codexDedicatedImageReplayMaxEntries = 65536
 )
 
-func (b *CodexDedicatedImageBridge) buildDedicatedImageFunctionCallOutput(plan *codexDedicatedImagePlan) json.RawMessage {
+func (b *CodexDedicatedImageBridge) buildDedicatedImageFunctionCallOutput(plan *codexDedicatedImagePlan, jobID string) json.RawMessage {
 	callID := codexDedicatedImagePlannerToolName
 	if plan != nil && strings.TrimSpace(plan.CallID) != "" {
 		callID = strings.TrimSpace(plan.CallID)
@@ -33,6 +33,15 @@ func (b *CodexDedicatedImageBridge) buildDedicatedImageFunctionCallOutput(plan *
 		}
 		output = fmt.Sprintf("Dedicated image generation completed for model %s. The generated image was returned to the user.", model)
 	}
+	// A delta-only turn has no Markdown history to normalize. Keep the same
+	// opaque reference, without persisting the prompt or pixels in Redis.
+	if codexPreviewID.MatchString(jobID) {
+		output += " Image ID: " + jobID + "."
+	}
+	return codexImageToolOutput(callID, output)
+}
+
+func codexImageToolOutput(callID, output string) json.RawMessage {
 	value := map[string]any{
 		"type":    "function_call_output",
 		"call_id": callID,
@@ -50,7 +59,15 @@ func (b *CodexDedicatedImageBridge) buildDedicatedImageFunctionCallContext(plan 
 	arguments := map[string]any{}
 	if plan != nil {
 		arguments["prompt"] = plan.Prompt
-		arguments["model"] = normalizeDedicatedImageModel(plan.Model)
+		if plan.Action != "" {
+			arguments["action"] = plan.Action
+		}
+		if len(plan.ReferenceImageIDs) != 0 {
+			arguments["reference_image_ids"] = plan.ReferenceImageIDs
+		}
+		if plan.Model != "" {
+			arguments["model"] = normalizeDedicatedImageModel(plan.Model)
+		}
 		if strings.TrimSpace(plan.VisualPrompt) != "" {
 			arguments["visual_prompt"] = plan.VisualPrompt
 		}
@@ -104,7 +121,7 @@ func (b *CodexDedicatedImageBridge) buildDedicatedImageFunctionCallContext(plan 
 	return raw
 }
 
-func (b *CodexDedicatedImageBridge) rememberDedicatedImageReplay(ctx context.Context, responseID, upstreamResponseID string, plan *codexDedicatedImagePlan, groupID *int64, accountID int64) error {
+func (b *CodexDedicatedImageBridge) rememberDedicatedImageReplay(ctx context.Context, responseID string, replay codexDedicatedImageReplay, key *APIKey, accountID int64) error {
 	if b == nil {
 		return nil
 	}
@@ -112,17 +129,26 @@ func (b *CodexDedicatedImageBridge) rememberDedicatedImageReplay(ctx context.Con
 	if responseID == "" {
 		return nil
 	}
-	replay := codexDedicatedImageReplay{
-		UpstreamResponseID: strings.TrimSpace(upstreamResponseID),
-		FunctionCallOutput: b.buildDedicatedImageFunctionCallOutput(plan),
-		ExpiresAt:          time.Now().Add(codexDedicatedImageReplayTTL),
+	ttl := codexDedicatedImageReplayTTL
+	if len(replay.FunctionCallOutput) == 0 {
+		// Ordinary responses keep their own upstream IDs. Only carry image
+		// references across delta-only turns, with no extra scheduler binding.
+		if len(replay.ImageIDs) == 0 || strings.HasPrefix(responseID, codexDedicatedImageResponsePrefix) {
+			return nil
+		}
+		ttl = codexPreviewTTL
 	}
+	if key != nil {
+		replay.UserID, replay.APIKeyID = key.UserID, key.ID
+	}
+	replay.ExpiresAt = time.Now().Add(ttl)
+	replay.UpstreamResponseID = strings.TrimSpace(replay.UpstreamResponseID)
 	if b.replayStore != nil {
 		raw, err := json.Marshal(replay)
 		if err != nil {
 			return err
 		}
-		if err := b.replayStore.SetCodexDedicatedImageReplay(ctx, responseID, raw, codexDedicatedImageReplayTTL); err != nil {
+		if err := b.replayStore.SetCodexDedicatedImageReplay(ctx, responseID, raw, ttl); err != nil && len(replay.FunctionCallOutput) != 0 {
 			return fmt.Errorf("persist Codex image replay: %w", err)
 		}
 	}
@@ -142,7 +168,8 @@ func (b *CodexDedicatedImageBridge) rememberDedicatedImageReplay(ctx context.Con
 	// the next HTTP turn. Bind it to the original planner account so that a
 	// follow-up text request cannot land on a different general account before
 	// resolveDedicatedImageReplay restores the real upstream response ID.
-	if b.gateway != nil && groupID != nil && *groupID > 0 && accountID > 0 {
+	groupID := codexDedicatedImageGroupID(key)
+	if len(replay.FunctionCallOutput) > 0 && b.gateway != nil && groupID != nil && *groupID > 0 && accountID > 0 {
 		store := b.gateway.getOpenAIWSStateStore()
 		if store != nil {
 			bindingTTL := b.gateway.openAIWSResponseStickyTTL()
@@ -213,46 +240,64 @@ func (b *CodexDedicatedImageBridge) dedicatedImageReplay(ctx context.Context, re
 	return replay, true, nil
 }
 
-func (b *CodexDedicatedImageBridge) resolveDedicatedImageReplay(ctx context.Context, body []byte) ([]byte, error) {
+func (b *CodexDedicatedImageBridge) resolveDedicatedImageReplay(ctx context.Context, body []byte, key *APIKey) ([]byte, []string, error) {
 	previousResponseID := strings.TrimSpace(gjson.GetBytes(body, "previous_response_id").String())
 	if previousResponseID == "" {
-		return body, nil
+		return body, nil, nil
 	}
 	replay, ok, err := b.dedicatedImageReplay(ctx, previousResponseID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !ok {
-		return body, nil
+		return body, nil, nil
+	}
+	if replay.UserID != 0 || replay.APIKeyID != 0 {
+		if key == nil || replay.UserID != key.UserID || replay.APIKeyID != key.ID {
+			if len(replay.FunctionCallOutput) != 0 {
+				return nil, nil, ErrCodexDedicatedImageReplayNotFound
+			}
+			return body, nil, nil
+		}
+	}
+	if len(replay.FunctionCallOutput) == 0 {
+		return body, replay.ImageIDs, nil
 	}
 	var root map[string]any
 	if err := json.Unmarshal(body, &root); err != nil || root == nil {
-		return body, nil
+		return body, nil, nil
 	}
 	delete(root, "previous_response_id")
 	if replay.UpstreamResponseID != "" {
 		root["previous_response_id"] = replay.UpstreamResponseID
 	}
-	var input []any
-	if current, ok := root["input"]; ok {
-		switch value := current.(type) {
-		case []any:
-			input = append(input, value...)
-		case nil:
-		default:
-			input = append(input, value)
+	var output map[string]any
+	if err := json.Unmarshal(replay.FunctionCallOutput, &output); err != nil || output == nil {
+		return nil, nil, ErrCodexDedicatedImageReplayCorrupt
+	}
+	if replay.HasInspection && b.payloads != nil && key != nil && replay.UserID == key.UserID && replay.APIKeyID == key.ID {
+		// An expired answer must not break the text-only continuation.
+		if payload, err := b.payloads.Get(ctx, codexInspectionRef(previousResponseID)); err == nil && payload != nil && payload.CodexInspectionText != "" {
+			output["output"] = payload.CodexInspectionText
 		}
 	}
-	var functionCallOutput any
-	if len(replay.FunctionCallOutput) > 0 && json.Unmarshal(replay.FunctionCallOutput, &functionCallOutput) == nil {
-		input = append([]any{functionCallOutput}, input...)
+	input := []any{output}
+	switch value := root["input"].(type) {
+	case []any:
+		input = append(input, value...)
+	case string:
+		input = append(input, map[string]any{"type": "message", "role": "user", "content": value})
+	case nil:
+	default:
+		input = append(input, value)
 	}
 	root["input"] = input
 	resolved, err := json.Marshal(root)
-	if err != nil {
-		return body, nil
-	}
-	return resolved, nil
+	return resolved, replay.ImageIDs, err
+}
+
+func codexInspectionRef(responseID string) string {
+	return "codex-inspection/" + responseID
 }
 
 func hasCodexDedicatedImageReplayReference(body []byte) bool {

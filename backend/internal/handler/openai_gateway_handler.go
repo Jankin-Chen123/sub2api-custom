@@ -535,6 +535,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		return
 	}
 	service.MarkOpenAIRequestBodyJSONValidated(c)
+	// Also clean /responses/compact and later turns where the image bridge
+	// isn't selected. Client-provided images must reach the model unchanged.
+	body = service.NormalizeCodexPreviewHistory(body)
 
 	// 单次只读扫描顶层校验与路由字段，避免对大请求体重复调用 gjson.GetBytes。
 	ingressFields := parseOpenAIResponsesIngressFields(body)

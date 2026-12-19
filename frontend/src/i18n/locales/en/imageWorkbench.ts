@@ -2,6 +2,16 @@ export default {
   imageWorkbench: {
     title: 'Image Workbench',
     description: 'Create and manage image generation tasks in one place.',
+    codex: {
+      title: 'Codex image preview',
+      zoom: 'View actual size',
+      fit: 'Fit to window',
+      download: 'Download original',
+      loading: 'Loading image…',
+      unavailable: 'This image has expired or is unavailable to this account. Sign in with the account that requested it.',
+      failed: 'Could not load the image. Please try again.',
+      notice: 'Download your original within one hour of generation.'
+    },
     header: {
       brandAlt: 'Sub2API brand icon',
       subtitle: 'Image Studio',
