@@ -6500,6 +6500,7 @@
             v-model:image-generation-max-queued-jobs="form.image_generation_max_queued_jobs"
           />
 
+          <ImageRouteSyncCard :active="activeTab === 'imageGeneration'" @synced="imagePricingCard?.refresh()" />
           <ImagePricingCard ref="imagePricingCard" :active="activeTab === 'imageGeneration'" :busy="saving" />
 
           <ImageGenerationSettings
@@ -9062,6 +9063,7 @@ import ProxySelector from "@/components/common/ProxySelector.vue";
 import ImageUpload from "@/components/common/ImageUpload.vue";
 import BackupSettings from "@/views/admin/BackupView.vue";
 import ImageGenerationSettings from "@/views/admin/ImageGenerationSettings.vue";
+import ImageRouteSyncCard from "@/components/admin/settings/ImageRouteSyncCard.vue";
 import ImagePricingCard from "@/components/admin/settings/ImagePricingCard.vue";
 import DedicatedImageSettingsCards from "@/components/admin/settings/DedicatedImageSettingsCards.vue";
 import ContactPageSettingsCard from "@/components/admin/settings/ContactPageSettingsCard.vue";
@@ -11388,6 +11390,10 @@ const siteBillingModeHint = computed(() =>
 async function saveSettings() {
   if (saving.value || imagePricingCard.value?.saving) return;
   const pricing = imagePricingCard.value?.dirty ? imagePricingCard.value : null;
+  if (pricing?.unavailableEdits?.length) {
+    appStore.showError(t("admin.settings.imagePricing.unavailableEdits"));
+    return;
+  }
   if (pricing?.invalidRow) {
     appStore.showError(t("admin.settings.imagePricing.below", { model: pricing.invalidRow.model }));
     return;

@@ -72,8 +72,7 @@ func normalizeDedicatedImageAliasRequest(parsed *service.OpenAIImagesRequest) (b
 	if parsed.N != 1 {
 		return true, dedicatedImageRequestError("image_invalid_count", "dedicated Cangyuan image models require n=1")
 	}
-	if strings.TrimSpace(parsed.Background) != "" || strings.TrimSpace(parsed.OutputFormat) != "" ||
-		strings.TrimSpace(parsed.Moderation) != "" || strings.TrimSpace(parsed.InputFidelity) != "" ||
+	if strings.TrimSpace(parsed.Moderation) != "" || strings.TrimSpace(parsed.InputFidelity) != "" ||
 		strings.TrimSpace(parsed.Style) != "" || parsed.OutputCompression != nil || parsed.PartialImages != nil {
 		return true, dedicatedImageRequestError("image_option_not_supported", "the request contains image options that the dedicated Cangyuan provider cannot preserve")
 	}
@@ -248,7 +247,7 @@ func dedicatedCangyuanRequest(parsed *service.OpenAIImagesRequest) (service.Cang
 	}
 	request := service.CangyuanImageRequest{
 		Model: parsed.Model, Prompt: parsed.Prompt, Size: size, N: parsed.N,
-		Quality: parsed.Quality, ResponseFormat: parsed.ResponseFormat, Async: true,
+		Quality: parsed.Quality, OutputFormat: parsed.OutputFormat, Background: parsed.Background, ResponseFormat: parsed.ResponseFormat, Async: true,
 		Multipart: parsed.Multipart,
 		Images:    append([]string(nil), parsed.InputImageURLs...), Mask: parsed.MaskImageURL,
 	}

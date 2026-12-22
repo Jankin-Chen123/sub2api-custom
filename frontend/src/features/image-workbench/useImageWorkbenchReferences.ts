@@ -1,5 +1,5 @@
 import type { ComputedRef, Ref } from 'vue'
-import { validateReferenceFiles } from '@/views/user/imageWorkbenchValidation'
+import { IMAGE_WORKBENCH_MAX_REFERENCE_FILES, validateReferenceFiles } from '@/views/user/imageWorkbenchValidation'
 import { readFileAsDataURL } from './imageWorkbenchFormatters'
 
 export interface ImageWorkbenchReferenceFormState {
@@ -13,6 +13,7 @@ export interface UseImageWorkbenchReferencesOptions {
   referenceUrlInput: Ref<string>
   referenceUrlList: ComputedRef<string[]>
   referenceCount: ComputedRef<number>
+  maxReferences?: ComputedRef<number>
   onError: (message: string) => void
   onChanged: () => void
   onClearFileInput: () => void
@@ -41,19 +42,21 @@ export function useImageWorkbenchReferences(options: UseImageWorkbenchReferences
     translateError,
   } = options
 
+  const limit = () => options.maxReferences?.value ?? IMAGE_WORKBENCH_MAX_REFERENCE_FILES
+
   async function processReferenceFiles(files: File[]) {
     if (!files.length) return
-    if (referenceCount.value + files.length > 9) {
+    if (referenceCount.value + files.length > limit()) {
       onError(translateError('imageWorkbench.errors.tooManyReferences'))
       return
     }
-    const validationError = validateReferenceFiles(files)
+    const validationError = validateReferenceFiles(files, limit())
     if (validationError) {
       onError(translateError(REFERENCE_VALIDATION_ERROR_KEYS[validationError]))
       return
     }
     const dataURLs = await Promise.all(files.map(readFileAsDataURL))
-    if (referenceCount.value + files.length > 9) {
+    if (referenceCount.value + files.length > limit()) {
       onError(translateError('imageWorkbench.errors.tooManyReferences'))
       return
     }
@@ -82,7 +85,7 @@ export function useImageWorkbenchReferences(options: UseImageWorkbenchReferences
       onError(translateError('imageWorkbench.errors.invalidReferenceUrl'))
       return
     }
-    if (referenceCount.value >= 9) {
+    if (referenceCount.value >= limit()) {
       onError(translateError('imageWorkbench.errors.tooManyReferences'))
       return
     }

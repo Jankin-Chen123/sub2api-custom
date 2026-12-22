@@ -80,6 +80,62 @@ describe('ImagePricingCard', () => {
     expect((wrapper.get(web).element as HTMLInputElement).value).toBe('0.045')
   })
 
+  it('shows the range of actual supplier costs, automatic prices and margins', async () => {
+    const variants = [{ cost: 0.01, automatic: 0.03 }, { cost: 0.02, automatic: 0.06 }]
+    mocks.get.mockResolvedValueOnce({ settings: { default_mode: 'system', group_modes: {}, prices: {} },
+      rows: [{ ...rows[0], ...variants[1], variants }] })
+    const wrapper = mount(ImagePricingCard, { props: { active: true } })
+    await flushPromises()
+    expect(wrapper.get(web).attributes('placeholder')).toBe('$0.03 – $0.06')
+    expect(wrapper.text()).toContain('$0.01 – $0.02')
+    expect(wrapper.text()).toContain('$0.02 – $0.04')
+    await wrapper.get(web).setValue('0.05')
+    expect(wrapper.text()).toContain('$0.03 – $0.04')
+    await wrapper.get(web).setValue('0.015')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('updates cost after a route check without discarding a manual price draft', async () => {
+    const wrapper = mount(ImagePricingCard, { props: { active: true } })
+    await flushPromises()
+    await wrapper.get(web).setValue('0.04')
+    mocks.get.mockResolvedValueOnce({ rows: [{ ...rows[0], cost: 0.05 }] })
+    wrapper.vm.refresh()
+    await flushPromises()
+    expect((wrapper.get(web).element as HTMLInputElement).value).toBe('0.04')
+    expect(wrapper.get(web).attributes('min')).toBe('0.05')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('imagePricing.unsaved')
+    wrapper.unmount()
+  })
+
+  it('only discards edits for withdrawn channels with explicit confirmation', async () => {
+    const wrapper = mount(ImagePricingCard, { props: { active: true } })
+    await flushPromises()
+    await wrapper.get(web).setValue('0.04')
+    await wrapper.get(group).setValue('group')
+    mocks.get.mockResolvedValueOnce({ rows: rows.slice(1) })
+    wrapper.vm.refresh()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('gpt-image-2/web')
+    expect(wrapper.get(save).attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-testid="discard-unavailable"]').trigger('click')
+    await wrapper.get(save).trigger('click')
+    await flushPromises()
+    expect(mocks.update).toHaveBeenCalledWith({ default_mode: 'system', group_modes: { 8: 'group' }, prices: {} })
+    wrapper.unmount()
+  })
+
+  it('explains why there is no model selection after all channels are withdrawn', async () => {
+    mocks.get.mockResolvedValueOnce({ settings: { default_mode: 'system', group_modes: {}, prices: {} }, rows: [] })
+    const wrapper = mount(ImagePricingCard, { props: { active: true } })
+    await flushPromises()
+    expect(wrapper.find(model).exists()).toBe(false)
+    expect(wrapper.text()).toContain('imagePricing.empty')
+    wrapper.unmount()
+  })
+
   it('keeps existing group exceptions when the group list is unavailable', async () => {
     mocks.groups.mockRejectedValueOnce(new Error('offline'))
     mocks.get.mockResolvedValueOnce({ settings: { default_mode: 'system', group_modes: { 42: 'group' }, prices: {} }, rows })

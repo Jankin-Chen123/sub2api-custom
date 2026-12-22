@@ -92,7 +92,9 @@ func TestCangyuanPricingNodeFallback(t *testing.T) {
 		}
 		return cyResponse(200, `{"success":true,"data":[{"model_name":"gpt-image-2","listings":[{"code":"ID123","name":"网页","billing_signature":"image:fixed","group_ratio":1,"price":{"billing_unit":"per_image","currency":"USD","input_price":1},"spec":{"capability":"image","modes":["t2i"]}}]}]}`), nil
 	})}
-	models, err := fetchCangyuanPrices(client)
+	raw, err := fetchCangyuanPriceFeed(client)
+	require.NoError(t, err)
+	models, err := parseCangyuanCatalog(raw)
 	require.NoError(t, err)
 	require.Len(t, models, 1)
 	require.Equal(t, []string{"ai.cangyuansuanli.cn", "direct-api.cangyuansuanli.cn"}, hosts)

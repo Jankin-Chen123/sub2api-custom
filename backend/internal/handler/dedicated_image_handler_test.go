@@ -170,6 +170,17 @@ func TestNormalizeDedicatedImageAliasRequestUsesIndependentDimensions(t *testing
 	}
 }
 
+func TestNormalizeDedicatedImageAliasRequestPreservesNativeStaticFormat(t *testing.T) {
+	parsed := &service.OpenAIImagesRequest{Model: "gpt-image-1", Prompt: "draw", N: 1, OutputFormat: "webp", Background: "transparent"}
+	matched, err := normalizeDedicatedImageAliasRequest(parsed)
+	require.NoError(t, err)
+	require.True(t, matched)
+	req, err := dedicatedCangyuanRequest(parsed)
+	require.NoError(t, err)
+	require.Equal(t, "webp", req.OutputFormat)
+	require.Equal(t, "transparent", req.Background)
+}
+
 func TestNormalizeDedicatedImageAliasRequestPreservesIncompatibleRequests(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -179,7 +190,7 @@ func TestNormalizeDedicatedImageAliasRequestPreservesIncompatibleRequests(t *tes
 		{name: "streaming", mutate: func(parsed *service.OpenAIImagesRequest) { parsed.Stream = true }},
 		{name: "invalid size", mutate: func(parsed *service.OpenAIImagesRequest) { parsed.Size = "not-a-size" }},
 		{name: "oversized", mutate: func(parsed *service.OpenAIImagesRequest) { parsed.Size = "3840x3840" }},
-		{name: "unsupported output option", mutate: func(parsed *service.OpenAIImagesRequest) { parsed.OutputFormat = "webp" }},
+		{name: "unsupported output option", mutate: func(parsed *service.OpenAIImagesRequest) { parsed.OutputFormat = "svg" }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -587,6 +587,23 @@ func TestImageGenerationWorkerTransientPollFailureDoesNotResubmit(t *testing.T) 
 	require.Equal(t, 1, billing.settleCalls)
 }
 
+type withdrawnImageSelector struct{ *imageWorkerAccountSelector }
+
+func (withdrawnImageSelector) Select(context.Context, *ImageGenerationJob) (*ImageGenerationAccountLease, error) {
+	return nil, errCyWithdrawn
+}
+
+func TestImageGenerationWorkerWithdrawnChannelReleasesHold(t *testing.T) {
+	worker, repo, _, _, billing, accounts, client := newImageWorkerFixture(ImageGenerationJobStatusQueued)
+	worker.accounts = withdrawnImageSelector{accounts}
+	require.NoError(t, worker.RunOnce(context.Background()))
+	require.Equal(t, ImageGenerationJobStatusFailed, repo.job.Status)
+	require.Equal(t, "image_invalid_channel", *repo.job.ErrorCode)
+	require.Equal(t, 1, billing.releaseCalls)
+	require.Zero(t, client.submitCalls)
+	require.Zero(t, billing.settleCalls)
+}
+
 func TestImageGenerationWorkerModelMismatchFailsTerminally(t *testing.T) {
 	worker, repo, _, _, billing, _, client := newImageWorkerFixture(ImageGenerationJobStatusQueued)
 	accountSelector, ok := worker.accounts.(*imageWorkerAccountSelector)

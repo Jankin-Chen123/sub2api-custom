@@ -1,3 +1,4 @@
+import { IMAGE_WORKBENCH_MAX_REFERENCE_FILES } from '@/views/user/imageWorkbenchValidation'
 import { nextTick, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import type { ImageWorkbenchModel, ImageWorkbenchQuality } from '@/api'
@@ -13,6 +14,8 @@ import {
 import { clampDimension, parseSize } from './imageWorkbenchFormatters'
 
 export interface ImageWorkbenchFormState {
+  outputFormat?: string
+  transparent?: boolean
   channel?: ImageChannel
   model: ImageWorkbenchModel
   quality: ImageWorkbenchQuality
@@ -71,6 +74,8 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
       form: {
         model: form.model,
         channel: form.channel,
+        outputFormat: form.outputFormat,
+        transparent: form.transparent,
         quality: form.quality,
         size: form.size,
         aspectRatio: form.aspectRatio,
@@ -106,6 +111,8 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
         const baseModel = String(savedForm.model ?? '').replace(/-[124]k$/i, '')
         form.model = baseModel
         form.channel = savedForm.channel === 'native' || savedForm.channel === 'upscale' ? savedForm.channel : 'web'
+        form.outputFormat = String(savedForm.outputFormat || '')
+        form.transparent = savedForm.transparent === true
         form.quality = isImageWorkbenchQuality(savedForm.quality) ? savedForm.quality : 'medium'
         form.aspectRatio = savedForm.aspectRatio || ''
         await nextTick()
@@ -123,7 +130,7 @@ export function useImageWorkbenchDraft(options: UseImageWorkbenchDraftOptions) {
         form.referenceUrls = String(savedForm.referenceUrls || '')
         referenceUrlInput.value = String(draft.referenceUrlInput || '')
 
-        const references = (draft.references || []).slice(0, 9).filter(reference => Boolean(reference.dataURL))
+        const references = (draft.references || []).slice(0, IMAGE_WORKBENCH_MAX_REFERENCE_FILES).filter(reference => Boolean(reference.dataURL))
         referenceDataURLs.value = references.map(reference => reference.dataURL)
         referenceFiles.value = references
           .map(draftReferenceToFile)

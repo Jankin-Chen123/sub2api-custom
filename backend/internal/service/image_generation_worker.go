@@ -209,7 +209,15 @@ func (w *ImageGenerationWorker) submit(ctx context.Context, job *ImageGeneration
 			return w.retry(ctx, job, ImageGenerationJobStatusQueued, "image_queue_full", "another image generation task is still running")
 		}
 	}
-	lease, err := w.accounts.Select(ctx, job)
+	var lease *ImageGenerationAccountLease
+	if selector, ok := w.accounts.(*DedicatedImageAccountSelector); ok {
+		lease, err = selector.selectForSource(ctx, job, payload.Request)
+	} else {
+		lease, err = w.accounts.Select(ctx, job)
+	}
+	if errors.Is(err, errCyWithdrawn) {
+		return w.fail(ctx, job, "image_invalid_channel", "the requested image channel is no longer enabled")
+	}
 	if err != nil {
 		recordImageGenerationProviderUnavailable()
 		return w.retry(ctx, job, ImageGenerationJobStatusQueued, "image_provider_unavailable", "no dedicated image provider is currently available")

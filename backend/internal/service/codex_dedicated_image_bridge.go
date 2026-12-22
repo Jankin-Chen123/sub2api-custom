@@ -436,7 +436,7 @@ func (b *CodexDedicatedImageBridge) createCodexImageJob(
 	}
 	request := CangyuanImageRequest{
 		Model: plan.Model, Prompt: plan.Prompt, Size: codexDedicatedImagePlanSize(plan), N: 1,
-		Quality: plan.Quality, ResponseFormat: "b64_json", Async: true,
+		Quality: plan.Quality, OutputFormat: plan.OutputFormat, Background: plan.Background, ResponseFormat: "b64_json", Async: true,
 	}
 	operation := CangyuanImageOperationGeneration
 	switch plan.Action {

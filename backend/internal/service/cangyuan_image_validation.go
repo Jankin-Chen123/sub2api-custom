@@ -64,6 +64,8 @@ type CangyuanImageRequest struct {
 	AspectRatio      string   `json:"aspect_ratio,omitempty"`
 	N                int      `json:"n,omitempty"`
 	Quality          string   `json:"quality,omitempty"`
+	OutputFormat     string   `json:"output_format,omitempty"`
+	Background       string   `json:"background,omitempty"`
 	ResponseFormat   string   `json:"response_format,omitempty"`
 	Async            bool     `json:"async,omitempty"`
 	ImageSize        string   `json:"image_size,omitempty"`
@@ -179,6 +181,19 @@ func NormalizeCangyuanImageRequest(request CangyuanImageRequest) (CangyuanImageR
 	request.Quality = strings.ToLower(strings.TrimSpace(request.Quality))
 	if request.Quality == "auto" {
 		request.Quality = ""
+	}
+	request.OutputFormat = strings.ToLower(strings.TrimSpace(request.OutputFormat))
+	request.Background = strings.ToLower(strings.TrimSpace(request.Background))
+	if request.Background == "auto" {
+		request.Background = ""
+	}
+	switch request.OutputFormat {
+	case "", "png", "jpeg", "webp":
+	default:
+		return request, cyRequestError("image_option_not_supported", "unsupported image output format")
+	}
+	if request.Background != "" && (request.Background != "transparent" || request.OutputFormat == "jpeg") {
+		return request, cyRequestError("image_option_not_supported", "transparent background requires PNG or WebP")
 	}
 	request.Async = true
 	return request, nil

@@ -44,7 +44,8 @@
 
       <div class="space-y-3">
         <p v-if="draft.default_mode === 'group'" class="rounded-lg bg-amber-50 p-3 text-xs leading-5 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200">{{ label('groupActive') }}</p>
-        <div class="flex flex-wrap items-end justify-between gap-3">
+        <p v-if="!modelNames.length" class="text-sm text-amber-700 dark:text-amber-300">{{ label('empty') }}</p>
+        <div v-else class="flex flex-wrap items-end justify-between gap-3">
           <label class="block w-full min-w-0 sm:max-w-xs">
             <span class="mb-1 block text-sm font-medium">{{ label('model') }}</span>
             <select v-model="model" class="input w-full" data-testid="price-model">
@@ -53,8 +54,8 @@
           </label>
           <button type="button" data-testid="reset-price-model" class="btn btn-secondary btn-sm" :disabled="!hasOverrides" @click="resetModel">{{ label('reset') }}</button>
         </div>
-        <p class="text-xs leading-5 text-gray-500 dark:text-gray-400">{{ label('catalog') }} {{ label('auto') }}</p>
-        <div class="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-600">
+        <p v-if="modelNames.length" class="text-xs leading-5 text-gray-500 dark:text-gray-400">{{ label('catalog') }} {{ label('auto') }}</p>
+        <div v-if="visibleRows.length" class="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-600">
           <div class="hidden grid-cols-[2fr_1fr_1.3fr_1fr] gap-4 bg-gray-50 px-4 py-2.5 text-xs font-medium text-gray-500 dark:bg-dark-800 sm:grid">
             <span>{{ label('channel') }}</span><span>{{ label('cost') }}</span><span>{{ label('sale') }}</span><span>{{ label('profit') }}</span>
           </div>
@@ -64,26 +65,31 @@
               <span v-if="row.tier" class="block text-xs text-gray-500 dark:text-gray-400">{{ label(row.premium ? 'premium' : 'regular') }}</span>
             </div>
             <div class="tabular-nums text-gray-600 dark:text-gray-300">
-              <span class="block text-xs text-gray-500 sm:hidden">{{ label('cost') }}</span>{{ money(row.cost) }}
+              <span class="block text-xs text-gray-500 sm:hidden">{{ label('cost') }}</span>{{ range(row, item => item.cost) }}
             </div>
             <label class="min-w-0">
               <span class="block text-xs text-gray-500 sm:sr-only">{{ label('sale') }}</span>
               <input type="number" @keydown.enter.prevent step="0.000001" :min="row.cost" max="1000000" class="input w-full tabular-nums"
                 :aria-label="row.key" :data-testid="'price-' + row.key" :aria-invalid="invalid(row)"
-                :placeholder="String(row.automatic)" :value="draft.prices[row.key] ?? ''" @input="setPrice(row.key, $event)" />
+                :placeholder="row.variants?.length ? range(row, item => item.automatic) : String(row.automatic)" :value="draft.prices[row.key] ?? ''" @input="setPrice(row.key, $event)" />
             </label>
             <div class="tabular-nums" :class="invalid(row) ? 'text-red-600' : 'text-emerald-700 dark:text-emerald-400'">
               <span class="block text-xs text-gray-500 sm:hidden">{{ label('profit') }}</span>
-              {{ money((draft.prices[row.key] ?? row.automatic) - row.cost) }}
+              {{ range(row, item => (draft?.prices[row.key] ?? item.automatic) - item.cost) }}
             </div>
           </div>
         </div>
+      </div>
+      <div v-if="unavailableEdits.length" role="alert" class="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+        <p>{{ label('unavailableEdits') }}</p>
+        <p class="break-all text-xs">{{ unavailableEdits.join(', ') }}</p>
+        <button type="button" class="btn btn-secondary btn-sm" data-testid="discard-unavailable" @click="discardUnavailable">{{ label('discardUnavailable') }}</button>
       </div>
       <p v-if="invalidRow" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ t('admin.settings.imagePricing.below', { model: invalidRow.model }) }}</p>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <p class="max-w-2xl flex-1 basis-80 text-xs leading-5 text-gray-500 dark:text-gray-400">{{ label('floor') }}</p>
         <button type="button" class="btn btn-primary btn-sm" data-testid="save-image-pricing"
-          :disabled="saving || !dirty || !!invalidRow" @click="save()">{{ saving ? t('common.loading') : label('save') }}</button>
+          :disabled="saving || !dirty || !!invalidRow || !!unavailableEdits.length" @click="save()">{{ saving ? t('common.loading') : label('save') }}</button>
       </div>
     </fieldset>
   </section>
@@ -109,12 +115,28 @@ const rows = ref<ImagePriceRow[]>([])
 const groups = ref<{ id: number; name: string }[]>([])
 const model = ref('')
 const draft = ref<CangyuanPricing>()
-const saved = ref('')
+const saved = ref<CangyuanPricing>()
 const modelNames = computed(() => [...new Set(rows.value.map(row => row.model))])
 const visibleRows = computed(() => rows.value.filter(row => row.model === model.value))
 const hasOverrides = computed(() => visibleRows.value.some(row => draft.value?.prices[row.key] != null))
-const dirty = computed(() => !!draft.value && saved.value !== JSON.stringify(draft.value))
+const dirty = computed(() => !!draft.value && JSON.stringify(saved.value) !== JSON.stringify(draft.value))
 const invalidRow = computed(() => rows.value.find(invalid))
+const unavailableEdits = computed(() => {
+  const before = saved.value?.prices ?? {}
+  const after = draft.value?.prices ?? {}
+  const available = new Set(rows.value.map(row => row.key))
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .filter(key => !available.has(key) && before[key] !== after[key])
+})
+
+function discardUnavailable() {
+  if (!draft.value || !saved.value) return
+  for (const key of unavailableEdits.value) {
+    const original = saved.value.prices[key]
+    if (original == null) delete draft.value.prices[key]
+    else draft.value.prices[key] = original
+  }
+}
 
 function invalid(row: ImagePriceRow) {
   const value = draft.value?.prices[row.key]
@@ -125,11 +147,19 @@ function money(value: number) {
   return Number.isFinite(value) ? '$' + String(Math.round(value * 1e6) / 1e6) : '—'
 }
 
-function applyView(view: ImagePricingView) {
+function range(row: ImagePriceRow, select: (item: Pick<ImagePriceRow, 'cost' | 'automatic'>) => number) {
+  const values = (row.variants?.length ? row.variants : [row]).map(select)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  return money(min) + (money(min) === money(max) ? '' : ' – ' + money(max))
+}
+
+function applyView(view: ImagePricingView, keepDraft = false) {
   rows.value = view.rows
-  draft.value = { default_mode: view.settings.default_mode, group_modes: { ...view.settings.group_modes }, prices: { ...view.settings.prices } }
-  saved.value = JSON.stringify(draft.value)
   if (!modelNames.value.includes(model.value)) model.value = modelNames.value[0] || ''
+  if (keepDraft) return
+  draft.value = { default_mode: view.settings.default_mode, group_modes: { ...view.settings.group_modes }, prices: { ...view.settings.prices } }
+  saved.value = { ...draft.value, group_modes: { ...draft.value.group_modes }, prices: { ...draft.value.prices } }
 }
 
 async function load() {
@@ -143,7 +173,7 @@ async function load() {
       adminAPI.groups.getAllIncludingInactive().catch(() => { groupError.value = true; return [] })
     ])
     groups.value = allGroups.filter(group => group.platform === 'openai')
-    applyView(view)
+    applyView(view, dirty.value)
     if (window.location.hash === '#image-pricing') {
       document.getElementById('image-pricing')?.scrollIntoView?.({ block: 'start' })
     }
@@ -174,7 +204,7 @@ function resetModel() {
 }
 
 async function save(combined = false): Promise<boolean> {
-  if (!draft.value || !dirty.value || invalidRow.value || saving.value) return false
+  if (!draft.value || !dirty.value || invalidRow.value || unavailableEdits.value.length || saving.value) return false
   saving.value = true
   try {
     applyView(await adminAPI.settings.updateImagePricing(draft.value))
@@ -188,7 +218,10 @@ async function save(combined = false): Promise<boolean> {
   }
 }
 
-defineExpose({ dirty, saving, invalidRow, save })
+function refresh() {
+  if (!saving.value) void load()
+}
+defineExpose({ dirty, saving, invalidRow, unavailableEdits, save, refresh })
 
 watch(() => props.active, active => {
   if (active && !dirty.value && !saving.value) void load()

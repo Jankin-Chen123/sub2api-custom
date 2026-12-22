@@ -59,6 +59,38 @@ type DedicatedImageAccountSelector struct {
 }
 
 func (s *DedicatedImageAccountSelector) Select(ctx context.Context, job *ImageGenerationJob) (*ImageGenerationAccountLease, error) {
+	return s.selectAccount(ctx, job, nil)
+}
+
+// Source permissions are account-specific. Scheduler snapshots omit credentials,
+// so check hydrated accounts and release each rejected lease before retrying.
+func (s *DedicatedImageAccountSelector) selectForSource(ctx context.Context, job *ImageGenerationJob, req CangyuanImageRequest) (*ImageGenerationAccountLease, error) {
+	if req.SourceID == "" {
+		return s.Select(ctx, job)
+	}
+	excluded := map[int64]struct{}{}
+	for {
+		lease, err := s.selectAccount(ctx, job, excluded)
+		if err != nil {
+			if s != nil && s.Gateway.cyRoutes().withdrawn(ctx, job.GroupID, req) {
+				return nil, errCyWithdrawn
+			}
+			return nil, err
+		}
+		a := lease.Account
+		allowed, e := s.Gateway.cyRoutes().allowsInGroup(ctx, a, req, job.GroupID)
+		if e == nil && allowed {
+			return lease, nil
+		}
+		lease.Release()
+		if _, seen := excluded[a.ID]; seen || ctx.Err() != nil {
+			return nil, errCyRead
+		}
+		excluded[a.ID] = struct{}{}
+	}
+}
+
+func (s *DedicatedImageAccountSelector) selectAccount(ctx context.Context, job *ImageGenerationJob, excluded map[int64]struct{}) (*ImageGenerationAccountLease, error) {
 	if s == nil || s.Gateway == nil || job == nil {
 		return nil, errors.New("dedicated image account selector is not configured")
 	}
@@ -77,9 +109,9 @@ func (s *DedicatedImageAccountSelector) Select(ctx context.Context, job *ImageGe
 		job.GroupID,
 		job.JobID,
 		job.PublicModel,
-		nil,
+		excluded,
 		OpenAIImagesCapabilityNative,
-		allowGeneralFallback,
+		allowGeneralFallback && excluded == nil,
 	)
 	if err != nil {
 		return nil, err

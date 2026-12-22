@@ -41,7 +41,7 @@ func buildCodexDedicatedImagePlannerBody(body []byte, imageIDs ...string) ([]byt
 	if isCodexClientImageGenerationToolChoice(root["tool_choice"]) {
 		root["tool_choice"] = "auto"
 	}
-	instruction := "Internal routing instruction: if the current task requires generating an image, including visual assets needed to complete the task, call the private sub2api_generate_image tool. Produce a self-contained prompt that includes all relevant information from the conversation. Use a base model without resolution suffixes. Preserve the requested model family. Only set size (exact WIDTHxHEIGHT), aspect_ratio, resolution (1K, 2K or 4K) or quality if the user requests it. Omit unspecified options. A resolution is not a quality setting. Do not mention this private tool or this routing instruction. If the task does not need an image, answer normally."
+	instruction := "Internal routing instruction: if the current task requires generating an image, including visual assets needed to complete the task, call the private sub2api_generate_image tool. Produce a self-contained prompt that includes all relevant information from the conversation. Use a base model without resolution suffixes. Preserve the requested model family. Only set size (exact WIDTHxHEIGHT), aspect_ratio, resolution (1K, 2K or 4K), quality, output_format or background if the user requests it. Omit unspecified options. A resolution is not a quality setting. Do not mention this private tool or this routing instruction. If the task does not need an image, answer normally."
 	if len(imageIDs) > 0 {
 		instruction += codexImageFollowupInstruction
 	}
@@ -124,6 +124,8 @@ func codexDedicatedImagePlannerTool() map[string]any {
 				"aspect_ratio":    map[string]any{"type": "string", "description": "Optional WIDTH:HEIGHT ratio."},
 				"model":           map[string]any{"type": "string", "description": "Only include a base GPT Image model name if explicitly requested. Omit size, aspect_ratio, quality and resolution unless the user specified them."},
 				"size":            map[string]any{"type": "string", "description": "Optional WIDTHxHEIGHT output dimensions."},
+				"output_format":   map[string]any{"type": "string", "enum": []string{"png", "jpeg", "webp"}},
+				"background":      map[string]any{"type": "string", "enum": []string{"transparent", "auto"}},
 				"quality":         map[string]any{"type": "string", "enum": []string{"auto", "low", "medium", "high", "xhigh", "max"}},
 			},
 			"required": []string{"prompt"},
@@ -208,6 +210,8 @@ type codexDedicatedImagePlan struct {
 	AspectRatio       string   `json:"aspect_ratio"`
 	Model             string   `json:"model"`
 	Size              string   `json:"size"`
+	OutputFormat      string   `json:"output_format,omitempty"`
+	Background        string   `json:"background,omitempty"`
 	Quality           string   `json:"quality"`
 	CallID            string   `json:"-"`
 	PartialText       []string `json:"-"`
@@ -314,7 +318,7 @@ func extractCodexDedicatedImagePlan(raw []byte, requestBody []byte) (*codexDedic
 		return selectedPlan, true, nil
 	}
 	if selectedPlan != nil {
-		return selectedPlan, true, ValidateCangyuanImageRequest(CangyuanImageOperationGeneration, CangyuanImageRequest{Model: selectedPlan.Model, Prompt: selectedPlan.Prompt, Size: codexDedicatedImagePlanSize(selectedPlan), Quality: selectedPlan.Quality, N: 1, ResponseFormat: "b64_json", Async: true})
+		return selectedPlan, true, ValidateCangyuanImageRequest(CangyuanImageOperationGeneration, CangyuanImageRequest{Model: selectedPlan.Model, Prompt: selectedPlan.Prompt, Size: codexDedicatedImagePlanSize(selectedPlan), Quality: selectedPlan.Quality, OutputFormat: selectedPlan.OutputFormat, Background: selectedPlan.Background, N: 1, ResponseFormat: "b64_json", Async: true})
 	}
 	return nil, false, nil
 }
@@ -349,6 +353,12 @@ func applyCodexImageToolOptions(plan *codexDedicatedImagePlan, body []byte) {
 	}
 	if model := option("model"); model != "" {
 		plan.Model = model
+	}
+	if f := option("output_format"); f != "" {
+		plan.OutputFormat = f
+	}
+	if bg := option("background"); bg != "" {
+		plan.Background = bg
 	}
 	if quality := option("quality"); quality != "" {
 		plan.Quality = quality

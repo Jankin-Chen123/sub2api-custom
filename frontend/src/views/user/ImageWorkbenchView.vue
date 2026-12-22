@@ -19,6 +19,9 @@
             ref="formPanelRef"
             v-model:model="form.model"
             v-model:quality="form.quality"
+            v-model:output-format="form.outputFormat"
+            v-model:transparent="form.transparent"
+            :max-references="maxReferences"
             v-model:width="form.width"
             v-model:height="form.height"
             v-model:prompt="form.prompt"
@@ -26,7 +29,7 @@
             :models="models"
             :loading-models="loadingModels"
             :models-error="modelsError"
-            @retry-models="loadModels"
+            @retry-models="loadModels()"
             v-model:channel="form.channel"
             :channels="channels"
             :resolutions="selectedChannel?.resolutions || []"
@@ -209,7 +212,7 @@ import {
   maxImageDimensionForPixelBudget,
   validateImageDimensions
 } from '@/utils/imageWorkbenchDimensions'
-import { resolveImageChannel } from '@/utils/imageWorkbenchModelCapabilities'
+import { resolveImageChannel, workbenchPresets, workbenchTier } from '@/utils/imageWorkbenchModelCapabilities'
 import type { ImageChannel, ImageModelOptions } from '@/api'
 import {
   clampDimension as clampImageDimension,
@@ -250,6 +253,8 @@ const form = reactive({
   model: '' as ImageWorkbenchModel,
   channel: 'web' as ImageChannel,
   quality: 'medium' as ImageWorkbenchQuality,
+  outputFormat: '',
+  transparent: false,
   size: '1024x1024',
   aspectRatio: '',
   width: 1024,
@@ -295,6 +300,9 @@ const formPanelRef = ref<InstanceType<typeof ImageWorkbenchFormPanel> | null>(nu
 const editorCanvasRef = ref<HTMLCanvasElement | null>(null)
 const editorMaskCanvasRef = ref<HTMLCanvasElement | null>(null)
 const editorImageRef = ref<HTMLImageElement | null>(null)
+let catalogTimer: ReturnType<typeof setInterval> | null = null
+let isRefreshingCatalog = false
+let disposed = false
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let announcementTimer: ReturnType<typeof setInterval> | null = null
@@ -321,6 +329,7 @@ watch(() => editor.open, (isOpen) => {
 
 const channels = computed(() => models.value.find(entry => entry.model === form.model)?.channels || [])
 const selectedChannel = computed(() => resolveImageChannel(models.value, form.model, form.channel))
+const maxReferences = computed(() => selectedChannel.value?.references ? selectedChannel.value.max_references ?? IMAGE_WORKBENCH_MAX_REFERENCE_FILES : 0)
 const availableQualities = computed(() => selectedChannel.value?.qualities || [])
 const availableAspectRatios = computed(() => ['', ...(selectedChannel.value?.ratios || [])])
 const automatic = computed(() => form.channel === 'web')
@@ -384,10 +393,11 @@ const {
   referenceUrlInput,
   referenceUrlList,
   referenceCount,
+  maxReferences,
   onError: (message) => appStore.showError(message),
   onChanged: persistDraftNow,
   onClearFileInput: () => formPanelRef.value?.clearFileInput(),
-  translateError: (key) => t(key)
+  translateError: (key) => key.includes('tooMany') ? t(key, { count: maxReferences.value }) : t(key)
 })
 const {
   previewURLs,
@@ -423,32 +433,54 @@ const dimensionErrorMessage = computed(() => {
 })
 const experimentalDimensions = computed(() => dimensionValidation.value.code === null && isExperimentalImageDimensions(form.width, form.height))
 const canSubmit = computed(() => !!costEstimate.value && !!selectedChannel.value && interfaceConnected.value &&
-  !!form.prompt.trim() && (!referenceCount.value || selectedChannel.value.references) &&
+  !!form.prompt.trim() && referenceCount.value <= maxReferences.value &&
   (automatic.value || dimensionValidation.value.code === null))
 const editorStageStyle = computed(() => ({ aspectRatio: editor.width + ' / ' + editor.height }))
 
 watch([() => form.width, () => form.height], () => {
   form.size = clampDimension(Number(form.width)) + 'x' + clampDimension(Number(form.height))
 })
-async function loadModels() {
-  loadingModels.value = true
-  modelsError.value = false
+async function loadModels(background = false) {
+  if (isRefreshingCatalog || disposed) return
+  isRefreshingCatalog = true
+  if (!background) loadingModels.value = true
   try {
     const options = await imageWorkbenchAPI.listModels()
+    if (disposed) return
+    const previous = selectedChannel.value
+    modelsError.value = false
     models.value = options
-    if (!options.some(entry => entry.model === form.model)) form.model = options[0]?.model || ''
+    if (!form.model) form.model = options[0]?.model || ''
+    if (previous && !selectedChannel.value) {
+      appStore.showError(t('imageWorkbench.form.routeChanged'))
+    }
   } catch {
     modelsError.value = true
+    models.value = []
   } finally {
+    isRefreshingCatalog = false
     loadingModels.value = false
   }
 }
 
-watch(channels, options => {
-  if (options.length && !options.some(item => item.channel === form.channel)) form.channel = 'web'
+function onCatalogChange(event: StorageEvent) {
+  if (event.key === 'sub2api:image-routes-updated') refreshVisibleCatalog()
+}
+
+function refreshVisibleCatalog() {
+  if (document.visibilityState === 'visible') void loadModels(true)
+}
+
+// Only choose a default for a newly selected model. A background update
+// must never silently switch an existing request to a different channel.
+watch(() => form.model, () => {
+  if (channels.value.length && !selectedChannel.value) form.channel = channels.value[0].channel
 })
-watch(selectedChannel, channel => {
-  if (!channel || channel.channel === 'web') return
+watch([selectedChannel, () => form.outputFormat], ([channel]) => {
+  if (!channel) return
+  if (!channel.formats?.includes(form.outputFormat)) form.outputFormat = ''
+  if (!channel.transparent || form.outputFormat === 'jpeg') form.transparent = false
+  if (channel.channel === 'web') return
   if (!channel.qualities?.some(q => q === form.quality)) form.quality = channel.qualities?.[0] || 'medium'
   if (!channel.ratios?.includes(form.aspectRatio)) form.aspectRatio = ''
 })
@@ -456,6 +488,8 @@ watch(selectedChannel, channel => {
 const quoteRefresh = ref(0)
 const quoteRequest = computed(() => ({
   model: form.model, channel: form.channel,
+  ...(form.outputFormat && selectedChannel.value?.formats?.includes(form.outputFormat) ? { output_format: form.outputFormat } : {}),
+  ...(form.transparent && selectedChannel.value?.transparent && form.outputFormat !== 'jpeg' ? { background: 'transparent' } : {}),
   ...(automatic.value ? {} : { size: form.size, quality: form.quality })
 }))
 watch([quoteRequest, selectedChannel, interfaceConnected, quoteRefresh], async ([params, channel, connected], _, onCleanup) => {
@@ -571,7 +605,9 @@ function normalizeDimensions() {
 
 function resetForm() {
   form.model = models.value[0]?.model || ''
-  form.channel = 'web'
+  form.outputFormat = ''
+  form.transparent = false
+  form.channel = channels.value.find(option => option.channel === 'web')?.channel ?? channels.value[0]?.channel ?? 'web'
   form.quality = 'medium'
   form.size = '1024x1024'
   form.aspectRatio = ''
@@ -598,7 +634,9 @@ function selectAspectRatio(value: string) {
   if (!value) return
   // Preserve the selected pixel tier when switching from landscape to portrait.
   const pixels = form.width * form.height
-  const budget = pixels > 4_500_000 ? 8_294_400 : pixels > 1_500_000 ? 4_194_304 : 1_048_576
+  const tier = workbenchTier(selectedChannel.value, form.quality, pixels)
+  const preset = workbenchPresets(selectedChannel.value).find(item => item.label === tier)
+  const budget = preset ? parseSize(preset.size).reduce((a, b) => a * b) : pixels
   const [w, h] = value.split(':').map(Number)
   const targetWidth = Math.min(Math.sqrt(budget * w / h), selectedModelMaxEdge.value * Math.min(1, w / h))
   const resolved = computeAspectRatioSize(targetWidth, value, selectedModelMaxEdge.value, selectedModelMaxPixels.value)
@@ -748,8 +786,8 @@ async function useArtworkAsReference(job: ImageWorkbenchJob) {
   if (job.status !== 'completed') return
   const dataURL = await ensureEditableDataURL(job)
   if (!dataURL) return
-  if (referenceCount.value >= IMAGE_WORKBENCH_MAX_REFERENCE_FILES) {
-    appStore.showError(t('imageWorkbench.errors.tooManyReferences'))
+  if (referenceCount.value >= maxReferences.value) {
+    appStore.showError(t('imageWorkbench.errors.tooManyReferences', { count: maxReferences.value }))
     return
   }
   const file = draftReferenceToFile({
@@ -833,15 +871,24 @@ watch([workbenchAnnouncements, announcementIntervalSeconds], restartAnnouncement
 
 onMounted(async () => {
   await restoreDraft()
+  if (disposed) return
   const modelsPromise = loadModels()
   await restoreCachedLibrary()
   await Promise.all([modelsPromise, loadJobs()])
+  if (disposed) return
+  catalogTimer = setInterval(refreshVisibleCatalog, 24 * 60 * 60 * 1000)
+  window.addEventListener('storage', onCatalogChange)
+  document.addEventListener('visibilitychange', refreshVisibleCatalog)
   pollTimer = setInterval(refreshPendingJobs, 2000)
   elapsedTimer = setInterval(() => { elapsedClock.value = Date.now() }, 1000)
   restartAnnouncementRotation()
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  if (catalogTimer) clearInterval(catalogTimer)
+  window.removeEventListener('storage', onCatalogChange)
+  document.removeEventListener('visibilitychange', refreshVisibleCatalog)
   disposeDraftAutoSave()
   if (pollTimer) clearInterval(pollTimer)
   if (elapsedTimer) clearInterval(elapsedTimer)

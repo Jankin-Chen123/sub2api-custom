@@ -1686,6 +1686,7 @@ export interface CangyuanPricing {
 }
 
 export interface ImagePriceRow {
+  variants?: { cost: number; automatic: number }[];
   key: string;
   model: string;
   channel: "web" | "upscale" | "native";
@@ -1710,7 +1711,44 @@ export async function updateImagePricing(settings: CangyuanPricing): Promise<Ima
   return data;
 }
 
+export interface ImageRouteSource {
+  model: string
+  code: string
+  channel: string
+  supported: boolean
+}
+export interface ImageRouteStatus {
+  next?: number
+  changes?: string[]
+  sources?: ImageRouteSource[]
+  price_stale?: boolean
+  account_id: number;
+  name: string;
+  bound: boolean;
+  user_id?: number;
+  token_id?: number;
+  updated?: number;
+  failure?: string;
+  skipped: number;
+  models: { model: string; channels: { channel: ImagePriceRow["channel"] }[] }[];
+}
+
+export async function getImageRoutes(): Promise<ImageRouteStatus[]> {
+  const { data } = await apiClient.get<ImageRouteStatus[]>("/admin/settings/image-routes");
+  return data;
+}
+
+export async function syncImageRoutes(accountId: number, userId?: number, accessToken?: string) {
+  await apiClient.put("/admin/settings/image-routes", {
+    account_id: accountId,
+    user_id: userId,
+    access_token: accessToken,
+  }, { timeout: 60000 });
+}
+
 export const settingsAPI = {
+  getImageRoutes,
+  syncImageRoutes,
   getImagePricing,
   updateImagePricing,
   getSettings,

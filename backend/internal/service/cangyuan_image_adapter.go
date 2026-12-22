@@ -343,6 +343,8 @@ func encodeCangyuanMultipartRequest(request CangyuanImageRequest) (io.Reader, st
 		"prompt":          request.Prompt,
 		"size":            request.Size,
 		"quality":         request.Quality,
+		"output_format":   request.OutputFormat,
+		"background":      request.Background,
 		"response_format": request.ResponseFormat,
 	}
 	if request.N > 0 {

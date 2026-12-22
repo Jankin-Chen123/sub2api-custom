@@ -45,6 +45,13 @@ func (r *ImageGenerationWorkerRuntime) Start() {
 	r.wake = wake
 	var wg sync.WaitGroup
 	workerWakeup := r.wakeup
+	if selector, ok := r.worker.accounts.(*DedicatedImageAccountSelector); ok && selector.Gateway.cyRoutes() != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			selector.Gateway.cyRoutes().run(ctx)
+		}()
+	}
 	wg.Add(2)
 	go func() {
 		defer wg.Done()

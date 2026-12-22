@@ -50,7 +50,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
-      t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${String(values.time || values.value || '')}` : key,
+      t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${String(values.time || values.value || values.count || '')}` : key,
       locale: { value: 'zh-CN' }
     })
   }
@@ -141,6 +141,56 @@ describe('ImageWorkbenchView', () => {
     loadImageWorkbenchDraft.mockResolvedValue(null)
     saveImageWorkbenchDraft.mockResolvedValue(undefined)
     clearImageWorkbenchDraft.mockResolvedValue(undefined)
+  })
+
+  it('uses supplier presets, dropping native parameters when switching to web', async () => {
+    listModels.mockResolvedValueOnce([{ ...models[0], channels: [models[0].channels[0], {
+      ...models[0].channels[2], max_references: 2,
+      presets: [{ label: '2K', size: '2048x1152' }], formats: ['png', 'jpeg', 'webp'], transparent: true,
+      pixel_limits: { max_1k: 1000000, max_2k: 4500000 }
+    }] }])
+    const wrapper = await mountWorkbench()
+    const vm = wrapper.vm as any
+    expect(vm.form.channel).toBe('web')
+    vm.form.channel = 'native'
+    await flushPromises()
+    expect(vm.maxReferences).toBe(2)
+    expect(wrapper.find('[data-testid=image-size-1K]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid=image-size-2K]').attributes('aria-pressed')).toBe('true')
+    await wrapper.get('[data-testid=image-size-2K]').trigger('click')
+    vm.form.outputFormat = 'webp'
+    vm.form.transparent = true
+    await flushPromises()
+    expect(vm.quoteRequest).toMatchObject({ size: '2048x1152', output_format: 'webp', background: 'transparent' })
+    vm.form.outputFormat = 'jpeg'
+    await flushPromises()
+    expect(vm.quoteRequest.background).toBeUndefined()
+    vm.form.channel = 'web'
+    await flushPromises()
+    expect(vm.quoteRequest).toEqual({ model: 'gpt-image-2', channel: 'web' })
+    wrapper.unmount()
+  })
+
+  it('refreshes the route list without silently replacing a withdrawn channel', async () => {
+    vi.useFakeTimers()
+    listModels.mockResolvedValueOnce([{ ...models[0], channels: [models[0].channels[2]] }])
+    const wrapper = await mountWorkbench()
+    try {
+      const vm = wrapper.vm as any
+      expect(vm.form.channel).toBe('native')
+      listModels.mockResolvedValue([{ ...models[0], channels: [models[0].channels[0]] }])
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(listModels).toHaveBeenCalledTimes(1)
+      window.dispatchEvent(new StorageEvent('storage', { key: 'sub2api:image-routes-updated' }))
+      await flushPromises()
+      expect(vm.form.channel).toBe('native')
+      expect(vm.selectedChannel).toBeUndefined()
+      expect(vm.costEstimate).toBeNull()
+      expect(wrapper.text()).toContain('imageWorkbench.form.routeChanged')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('restores the workbench draft, including uploaded reference images, for the current tab session', async () => {
@@ -397,7 +447,7 @@ describe('ImageWorkbenchView', () => {
 
     vm.referenceUrlInput = 'https://example.com/tenth.png'
     await vm.importReferenceUrl()
-    expect(showError).toHaveBeenCalledWith('imageWorkbench.errors.tooManyReferences')
+    expect(showError).toHaveBeenCalledWith('imageWorkbench.errors.tooManyReferences:9')
     expect(vm.form.referenceUrls).toBe('')
     vm.form.prompt = 'combine the reference images'
     await wrapper.find('form').trigger('submit')
@@ -436,7 +486,7 @@ describe('ImageWorkbenchView', () => {
     expect(vm.referenceDataURLs).toHaveLength(6)
     expect(vm.referenceFiles).toHaveLength(6)
     expect(vm.referenceCount).toBe(6)
-    expect(showError).toHaveBeenCalledWith('imageWorkbench.errors.tooManyReferences')
+    expect(showError).toHaveBeenCalledWith('imageWorkbench.errors.tooManyReferences:9')
     wrapper.unmount()
   })
 
@@ -451,7 +501,7 @@ describe('ImageWorkbenchView', () => {
     showError.mockReset()
     setInputFiles(input, Array.from({ length: 10 }, (_, index) => new File(['x'], `${index}.png`, { type: 'image/png' })))
     await referenceInput.trigger('change')
-    expect(showError).toHaveBeenCalledWith('imageWorkbench.errors.tooManyReferences')
+    expect(showError).toHaveBeenCalledWith('imageWorkbench.errors.tooManyReferences:9')
     wrapper.unmount()
   })
 

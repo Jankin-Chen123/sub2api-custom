@@ -157,7 +157,8 @@ export function useImageWorkbenchPreviews(options: UseImageWorkbenchPreviewsOpti
       const url = URL.createObjectURL(blob)
       const anchor = document.createElement('a')
       anchor.href = url
-      anchor.download = getDownloadFileName(job)
+      const extension = blob.type === 'image/webp' ? 'webp' : blob.type === 'image/jpeg' ? 'jpg' : 'png'
+      anchor.download = getDownloadFileName(job).replace(/\.png$/i, '.' + extension)
       anchor.click()
       URL.revokeObjectURL(url)
     } catch (error: unknown) {

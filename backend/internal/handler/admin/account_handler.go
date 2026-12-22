@@ -1381,7 +1381,7 @@ func (h *AccountHandler) TestImage(c *gin.Context) {
 		return
 	}
 
-	result, err := service.RunCangyuanImageAccountTest(c.Request.Context(), account, req.Model, req.Prompt)
+	result, err := h.accountTestService.RunCangyuanImageAccountTest(c.Request.Context(), account, req.Model, req.Prompt)
 	if err != nil || result == nil {
 		// Do not pass the adapter error through: provider responses can contain
 		// sensitive request details and are not a stable administrator contract.

@@ -26,8 +26,21 @@ type CangyuanImageTestResult struct {
 // image generation against an image_only account. It is intentionally separate
 // from the durable user job path: an administrator is testing the credential,
 // not creating a user-owned task or charging a user balance.
-func RunCangyuanImageAccountTest(ctx context.Context, account *Account, model, prompt string) (*CangyuanImageTestResult, error) {
-	return testCangyuanImageAccountWithClient(ctx, account, model, prompt, nil, cangyuanImageTestPollInterval)
+func (s *AccountTestService) RunCangyuanImageAccountTest(ctx context.Context, account *Account, model, prompt string) (*CangyuanImageTestResult, error) {
+	adapter, err := NewCangyuanImageAdapterFromAccount(account, nil)
+	if err != nil {
+		return nil, err
+	}
+	if s != nil && s.settingService != nil && s.settingService.cyRoutes != nil && adapter.official {
+		adapter.catalog = func(ctx context.Context, _ *APIKey) ([]CangyuanModel, error) {
+			models, e := s.settingService.cyPrices().load(ctx)
+			if e != nil {
+				return nil, e
+			}
+			return s.settingService.cyRoutes.forGroup(ctx, []Account{*account}, models)
+		}
+	}
+	return testCangyuanImageAccountWithClient(ctx, account, model, prompt, adapter, cangyuanImageTestPollInterval)
 }
 
 func testCangyuanImageAccountWithClient(

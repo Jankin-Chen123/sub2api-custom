@@ -24,12 +24,18 @@ const (
 )
 
 type CangyuanChannel struct {
-	Channel     string   `json:"channel"`
-	Qualities   []string `json:"qualities"`
-	Ratios      []string `json:"ratios"`
-	Resolutions []string `json:"resolutions"`
-	References  bool     `json:"references"`
-	Mask        bool     `json:"mask"`
+	Channel       string               `json:"channel"`
+	Qualities     []string             `json:"qualities"`
+	Ratios        []string             `json:"ratios"`
+	Resolutions   []string             `json:"resolutions"`
+	References    bool                 `json:"references"`
+	Mask          bool                 `json:"mask"`
+	Presets       []cySizePreset       `json:"presets,omitempty"`
+	Limits        *cangyuanPixelLimits `json:"pixel_limits,omitempty"`
+	QualityLimits *cangyuanPixelLimits `json:"premium_pixel_limits,omitempty"`
+	MaxReferences int                  `json:"max_references,omitempty"`
+	Formats       []string             `json:"formats,omitempty"`
+	Transparent   bool                 `json:"transparent,omitempty"`
 	// Provider IDs and purchase prices never appear in user-facing options.
 	Code          string               `json:"-"`
 	Fixed         float64              `json:"-"`
@@ -42,6 +48,41 @@ type CangyuanModel struct {
 	Channels []CangyuanChannel `json:"channels"`
 }
 type CangyuanCatalogFunc func(context.Context, *APIKey) ([]CangyuanModel, error)
+
+type cySizePreset struct {
+	Label string `json:"label"`
+	Size  string `json:"size"`
+}
+
+func (ch *CangyuanChannel) applySpecs(l cyListing) {
+	if ch.References {
+		ch.MaxReferences = cangyuanMaxReferenceImages
+		if n := l.Spec.MaxReferences; n > 0 {
+			ch.MaxReferences = min(ch.MaxReferences, n)
+		}
+	}
+	if ch.Channel == CangyuanWeb {
+		return
+	}
+	for _, tier := range ch.Resolutions {
+		ch.Presets = append(ch.Presets, cySizePreset{tier, CangyuanTierSize(tier, "")})
+	}
+	ch.Limits = ch.PixelLimits
+	if ch.Limits == nil {
+		ch.Limits = defaultCangyuanPixelLimits()
+	}
+	ch.QualityLimits = ch.PremiumLimits
+	if ch.Channel != CangyuanNative {
+		return
+	}
+	for _, v := range l.Spec.Formats {
+		f := strings.ToLower(strings.TrimSpace(v))
+		if (f == "png" || f == "jpeg" || f == "webp") && !slices.Contains(ch.Formats, f) {
+			ch.Formats = append(ch.Formats, f)
+		}
+	}
+	ch.Transparent = l.Spec.Transparent && (slices.Contains(ch.Formats, "png") || slices.Contains(ch.Formats, "webp"))
+}
 
 type cyListing struct {
 	Code      string  `json:"code"`
@@ -56,13 +97,16 @@ type cyListing struct {
 		Tiers    []cyPriceTier `json:"tiers"`
 	} `json:"price"`
 	Spec struct {
-		Capability  string   `json:"capability"`
-		Modes       []string `json:"modes"`
-		Ratios      []string `json:"aspect_ratios"`
-		Qualities   []string `json:"qualities"`
-		Resolutions []string `json:"resolutions"`
-		References  bool     `json:"supports_image_ref"`
-		Mask        bool     `json:"supports_mask"`
+		Capability    string   `json:"capability"`
+		Modes         []string `json:"modes"`
+		Ratios        []string `json:"aspect_ratios"`
+		Qualities     []string `json:"qualities"`
+		Resolutions   []string `json:"resolutions"`
+		References    bool     `json:"supports_image_ref"`
+		Mask          bool     `json:"supports_mask"`
+		Formats       []string `json:"output_formats"`
+		Transparent   bool     `json:"transparent_bg"`
+		MaxReferences int      `json:"max_reference_images"`
 	} `json:"spec"`
 }
 
@@ -74,6 +118,11 @@ var (
 
 func isCangyuanBaseModel(model string) bool {
 	return cyModelID.MatchString(model) && !cyLegacySuffix.MatchString(model)
+}
+
+func isThirdPartyListing(name string) bool {
+	name = strings.TrimSpace(name)
+	return strings.HasPrefix(name, "三方原生") || strings.HasPrefix(name, "第三方原生")
 }
 
 // Only the documented fixed and pixel formulas are recognized. Never evaluate
@@ -95,10 +144,16 @@ func parseCangyuanListing(l cyListing) (CangyuanChannel, bool) {
 		ch.Channel = CangyuanWeb
 	case "image:fixed:upscale":
 		ch.Channel = CangyuanUpscale
-	case "img:tiered_expr:pixel_native", "img:tiered_expr:pixel_third_party":
-		ch.Channel = CangyuanNative
 	default:
-		return ch, false
+		// Names identify third-party supply; the signature describes pricing.
+		// Accept new image price profiles only through the restricted parser
+		// below. Older catalogs can omit the name on dedicated pixel listings.
+		signature := strings.TrimSpace(l.Signature)
+		legacy := signature == "img:tiered_expr:pixel_native" || signature == "img:tiered_expr:pixel_third_party"
+		if !strings.HasPrefix(signature, "img:tiered_expr:") || (!isThirdPartyListing(l.Name) && !(legacy && strings.TrimSpace(l.Name) == "")) {
+			return ch, false
+		}
+		ch.Channel = CangyuanNative
 	}
 	if ch.Channel == CangyuanNative {
 		if l.Price.Unit != "per_image" || !ch.loadPixelRates(l.Price.Expr, l.Price.Tiers) {
@@ -137,16 +192,19 @@ func parseCangyuanListing(l cyListing) (CangyuanChannel, bool) {
 			return ch, false
 		}
 	}
+	ch.applySpecs(l)
 	return ch, true
+}
+
+type cyPriceFeedEntry struct {
+	Model    string            `json:"model_name"`
+	Listings []json.RawMessage `json:"listings"`
 }
 
 func parseCangyuanCatalog(raw []byte) ([]CangyuanModel, error) {
 	var resp struct {
-		Success bool `json:"success"`
-		Data    []struct {
-			Model    string            `json:"model_name"`
-			Listings []json.RawMessage `json:"listings"`
-		} `json:"data"`
+		Success bool               `json:"success"`
+		Data    []cyPriceFeedEntry `json:"data"`
 	}
 	if json.Unmarshal(raw, &resp) != nil || !resp.Success {
 		return nil, errors.New("invalid image price catalog")
@@ -156,21 +214,19 @@ func parseCangyuanCatalog(raw []byte) ([]CangyuanModel, error) {
 		if !isCangyuanBaseModel(m.Model) {
 			continue
 		}
-		byChannel := make(map[string]CangyuanChannel)
+		byChannel := make(map[string][]CangyuanChannel)
 		for _, rawListing := range m.Listings {
 			var l cyListing
 			if json.Unmarshal(rawListing, &l) != nil {
 				continue
 			}
 			if ch, ok := parseCangyuanListing(l); ok {
-				byChannel[ch.Channel] = ch
+				byChannel[ch.Channel] = append(byChannel[ch.Channel], ch)
 			}
 		}
 		entry := CangyuanModel{Model: m.Model}
 		for _, name := range []string{CangyuanWeb, CangyuanUpscale, CangyuanNative} {
-			if ch, ok := byChannel[name]; ok {
-				entry.Channels = append(entry.Channels, ch)
-			}
+			entry.Channels = append(entry.Channels, byChannel[name]...)
 		}
 		if len(entry.Channels) > 0 {
 			models = append(models, entry)
@@ -184,6 +240,10 @@ func parseCangyuanCatalog(raw []byte) ([]CangyuanModel, error) {
 }
 
 type cyCatalogCache struct {
+	repo   SettingRepository
+	client *http.Client
+	failed bool
+	feed   json.RawMessage
 	mu     sync.RWMutex
 	group  singleflight.Group
 	models []CangyuanModel
@@ -193,21 +253,21 @@ type cyCatalogCache struct {
 var cyPublicCatalog cyCatalogCache
 
 func (c *cyCatalogCache) load(ctx context.Context) ([]CangyuanModel, error) {
+	return c.check(ctx, false)
+}
+
+func (c *cyCatalogCache) check(ctx context.Context, force bool) ([]CangyuanModel, error) {
 	c.mu.RLock()
 	models, fresh := c.models, time.Now().Before(c.until)
 	c.mu.RUnlock()
-	if fresh {
+	if !force && fresh {
+		if len(models) == 0 {
+			return nil, errCyPrice
+		}
 		return models, nil
 	}
 	result := c.group.DoChan("pricing", func() (any, error) {
-		client := &http.Client{Timeout: 6 * time.Second, Transport: cyOfficialTransport, CheckRedirect: cyNoRedirect}
-		parsed, err := fetchCangyuanPrices(client)
-		if err == nil {
-			c.mu.Lock()
-			c.models, c.until = parsed, time.Now().Add(5*time.Minute)
-			c.mu.Unlock()
-		}
-		return parsed, err
+		return c.refresh(force)
 	})
 	select {
 	case <-ctx.Done():
@@ -234,7 +294,7 @@ func (s *AccountTestService) SyncCangyuanModels(ctx context.Context, a *Account)
 	if err != nil {
 		return nil, err
 	}
-	models, err := cyPublicCatalog.load(ctx)
+	models, err := s.settingService.cyPrices().load(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -257,27 +317,21 @@ func (s *OpenAIGatewayService) CangyuanCatalogForKey(ctx context.Context, key *A
 		return nil, err
 	}
 	allowed := cangyuanAllowedModels(accounts)
-	out := []CangyuanModel{}
 	if len(allowed) == 0 {
-		return out, nil
+		return []CangyuanModel{}, nil
 	}
-	models, err := cyPublicCatalog.load(ctx)
+	models, err := s.settingService.cyPrices().load(ctx)
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range models {
-		if allowed[m.Model] {
-			out = append(out, m)
-		}
-	}
-	return out, nil
+	return s.cyRoutes().catalogForAccounts(ctx, accounts, models, group)
 }
 
 func cangyuanAllowedModels(accounts []Account) map[string]bool {
 	allowed := map[string]bool{}
 	for i := range accounts {
 		a := &accounts[i]
-		if !a.IsImageOnly() || !a.IsOpenAIApiKey() || !isOfficialCangyuanBaseURL(a.GetCredential("base_url")) || validateCangyuanImageOnlyCredentials(a.Credentials) != nil {
+		if !cySupportedAccount(a) {
 			continue
 		}
 		for from, to := range a.GetModelMapping() {
@@ -299,6 +353,12 @@ func (ch CangyuanChannel) unitCost(req CangyuanImageRequest) (float64, string, e
 	}
 	if req.Quality != "" && !slices.Contains(ch.Qualities, req.Quality) {
 		return 0, "", cyRequestError("image_invalid_quality", "quality unsupported by this channel")
+	}
+	if (req.OutputFormat != "" && !slices.Contains(ch.Formats, req.OutputFormat)) || (req.Background != "" && !ch.Transparent) {
+		return 0, "", cyRequestError("image_option_not_supported", "output format or background unavailable on this channel")
+	}
+	if ch.MaxReferences > 0 && len(req.Images) > ch.MaxReferences && len(uniqueCangyuanImageReferences(req.Images)) > ch.MaxReferences {
+		return 0, "", cyRequestError("image_invalid_reference", "too many reference images for this source")
 	}
 	if req.Mask != "" && !ch.Mask || len(req.Images) > 0 && !ch.References {
 		return 0, "", cyRequestError("image_invalid_reference", "reference or mask unsupported by this channel")
@@ -367,7 +427,7 @@ func pinCangyuanQuote(models []CangyuanModel, req *CangyuanImageRequest, channel
 	}
 	if channel == "" {
 		channel = CangyuanWeb
-		if req.Size != "" || req.Quality != "" {
+		if req.Size != "" || req.Quality != "" || req.OutputFormat != "" || req.Background != "" {
 			channel = CangyuanNative
 		}
 	}
@@ -397,13 +457,19 @@ func pinCangyuanQuote(models []CangyuanModel, req *CangyuanImageRequest, channel
 		if m.Model != req.Model {
 			continue
 		}
+		// Honor supplier order within the selected channel. Only skip incompatible
+		// specifications before quoting. Never retry a paid submission elsewhere.
+		var unsupported error
 		for _, ch := range m.Channels {
 			if ch.Channel != channel {
 				continue
 			}
 			cost, tier, err := ch.unitCost(*req)
 			if err != nil {
-				return nil, err
+				if unsupported == nil {
+					unsupported = err
+				}
+				continue
 			}
 			if !cySourceID.MatchString(ch.Code) {
 				return nil, cyRequestError("image_invalid_channel", "invalid image source")
@@ -440,6 +506,9 @@ func pinCangyuanQuote(models []CangyuanModel, req *CangyuanImageRequest, channel
 				}
 			}
 			return quote, nil
+		}
+		if unsupported != nil {
+			return nil, unsupported
 		}
 		return nil, cyRequestError("image_invalid_channel", "image channel unavailable")
 	}

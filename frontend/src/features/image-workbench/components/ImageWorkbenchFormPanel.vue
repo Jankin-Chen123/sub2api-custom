@@ -43,6 +43,9 @@
         <span>{{ t(modelsError ? 'imageWorkbench.errors.loadModels' : 'imageWorkbench.form.noModels') }}</span>
         <button type="button" class="btn btn-secondary btn-sm shrink-0" data-testid="retry-workbench" @click="$emit('retry-models')">{{ t('imageWorkbench.form.retry') }}</button>
       </div>
+      <p v-else-if="!channelOptions.some(option => option.value === channel)" class="text-sm text-amber-700 dark:text-amber-300" role="status">
+        {{ t('imageWorkbench.form.routeChanged') }}
+      </p>
       <details class="rounded-xl border border-[#e3d2b6] p-3 dark:border-dark-700" data-testid="image-extra">
         <summary class="cursor-pointer text-sm font-bold">
           {{ t('imageWorkbench.form.extra') }}
@@ -120,6 +123,19 @@
             <p v-if="experimentalDimensions" class="mt-1 text-xs leading-5 text-amber-600 dark:text-amber-400">{{ t('imageWorkbench.form.experimentalHint') }}</p>
           </div>
 
+          <div v-if="selected?.formats?.length">
+            <label class="input-label">{{ t('imageWorkbench.form.outputFormat') }}</label>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="format in ['', ...selected.formats]" :key="format" type="button"
+                class="motion-choice rounded-lg border px-2 py-1.5 text-xs font-bold aria-pressed:border-[#e39c64] aria-pressed:bg-[#fff1de] aria-pressed:text-[#8a4515] dark:aria-pressed:bg-primary-950 dark:aria-pressed:text-primary-200"
+                :aria-pressed="format === outputFormat" @click="outputFormat = format">
+                {{ format ? format.toUpperCase() : t('imageWorkbench.form.auto') }}
+              </button>
+            </div>
+            <label v-if="selected.transparent && outputFormat !== 'jpeg'" class="mt-3 flex items-center gap-2 text-sm">
+              <input v-model="transparent" type="checkbox" />{{ t('imageWorkbench.form.transparent') }}
+            </label>
+          </div>
         </fieldset>
       </details>
 
@@ -138,11 +154,14 @@
         />
       </div>
 
-      <div @drop.prevent="handleReferenceDrop" @dragover.prevent="isReferenceDragOver = true" @dragleave="isReferenceDragOver = false">
+      <p v-if="referenceCount > maxReferences" class="text-sm text-amber-700" role="alert">
+        {{ t('imageWorkbench.errors.tooManyReferences', { count: maxReferences }) }}
+      </p>
+      <div v-if="maxReferences || referenceCount" @drop.prevent="handleReferenceDrop" @dragover.prevent="isReferenceDragOver = true" @dragleave="isReferenceDragOver = false">
         <button type="button" data-testid="reference-toggle" class="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-sky-400 bg-sky-50 py-2.5 text-sm font-bold text-sky-700 hover:bg-sky-100 dark:bg-sky-950/40 dark:text-sky-200"
           :class="{ 'ring-2 ring-sky-400': isReferenceDragOver }" :aria-expanded="referencesOpen" @click="referencesOpen = !referencesOpen">
           <span aria-hidden="true" class="text-xl leading-none">{{ referencesOpen ? '−' : '+' }}</span>
-          {{ t('imageWorkbench.form.addReference') }}<span v-if="referenceCount">({{ referenceCount }}/9)</span>
+          {{ t('imageWorkbench.form.addReference') }}<span v-if="referenceCount">({{ referenceCount }}/{{ maxReferences }})</span>
         </button>
         <div v-show="referencesOpen" class="motion-appear mt-2">
           <div
@@ -195,9 +214,13 @@ import Select from '@/components/common/Select.vue'
 import CraftIcon from '@/components/craft/CraftIcon.vue'
 import type { ImageWorkbenchCostEstimate, ImageWorkbenchModel, ImageWorkbenchQuality } from '@/api'
 import type { ImageChannel, ImageChannelOptions, ImageModelOptions } from '@/api'
+import { workbenchPresets, workbenchTier } from '@/utils/imageWorkbenchModelCapabilities'
 import { formatCost } from '../imageWorkbenchFormatters'
 
+const outputFormat = defineModel<string>('outputFormat', { default: '' })
+const transparent = defineModel<boolean>('transparent', { default: false })
 const props = defineProps<{
+  maxReferences: number
   modelsError: boolean
   model: ImageWorkbenchModel
   quality: ImageWorkbenchQuality
@@ -248,15 +271,9 @@ const emit = defineEmits<{
   (e: 'update:referenceUrlInput', value: string): void
 }>()
 
-const currentTier = computed(() => {
-  const pixels = props.width * props.height
-  return pixels > 4_500_000 ? '4K' : pixels > 1_500_000 ? '2K' : '1K'
-})
-const sizePresets = [
-  { label: '1K', size: '1024x1024' },
-  { label: '2K', size: '2048x2048' },
-  { label: '4K', size: '3840x2160' }
-]
+const selected = computed(() => props.channels.find(item => item.channel === props.channel))
+const currentTier = computed(() => workbenchTier(selected.value, props.quality, props.width * props.height))
+const sizePresets = computed(() => workbenchPresets(selected.value))
 const { t } = useI18n()
 const referencesOpen = ref(false)
 watch(() => props.referenceCount, count => { referencesOpen.value = count > 0 }, { immediate: true })

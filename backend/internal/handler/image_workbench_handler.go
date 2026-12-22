@@ -27,17 +27,21 @@ type imageWorkbenchCreateRequest struct {
 	Size           string   `json:"size"`
 	AspectRatio    string   `json:"aspect_ratio"`
 	Quality        string   `json:"quality"`
+	OutputFormat   string   `json:"output_format,omitempty"`
+	Background     string   `json:"background,omitempty"`
 	ResponseFormat string   `json:"response_format"`
 	Images         []string `json:"images"`
 	Mask           string   `json:"mask"`
 }
 
 type imageWorkbenchEstimateRequest struct {
-	Channel  string `json:"channel"`
-	Quality  string `json:"quality"`
-	Size     string `json:"size"`
-	APIKeyID int64  `json:"api_key_id"`
-	Model    string `json:"model" binding:"required"`
+	Channel      string `json:"channel"`
+	OutputFormat string `json:"output_format,omitempty"`
+	Background   string `json:"background,omitempty"`
+	Quality      string `json:"quality"`
+	Size         string `json:"size"`
+	APIKeyID     int64  `json:"api_key_id"`
+	Model        string `json:"model" binding:"required"`
 }
 
 type imageWorkbenchRenameRequest struct {
@@ -75,7 +79,7 @@ func (h *DedicatedImageHandler) WorkbenchModels(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(200, gin.H{"models": models})
+	c.JSON(200, gin.H{"models": service.CangyuanDisplayModels(models)})
 }
 
 func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
@@ -101,7 +105,7 @@ func (h *DedicatedImageHandler) EstimateWorkbenchCost(c *gin.Context) {
 	if apiKey == nil {
 		return
 	}
-	req := service.CangyuanImageRequest{Model: input.Model, Prompt: "estimate", Size: input.Size, Quality: input.Quality, N: 1}
+	req := service.CangyuanImageRequest{Model: input.Model, Prompt: "estimate", Size: input.Size, Quality: input.Quality, OutputFormat: input.OutputFormat, Background: input.Background, N: 1}
 	if err := service.ValidateCangyuanImageRequest(service.CangyuanImageOperationGeneration, req); err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -194,7 +198,7 @@ func (h *DedicatedImageHandler) CreateWorkbenchJob(c *gin.Context) {
 	}
 	request := service.CangyuanImageRequest{
 		Model: input.Model, Prompt: input.Prompt, Size: size, N: 1,
-		Quality: input.Quality, ResponseFormat: input.ResponseFormat, Async: true,
+		Quality: input.Quality, OutputFormat: input.OutputFormat, Background: input.Background, ResponseFormat: input.ResponseFormat, Async: true,
 		Images: append([]string(nil), input.Images...), Mask: input.Mask,
 	}
 	if strings.TrimSpace(request.ResponseFormat) == "" {

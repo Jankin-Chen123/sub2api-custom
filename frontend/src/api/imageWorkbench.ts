@@ -3,6 +3,12 @@ import { apiClient } from './client'
 export type ImageWorkbenchModel = string
 export type ImageChannel = 'web' | 'upscale' | 'native'
 export interface ImageChannelOptions {
+  presets?: { label: string; size: string }[]
+  pixel_limits?: { max_1k: number; max_2k: number }
+  premium_pixel_limits?: { max_1k: number; max_2k: number }
+  max_references?: number
+  formats?: string[]
+  transparent?: boolean
   channel: ImageChannel
   qualities: Exclude<ImageWorkbenchQuality, 'auto'>[] | null
   ratios: string[] | null
@@ -15,6 +21,8 @@ export interface ImageModelOptions {
   channels: ImageChannelOptions[]
 }
 export interface ImageQuoteRequest {
+  output_format?: string
+  background?: string
   model: string
   channel?: ImageChannel
   size?: string

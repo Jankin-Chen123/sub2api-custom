@@ -105,7 +105,7 @@ func (s *AccountTestService) fetchCangyuanModelIDs(ctx context.Context, a *Accou
 
 // Pricing is public and shared by all accounts. Only cache a fully validated
 // response from one origin. Never merge prices or substitute estimated rates.
-func fetchCangyuanPrices(client *http.Client) ([]CangyuanModel, error) {
+func fetchCangyuanPriceFeed(client *http.Client) ([]byte, error) {
 	var lastErr error
 	for _, host := range []string{cangyuanStandardHost, cangyuanDirectImageHost} {
 		resp, err := client.Get("https://" + host + "/api/pricing")
@@ -126,7 +126,7 @@ func fetchCangyuanPrices(client *http.Client) ([]CangyuanModel, error) {
 			}
 			continue
 		}
-		return parseCangyuanCatalog(raw)
+		return raw, nil
 	}
 	return nil, lastErr
 }

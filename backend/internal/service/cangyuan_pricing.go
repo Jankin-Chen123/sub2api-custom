@@ -25,14 +25,20 @@ type CangyuanPricing struct {
 	Prices      map[string]float64 `json:"prices"`
 }
 
-type CangyuanPriceRow struct {
-	Key       string  `json:"key"`
-	Model     string  `json:"model"`
-	Channel   string  `json:"channel"`
-	Tier      string  `json:"tier"`
-	Premium   bool    `json:"premium"`
+type cyPriceVariant struct {
 	Cost      float64 `json:"cost"`
 	Automatic float64 `json:"automatic"`
+}
+
+type CangyuanPriceRow struct {
+	Variants  []cyPriceVariant `json:"variants,omitempty"`
+	Key       string           `json:"key"`
+	Model     string           `json:"model"`
+	Channel   string           `json:"channel"`
+	Tier      string           `json:"tier"`
+	Premium   bool             `json:"premium"`
+	Cost      float64          `json:"cost"`
+	Automatic float64          `json:"automatic"`
 }
 
 type CangyuanPricingView struct {
@@ -107,6 +113,7 @@ func cangyuanPriceKey(model, channel, tier, quality string) string {
 
 func cangyuanPriceRows(models []CangyuanModel, cfg *config.Config) ([]CangyuanPriceRow, error) {
 	rows := []CangyuanPriceRow{}
+	index := map[string]int{}
 	for _, m := range models {
 		for _, ch := range m.Channels {
 			tiers := []string{""}
@@ -123,15 +130,40 @@ func cangyuanPriceRows(models []CangyuanModel, cfg *config.Config) ([]CangyuanPr
 			}
 			for _, quality := range qualities {
 				for _, tier := range tiers {
-					cost, _, err := ch.unitCost(CangyuanImageRequest{Size: CangyuanTierSize(tier, ""), Quality: quality})
-					if err != nil {
-						return nil, err
+					cost := ch.Fixed
+					if ch.Channel == CangyuanNative {
+						var err error
+						cost, _, err = ch.unitCost(CangyuanImageRequest{Size: CangyuanTierSize(tier, ""), Quality: quality})
+						if err != nil {
+							return nil, err
+						}
 					}
 					quote, err := cangyuanTierQuote(cfg, ch.Channel, tier, cost)
 					if err != nil {
 						return nil, err
 					}
-					rows = append(rows, CangyuanPriceRow{Key: cangyuanPriceKey(m.Model, ch.Channel, tier, quality), Model: m.Model, Channel: ch.Channel, Tier: tier, Premium: quality != "", Cost: cost, Automatic: quote.ActualCost})
+					row := CangyuanPriceRow{Key: cangyuanPriceKey(m.Model, ch.Channel, tier, quality), Model: m.Model, Channel: ch.Channel, Tier: tier, Premium: quality != "", Cost: cost, Automatic: quote.ActualCost}
+					// Multiple sources can share a single system selling price.
+					// Use the highest purchase cost as the safe override floor.
+					if i, ok := index[row.Key]; ok {
+						current := &rows[i]
+						if current.Cost == row.Cost {
+							continue
+						}
+						if len(current.Variants) == 0 {
+							current.Variants = []cyPriceVariant{{Cost: current.Cost, Automatic: current.Automatic}}
+						}
+						variant := cyPriceVariant{Cost: cost, Automatic: quote.ActualCost}
+						if !slices.Contains(current.Variants, variant) {
+							current.Variants = append(current.Variants, variant)
+						}
+						if current.Cost < row.Cost {
+							current.Cost, current.Automatic = row.Cost, row.Automatic
+						}
+					} else {
+						index[row.Key] = len(rows)
+						rows = append(rows, row)
+					}
 				}
 			}
 		}
@@ -144,9 +176,23 @@ func (s *SettingService) CangyuanPricingView(ctx context.Context) (*CangyuanPric
 	if err != nil {
 		return nil, err
 	}
-	models, err := cyPublicCatalog.load(ctx)
+	models, err := s.cyPrices().load(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// Use the same authorized listings as actual quotes. A disabled upstream
+	// source must never set the floor for a manual price.
+	if r := s.cyRoutes; r != nil && r.accounts != nil {
+		accounts, e := r.accounts.FindByExtraField(ctx, AccountPurposeExtraKey, AccountPurposeImageOnly)
+		if e != nil {
+			return nil, e
+		}
+		if len(accounts) > 0 {
+			models, e = r.forGroup(ctx, accounts, models)
+			if e != nil {
+				return nil, e
+			}
+		}
 	}
 	rows, err := cangyuanPriceRows(models, s.cfg)
 	if err != nil {
