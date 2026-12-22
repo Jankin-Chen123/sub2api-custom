@@ -150,7 +150,8 @@ func parseCangyuanListing(l cyListing) (CangyuanChannel, bool) {
 		// below. Older catalogs can omit the name on dedicated pixel listings.
 		signature := strings.TrimSpace(l.Signature)
 		legacy := signature == "img:tiered_expr:pixel_native" || signature == "img:tiered_expr:pixel_third_party"
-		if !strings.HasPrefix(signature, "img:tiered_expr:") || (!isThirdPartyListing(l.Name) && !(legacy && strings.TrimSpace(l.Name) == "")) {
+		unnamedLegacy := legacy && strings.TrimSpace(l.Name) == ""
+		if !strings.HasPrefix(signature, "img:tiered_expr:") || (!isThirdPartyListing(l.Name) && !unnamedLegacy) {
 			return ch, false
 		}
 		ch.Channel = CangyuanNative

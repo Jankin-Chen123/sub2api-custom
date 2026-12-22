@@ -59,7 +59,7 @@ func (c cyRouteClient) get(ctx context.Context, path, token string, uid int64, o
 	if err != nil {
 		return errCyRead
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == 401 || res.StatusCode == 403 {
 		return errCyAuth
 	}
