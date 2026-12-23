@@ -4,6 +4,7 @@ import (
 	"container/list"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -136,6 +137,7 @@ func (e adaptiveSchedulerEWMA) ptr() *float64 {
 
 type adaptiveSchedulerStats struct {
 	migrationStats adaptiveMigrationStats
+	dirty          atomic.Bool
 	mu             sync.RWMutex
 	series         map[adaptiveSchedulerStatsKey]*list.Element
 	lru            list.List
@@ -168,6 +170,7 @@ func (s *adaptiveSchedulerStats) record(now time.Time, key adaptiveSchedulerStat
 	defer s.mu.Unlock()
 
 	s.counts.add(sample.outcome)
+	s.dirty.Store(true)
 	if key.accountID <= 0 || key.model == "" {
 		return
 	}

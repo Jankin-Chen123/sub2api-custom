@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -18,6 +19,8 @@ type accountHealthViewRepoStub struct {
 	service.ChannelMonitorRepository
 	service.ChannelMonitorAccountProbeResultRepository
 	service.ChannelMonitorAccountHealthRepository
+	reads     int
+	fail      bool
 	monitor   *service.ChannelMonitor
 	snapshots []*service.ChannelMonitorAccountHealthSnapshot
 }
@@ -34,6 +37,10 @@ func (r *accountHealthViewRepoStub) ListAccountHealthSnapshotsForMonitor(_ conte
 }
 
 func (r *accountHealthViewRepoStub) ListAccountHealthSnapshots(_ context.Context, group *int64, provider, model string, limit int) ([]*service.ChannelMonitorAccountHealthSnapshot, error) {
+	r.reads++
+	if r.fail {
+		return nil, service.ErrChannelMonitorNotFound
+	}
 	if group != nil || provider != "" || model != "" || limit != 1000 {
 		return nil, service.ErrChannelMonitorNotFound
 	}
@@ -100,4 +107,31 @@ func TestChannelMonitorAccountHealthHandlerRejectsUnknownModel(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Contains(t, recorder.Body.String(), `"items":[]`)
+}
+
+func TestChannelMonitorAccountHealthOverviewCache(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		repo := &accountHealthViewRepoStub{fail: true, snapshots: []*service.ChannelMonitorAccountHealthSnapshot{
+			{AccountID: 42, HealthState: service.ChannelMonitorHealthStateHealthy, ExpiresAt: time.Now().Add(time.Second)},
+		}}
+		svc := service.NewChannelMonitorService(repo, nil)
+		svc.SetAccountProbeResultRepository(repo)
+		h := NewChannelMonitorHandler(svc)
+		router := gin.New()
+		router.GET("/health", h.AllAccountHealth)
+		get := func() *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+			return w
+		}
+		require.NotEqual(t, http.StatusOK, get().Code)
+		repo.fail = false
+		require.Contains(t, get().Body.String(), `"stale":false`)
+		time.Sleep(2 * time.Second)
+		require.Contains(t, get().Body.String(), `"stale":true`)
+		require.Equal(t, 2, repo.reads)
+		time.Sleep(4 * time.Second)
+		require.Equal(t, http.StatusOK, get().Code)
+		require.Equal(t, 3, repo.reads)
+	})
 }

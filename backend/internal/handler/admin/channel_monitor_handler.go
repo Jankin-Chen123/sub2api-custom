@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
@@ -30,6 +31,9 @@ const (
 // ChannelMonitorHandler 渠道监控管理后台 handler。
 type ChannelMonitorHandler struct {
 	monitorService *service.ChannelMonitorService
+	overviewMu     sync.Mutex
+	overviewUntil  time.Time
+	overviewItems  []*service.ChannelMonitorAccountHealthSnapshot
 }
 
 // NewChannelMonitorHandler 创建 handler。
@@ -503,6 +507,9 @@ func (h *ChannelMonitorHandler) Run(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
+	h.overviewMu.Lock()
+	h.overviewUntil = time.Time{}
+	h.overviewMu.Unlock()
 	out := make([]channelMonitorCheckResultResponse, 0, len(results))
 	for _, r := range results {
 		out = append(out, checkResultToResponse(r))
@@ -533,8 +540,27 @@ func (h *ChannelMonitorHandler) History(c *gin.Context) {
 
 // AllAccountHealth returns the latest shared snapshots in one bounded admin read.
 func (h *ChannelMonitorHandler) AllAccountHealth(c *gin.Context) {
-	items, err := h.monitorService.ListAccountHealthSnapshots(c.Request.Context(), nil, "", "", 1000)
+	items, err := h.accountHealthOverview(c.Request.Context())
 	writeAccountHealth(c, items, err)
+}
+
+// Only the unfiltered admin overview is shared. Re-evaluate expiry on every
+// response, including cache hits. Scoped reads still enforce monitor membership.
+func (h *ChannelMonitorHandler) accountHealthOverview(ctx context.Context) ([]*service.ChannelMonitorAccountHealthSnapshot, error) {
+	h.overviewMu.Lock()
+	defer h.overviewMu.Unlock()
+	if time.Now().Before(h.overviewUntil) {
+		return h.overviewItems, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	items, err := h.monitorService.ListAccountHealthSnapshots(ctx, nil, "", "", 1000)
+	if err != nil {
+		return nil, err
+	}
+	h.overviewItems = items
+	h.overviewUntil = time.Now().Add(5 * time.Second)
+	return items, nil
 }
 
 // AccountHealth GET /api/v1/admin/channel-monitors/:id/account-health

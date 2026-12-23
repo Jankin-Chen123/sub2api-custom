@@ -95,7 +95,9 @@ type gatewayAdaptiveScheduler struct {
 	refreshing       atomic.Bool
 	statsLoaded      atomic.Bool
 	statsPersisting  atomic.Bool
-	statsPersistedAt atomic.Int64
+	statsLoading     atomic.Bool
+	statsRetryReadAt atomic.Int64
+	statsNextWrite   time.Time // owned by the single statsPersisting worker
 	mu               sync.Mutex
 	stats            adaptiveSchedulerStats
 	supplier         gatewaySupplierCircuit
