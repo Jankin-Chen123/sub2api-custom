@@ -56,6 +56,24 @@ describe('线路状态', () => {
     await vi.advanceTimersByTimeAsync(60000)
     expect(status).toHaveBeenCalledTimes(2)
   })
+  it('按上游模型展示跨分组的真实表现，缺少 TPS 时不显示零值', async ({ onTestFinished }) => {
+    status.mockResolvedValueOnce({ ...fixture, recent_models: [
+      { account_id: 1, model: 'gpt-5.3-codex', semantic_ttft_ms: 1234, tps: 45.67, attempts: 8, completed: 7 },
+      { account_id: 2, model: 'gpt-5.4', attempts: 0, completed: 0 }
+    ] })
+    const w = render()
+    onTestFinished(() => w.unmount())
+    await flushPromises()
+    await w.findAll('[data-test="route-model"]').find(b => b.text().includes('gpt-5.3') && b.text().includes('部分异常'))!.trigger('click')
+    expect(w.get('[data-test="route-details"]').text()).toContain('45.7')
+    await w.setProps({ performanceOnly: true })
+    expect(w.text()).toContain('星河 · 标准')
+    expect(w.text()).toContain('1,234 ms')
+    expect(w.text()).toContain('87.5%')
+    expect(w.text()).toContain('—')
+    await w.get('input[type=search]').setValue('gpt-5.4')
+    expect(w.text()).not.toContain('45.7')
+  })
   it('刷新失败时保留上次结果，不透传原始报错', async ({ onTestFinished }) => {
     const w = render()
     onTestFinished(() => w.unmount())

@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { mount, RouterLinkStub } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ChannelMonitor } from '@/api/admin/channelMonitor'
@@ -41,19 +41,21 @@ function makeMonitor(overrides: Partial<ChannelMonitor> = {}): ChannelMonitor {
 }
 
 describe('MonitorActionsCell duplicate action', () => {
-  it('emits the selected monitor when account health is clicked', async () => {
+  it('links directly to route health for the selected monitor', () => {
     const row = makeMonitor()
     const wrapper = mount(MonitorActionsCell, {
+      global: { stubs: { RouterLink: RouterLinkStub } },
       props: { row, running: false, duplicating: false },
     })
 
-    await wrapper.get('[data-testid="monitor-account-health"]').trigger('click')
-
-    expect(wrapper.emitted('account-health')).toEqual([[row]])
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({
+      name: 'AdminChannelRoutes', query: { view: 'health', monitor: '42' }
+    })
   })
 
   it('hides account health for quota-only monitors', () => {
     const wrapper = mount(MonitorActionsCell, {
+      global: { stubs: { RouterLink: RouterLinkStub } },
       props: { row: makeMonitor({ check_mode: 'quota' }), running: false, duplicating: false },
     })
 
@@ -63,6 +65,7 @@ describe('MonitorActionsCell duplicate action', () => {
   it('emits the selected monitor when duplicate is clicked', async () => {
     const row = makeMonitor()
     const wrapper = mount(MonitorActionsCell, {
+      global: { stubs: { RouterLink: RouterLinkStub } },
       props: { row, running: false, duplicating: false },
     })
 
@@ -73,6 +76,7 @@ describe('MonitorActionsCell duplicate action', () => {
 
   it('disables the action while the same monitor is being duplicated', () => {
     const wrapper = mount(MonitorActionsCell, {
+      global: { stubs: { RouterLink: RouterLinkStub } },
       props: { row: makeMonitor(), running: false, duplicating: true },
     })
     const button = wrapper.get('[data-testid="monitor-duplicate"]')
@@ -84,6 +88,7 @@ describe('MonitorActionsCell duplicate action', () => {
 
   it('disables the action when the stored API key cannot be decrypted', () => {
     const wrapper = mount(MonitorActionsCell, {
+      global: { stubs: { RouterLink: RouterLinkStub } },
       props: {
         row: makeMonitor({ api_key_decrypt_failed: true }),
         running: false,

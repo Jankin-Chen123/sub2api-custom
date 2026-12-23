@@ -22,7 +22,8 @@ type routeEvidenceReader interface {
 }
 
 type RouteStatus struct {
-	Accounts []RouteAccount `json:"accounts"`
+	Accounts     []RouteAccount                   `json:"accounts"`
+	RecentModels []AdaptiveSchedulerModelSnapshot `json:"recent_models"`
 }
 
 type RouteSchedule struct {
@@ -91,12 +92,30 @@ func (s *OpsService) AdaptiveRouteStatus(ctx context.Context, settings *SettingS
 	}
 	policy := config.config.SupplierCircuit
 	result := &RouteStatus{Accounts: buildRouteStatus(ctx, settings, s.openAIGatewayService, accounts, evidence, now, policy)}
+	settings.ensureAdaptiveSchedulerStatsLoaded()
+	result.RecentModels = routePerformance(accounts, settings.adaptiveScheduler.stats.snapshot(now).RecentModels)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	cache.value = result
 	cache.expires = now.Add(5 * time.Second)
 	return result, nil
+}
+
+// Report the mapped upstream model across groups, never a deleted account or a credential.
+func routePerformance(accounts []Account, recent []AdaptiveSchedulerModelSnapshot) []AdaptiveSchedulerModelSnapshot {
+	byID := make(map[int64]*Account, len(accounts))
+	for i := range accounts {
+		byID[accounts[i].ID] = &accounts[i]
+	}
+	out := make([]AdaptiveSchedulerModelSnapshot, 0, len(recent))
+	for _, row := range recent {
+		a := byID[row.AccountID]
+		if a != nil && a.Platform == row.Platform && routeModelName(a, row.Model) != "" {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // Only a hostname leaves the server. Never expose URL paths, query strings,

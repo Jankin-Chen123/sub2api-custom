@@ -194,7 +194,6 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 	band := w.band
 	m.mu.Unlock()
 	sc.decision.Reason = "slow_sticky_no_peer"
-	sc.trace(base.ID, "slow_sticky", 0, adaptiveSchedulerEvidence{exactLatency: baseline})
 	sc.decision.BaselineAccountID = base.ID
 	sc.decision.ProposedAccountID = base.ID
 	baseRate, known := adaptiveSchedulerRate(base, now)
@@ -261,10 +260,8 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 	for _, p := range peers {
 		load := loads[p.account.ID]
 		if !adaptiveSchedulerAccountReady(adaptiveSchedulerCandidate{account: p.account, load: load}) || load.WaitingCount > 0 {
-			sc.trace(p.account.ID, "busy", 0, adaptiveSchedulerEvidence{exactLatency: p.ms})
 			continue
 		}
-		sc.trace(p.account.ID, "eligible", 0, adaptiveSchedulerEvidence{exactLatency: p.ms})
 		if target == nil || p.ms < best {
 			target, best = p.account, p.ms
 		}

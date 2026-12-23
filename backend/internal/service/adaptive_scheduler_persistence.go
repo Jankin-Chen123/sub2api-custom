@@ -41,10 +41,9 @@ type adaptivePersistedSeries struct {
 	LastLatency time.Time
 }
 type adaptivePersistedStats struct {
-	SavedAt   time.Time
-	Counts    adaptiveSchedulerAttemptCounts
-	Decisions []AdaptiveSchedulerDecision
-	Series    []adaptivePersistedSeries
+	SavedAt time.Time
+	Counts  adaptiveSchedulerAttemptCounts
+	Series  []adaptivePersistedSeries
 }
 
 func persistFeatures(f adaptiveSchedulerFeatures) adaptivePersistedFeatures {
@@ -57,14 +56,7 @@ func (f adaptivePersistedFeatures) features() adaptiveSchedulerFeatures {
 func (s *adaptiveSchedulerStats) persistentSnapshot(now time.Time) adaptivePersistedStats {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := adaptivePersistedStats{SavedAt: now, Counts: s.counts, Decisions: make([]AdaptiveSchedulerDecision, 0, adaptiveSchedulerMaxDecisions)}
-	start := s.nDecision - int64(adaptiveSchedulerMaxDecisions)
-	if start < 0 {
-		start = 0
-	}
-	for i := start; i < s.nDecision; i++ {
-		out.Decisions = append(out.Decisions, s.decisions[i%adaptiveSchedulerMaxDecisions])
-	}
+	out := adaptivePersistedStats{SavedAt: now, Counts: s.counts}
 	for element := s.lru.Front(); element != nil; element = element.Next() {
 		series, ok := element.Value.(*adaptiveSchedulerSeries)
 		if !ok || now.Sub(series.lastSeen) > adaptiveSchedulerSeriesTTL {
@@ -102,10 +94,6 @@ func (s *SettingService) ensureAdaptiveSchedulerStatsLoaded() {
 			return
 		}
 		runtime.stats.counts = snap.Counts
-		for _, d := range snap.Decisions {
-			runtime.stats.decisions[runtime.stats.nDecision%adaptiveSchedulerMaxDecisions] = d
-			runtime.stats.nDecision++
-		}
 		for _, item := range snap.Series {
 			if item.AccountID <= 0 || item.Model == "" || now.Sub(item.LastSeen) > adaptiveSchedulerSeriesTTL {
 				continue

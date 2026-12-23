@@ -1,7 +1,8 @@
 <template>
   <div class="p-5 sm:p-6" data-test="channel-route-status">
+    <p class="mb-4 text-sm leading-6 text-gray-500 dark:text-gray-400">{{ label(performanceOnly ? 'performanceHint' : 'overviewHint') }}</p>
     <div class="mb-5 flex flex-wrap items-center gap-3">
-      <div class="flex w-full rounded-lg bg-gray-100 p-1 dark:bg-dark-900 sm:w-auto">
+      <div v-if="!performanceOnly" class="flex w-full rounded-lg bg-gray-100 p-1 dark:bg-dark-900 sm:w-auto">
         <button v-for="v in views" :key="v" type="button" class="view" :data-test="'view-' + v" :aria-pressed="view === v" @click="view = v">
           {{ label(v) }}
         </button>
@@ -10,7 +11,7 @@
         <Icon name="search" size="sm" class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" aria-hidden="true" />
         <input v-model="query" type="search" class="input w-full pl-9 text-sm" :placeholder="label('search')" :aria-label="label('search')" @keydown.enter.prevent />
       </label>
-      <label class="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm">
+      <label v-if="!performanceOnly" class="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap text-sm">
         <input v-model="issues" type="checkbox" class="h-4 w-4 rounded border-gray-300 accent-primary-600" />
         {{ label('issues') }}
       </label>
@@ -21,11 +22,12 @@
     </div>
     <p v-if="error" role="alert" class="mb-4 text-sm text-amber-700 dark:text-amber-400">{{ label(accounts ? 'stale' : 'failedLoad') }}</p>
     <p v-if="!accounts && busy" class="py-8 text-center text-sm" role="status">{{ t('common.loading') }}</p>
-    <div v-if="accounts && !groups.length" class="py-10 text-center text-sm text-gray-500">
+    <RoutePerformance v-if="performanceOnly && accounts" :rows="performance" :accounts="accounts" :query="query" @reset="query = ''" />
+    <div v-else-if="accounts && !groups.length" class="py-10 text-center text-sm text-gray-500">
       {{ label(!accounts.length ? 'empty' : 'none') }}
       <button v-if="query || issues" type="button" class="ml-2 text-primary-700 dark:text-primary-300" @click="query = ''; issues = false">{{ label('reset') }}</button>
     </div>
-    <div class="space-y-4">
+    <div v-if="!performanceOnly" class="space-y-4">
       <section v-for="group in groups" :key="view + group.key" class="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-600" data-test="route-group">
         <button v-if="view !== 'account'" type="button" class="group-heading" :aria-expanded="!closed.has(groupKey(group))" @click="toggle(closed, groupKey(group))">
           <Icon name="chevronDown" size="sm" class="shrink-0 transition-transform" :class="{ '-rotate-90': closed.has(groupKey(group)) }" aria-hidden="true" />
@@ -61,7 +63,7 @@
                 </button>
               </div>
               <div v-if="selected(group, row)" class="col-span-full">
-                <RouteModelDetail :account="row.account" :model="selected(group, row)!" @close="closeDetails(group, row)" />
+                <RouteModelDetail :account="row.account" :model="selected(group, row)!" :performance="modelPerformance(row.account, selected(group, row)!)" @close="closeDetails(group, row)" />
               </div>
             </div>
           </div>
@@ -75,11 +77,18 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
-import { adaptiveSchedulerAPI, type RouteAccount, type RouteModel } from '@/api/admin/adaptiveScheduler'
+import { adaptiveSchedulerAPI, type AdaptiveModel, type RouteAccount, type RouteModel } from '@/api/admin/adaptiveScheduler'
 import { accountHealth, eligibility, health, isIssue, modelStatus, routeGroups, type RouteGroup, type RouteRow, type RouteView } from './routeStatus'
+import RoutePerformance from './RoutePerformance.vue'
 import RouteBadge from './RouteBadge.vue'
 import RouteModelDetail from './RouteModelDetail.vue'
 
+defineProps<{ performanceOnly?: boolean }>()
+const performance = shallowRef<AdaptiveModel[]>([])
+function modelPerformance(account: RouteAccount, model: RouteModel) {
+  const name = (model.upstream || model.name).toLowerCase()
+  return performance.value.find(row => row.account_id === account.id && row.model.toLowerCase() === name)
+}
 const { t } = useI18n()
 const label = (key: string) => t('admin.channelRoutes.' + key)
 const views = ['line', 'account', 'model'] as const
@@ -139,6 +148,7 @@ async function refresh() {
     if (request.signal.aborted) return
     if (!Array.isArray(data.accounts)) throw new Error('Invalid status')
     accounts.value = data.accounts
+    performance.value = data.recent_models ?? []
     error.value = false
   } catch {
     if (!request.signal.aborted) error.value = true

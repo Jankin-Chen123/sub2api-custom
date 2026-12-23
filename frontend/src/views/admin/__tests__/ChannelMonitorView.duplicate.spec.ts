@@ -108,6 +108,7 @@ function mountView() {
   return mount(ChannelMonitorView, {
     global: {
       stubs: {
+        RouterLink: true,
         AppLayout: AppLayoutStub,
         TablePageLayout: TablePageLayoutStub,
         DataTable: DataTableStub,

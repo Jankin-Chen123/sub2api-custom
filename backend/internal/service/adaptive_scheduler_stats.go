@@ -9,7 +9,6 @@ import (
 
 const (
 	adaptiveSchedulerMaxSeries     = 4096
-	adaptiveSchedulerMaxDecisions  = 64
 	adaptiveSchedulerMaxModelViews = 50
 	adaptiveSchedulerSeriesTTL     = 2 * time.Hour
 	adaptiveSchedulerEWMAAlpha     = 0.20
@@ -23,17 +22,12 @@ type AdaptiveSchedulerTelemetry struct {
 	Applied         int64                            `json:"applied"`
 	Explorations    int64                            `json:"explorations"`
 	TrackedSeries   int                              `json:"tracked_series"`
-	RecentDecisions []AdaptiveSchedulerDecision      `json:"recent_decisions"`
 	RecentModels    []AdaptiveSchedulerModelSnapshot `json:"recent_models"`
 	SupplierCircuit GatewaySupplierCircuitTelemetry  `json:"supplier_circuit"`
 }
 
 type AdaptiveSchedulerDecision struct {
-	Candidates        []AdaptiveCandidateTrace  `json:"candidates,omitempty"`
-	UsageID           string                    `json:"usage_id,omitempty"`
 	ProbeHealthUsed   bool                      `json:"probe_health_used,omitempty"`
-	RequestID         string                    `json:"request_id,omitempty"`
-	At                time.Time                 `json:"at"`
 	GroupID           int64                     `json:"group_id"`
 	Platform          string                    `json:"platform"`
 	Model             string                    `json:"model"`
@@ -146,11 +140,11 @@ type adaptiveSchedulerStats struct {
 	series         map[adaptiveSchedulerStatsKey]*list.Element
 	lru            list.List
 	counts         adaptiveSchedulerAttemptCounts
-	decisions      [adaptiveSchedulerMaxDecisions]AdaptiveSchedulerDecision
-	nDecision      int64
-	nDiff          int64
-	nApplied       int64
-	nExplore       int64
+
+	nDecision int64
+	nDiff     int64
+	nApplied  int64
+	nExplore  int64
 }
 
 func (c *adaptiveSchedulerAttemptCounts) add(outcome adaptiveSchedulerOutcome) {
@@ -179,24 +173,29 @@ func (s *adaptiveSchedulerStats) record(now time.Time, key adaptiveSchedulerStat
 	}
 
 	s.pruneExpired(now)
-	s.recordSeries(now, key, sample)
+	// Aggregates drop the stream flag. Keep the observed rate from the original request.
+	var tps float64
+	if key.features.stream {
+		tps = sample.throughput()
+	}
+	s.recordSeries(now, key, sample, tps)
 	if key.features.protocol != "" {
 		broad := key.features.broader()
 		if broad != key.features {
 			key.features = broad
-			s.recordSeries(now, key, sample)
+			s.recordSeries(now, key, sample, tps)
 		}
 		// One scoped aggregate covers warm/cold and streaming/non-streaming
 		// failures. The final all-groups aggregate is for telemetry only.
 		key.features = adaptiveSchedulerFeatures{protocol: key.features.protocol, routeOnly: true}
-		s.recordSeries(now, key, sample)
+		s.recordSeries(now, key, sample, tps)
 		key.groupID = 0
 		key.features = adaptiveSchedulerFeatures{}
-		s.recordSeries(now, key, sample)
+		s.recordSeries(now, key, sample, tps)
 	}
 }
 
-func (s *adaptiveSchedulerStats) recordSeries(now time.Time, key adaptiveSchedulerStatsKey, sample adaptiveSchedulerObservation) {
+func (s *adaptiveSchedulerStats) recordSeries(now time.Time, key adaptiveSchedulerStatsKey, sample adaptiveSchedulerObservation, tps float64) {
 	if s.series == nil {
 		s.series = make(map[adaptiveSchedulerStatsKey]*list.Element)
 	}
@@ -241,14 +240,12 @@ func (s *adaptiveSchedulerStats) recordSeries(now time.Time, key adaptiveSchedul
 	case adaptiveSchedulerCompleted:
 		series.failures = 0
 		series.bad.add(0)
-		if key.features.stream {
-			if v := sample.throughput(); v > 0 {
-				if now.Sub(series.lastTPS) > adaptiveSchedulerSeriesTTL {
-					series.tps = adaptiveSchedulerEWMA{}
-				}
-				series.tps.add(v)
-				series.lastTPS = now
+		if tps > 0 && !key.features.routeOnly {
+			if now.Sub(series.lastTPS) > adaptiveSchedulerSeriesTTL {
+				series.tps = adaptiveSchedulerEWMA{}
 			}
+			series.tps.add(tps)
+			series.lastTPS = now
 		}
 		if (key.features.stream && sample.semanticTTFTMs > 0) || (!key.features.stream && sample.durationMs > 0) {
 			series.lastLatency = now
@@ -354,7 +351,6 @@ func (s *adaptiveSchedulerStats) recordDecision(d AdaptiveSchedulerDecision) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.decisions[s.nDecision%adaptiveSchedulerMaxDecisions] = d
 	s.nDecision++
 	if d.ProposedAccountID > 0 && d.ProposedAccountID != d.SelectedAccountID {
 		s.nDiff++
@@ -376,22 +372,22 @@ func (s *adaptiveSchedulerStats) snapshot(now time.Time) AdaptiveSchedulerTeleme
 		adaptiveSchedulerAttemptCounts: s.counts,
 		Decisions:                      s.nDecision, Differences: s.nDiff, Applied: s.nApplied,
 		Explorations: s.nExplore, TrackedSeries: len(s.series),
-		RecentDecisions: make([]AdaptiveSchedulerDecision, 0, min(s.nDecision, adaptiveSchedulerMaxDecisions)),
-		RecentModels:    make([]AdaptiveSchedulerModelSnapshot, 0, adaptiveSchedulerMaxModelViews),
-	}
-	for index := s.nDecision - 1; index >= 0 && len(result.RecentDecisions) < adaptiveSchedulerMaxDecisions; index-- {
-		result.RecentDecisions = append(result.RecentDecisions, s.decisions[index%adaptiveSchedulerMaxDecisions])
+		RecentModels: make([]AdaptiveSchedulerModelSnapshot, 0, adaptiveSchedulerMaxModelViews),
 	}
 	for element := s.lru.Front(); element != nil && len(result.RecentModels) < adaptiveSchedulerMaxModelViews; element = element.Next() {
 		series, ok := element.Value.(*adaptiveSchedulerSeries)
 		if !ok || series.key.features.protocol != "" {
 			continue
 		}
+		var tps *float64
+		if now.Sub(series.lastTPS) <= adaptiveSchedulerSeriesTTL {
+			tps = series.tps.ptr()
+		}
 		result.RecentModels = append(result.RecentModels, AdaptiveSchedulerModelSnapshot{
 			AccountID: series.key.accountID, Platform: series.key.platform, Model: series.key.model,
 			adaptiveSchedulerAttemptCounts: series.counts,
 			SemanticTTFTMs:                 series.semantic.ptr(), FirstEventMs: series.firstEvent.ptr(),
-			TPS: series.tps.ptr(), DurationMs: series.duration.ptr(), CacheReadRatio: series.cacheRead.ptr(),
+			TPS: tps, DurationMs: series.duration.ptr(), CacheReadRatio: series.cacheRead.ptr(),
 			LastSeen: series.lastSeen,
 		})
 	}

@@ -136,3 +136,15 @@ func TestAdaptiveRouteDomains(t *testing.T) {
 	require.Empty(t, routeDomain(&a, ""))
 	require.Empty(t, safeRouteLabel(&a, "https://api.example.org/v1?key=hidden"))
 }
+
+func TestRoutePerformanceFiltersAccountAndModel(t *testing.T) {
+	a := routeFixture()
+	rows := routePerformance([]Account{a}, []AdaptiveSchedulerModelSnapshot{
+		{AccountID: 3, Platform: PlatformOpenAI, Model: "actual"},
+		{AccountID: 4, Platform: PlatformOpenAI, Model: "deleted"},
+		{AccountID: 3, Platform: PlatformAnthropic, Model: "another-platform"},
+		{AccountID: 3, Platform: PlatformOpenAI, Model: "sk-secret"},
+	})
+	require.Len(t, rows, 1)
+	require.Equal(t, "actual", rows[0].Model)
+}

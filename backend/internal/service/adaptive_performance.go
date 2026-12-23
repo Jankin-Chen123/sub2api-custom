@@ -54,22 +54,3 @@ func (o adaptiveSchedulerObservation) throughput() float64 {
 	}
 	return tps
 }
-
-type AdaptiveCandidateTrace struct {
-	AccountID int64   `json:"account_id"`
-	Reason    string  `json:"reason"`
-	Score     float64 `json:"score_delta,omitempty"`
-	TTFT      float64 `json:"ttft_ms,omitempty"`
-	TPS       float64 `json:"tps,omitempty"`
-}
-
-func (s *adaptiveSchedulerSelection) trace(id int64, reason string, score float64, e adaptiveSchedulerEvidence) {
-	if len(s.decision.Candidates) >= 16 {
-		return
-	}
-	t := AdaptiveCandidateTrace{AccountID: id, Reason: reason, Score: score, TPS: e.tps}
-	if s.request.features.stream {
-		t.TTFT = e.exactLatency
-	}
-	s.decision.Candidates = append(s.decision.Candidates, t)
-}

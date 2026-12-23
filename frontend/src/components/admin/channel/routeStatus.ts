@@ -1,4 +1,4 @@
-import type { RouteAccount, RouteModel, RouteSchedule } from '@/api/admin/adaptiveScheduler'
+import type { AdaptiveModel, RouteAccount, RouteModel, RouteSchedule } from '@/api/admin/adaptiveScheduler'
 
 export type RouteView = 'line' | 'account' | 'model'
 export type RouteRow = { account: RouteAccount; models: RouteModel[] }
@@ -82,4 +82,14 @@ export function routeGroups(accounts: RouteAccount[], view: RouteView, query: st
     )
   }
   return result.sort((a, b) => Number(isIssue(b.summary)) - Number(isIssue(a.summary)) || a.title.localeCompare(b.title))
+}
+
+export function performanceMetrics(row: AdaptiveModel, locale: string) {
+  const format = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 1 })
+  return [
+    { key: 'ttft', value: row.semantic_ttft_ms ? format(Math.round(row.semantic_ttft_ms)) + ' ms' : '—' },
+    { key: 'tps', value: row.tps ? format(row.tps) + ' TPS' : '—' },
+    { key: 'success', value: row.attempts ? format(100 * row.completed / row.attempts) + '%' : '—' },
+    { key: 'attempts', value: format(row.completed) + ' / ' + format(row.attempts) }
+  ]
 }

@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -84,12 +85,12 @@ func TestAdaptiveSchedulerOpenAILoadSelection(t *testing.T) {
 			selection.ReleaseFunc()
 
 			stats := settings.GetAdaptiveSchedulerStatus(ctx).Telemetry
-			require.Len(t, stats.RecentDecisions, 2)
-			require.Equal(t, "adaptive-fixture", stats.RecentDecisions[1].RequestID)
-			require.Equal(t, int64(71), stats.RecentDecisions[1].BaselineAccountID)
-			require.Equal(t, int64(75), stats.RecentDecisions[1].ProposedAccountID)
-			require.Equal(t, tc.expected, stats.RecentDecisions[1].SelectedAccountID)
-			require.Equal(t, tc.mode == AdaptiveSchedulerEnforce, stats.RecentDecisions[1].Applied)
+			require.EqualValues(t, 2, stats.Decisions)
+			require.Equal(t, tc.mode == AdaptiveSchedulerEnforce, stats.Applied > 0)
+			raw, err := json.Marshal(stats)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "recent_decisions")
+			require.NotContains(t, string(raw), "adaptive-fixture")
 		})
 	}
 }
@@ -561,11 +562,8 @@ func TestAdaptiveSchedulerPromotionCostChangeKeepsOrdinaryFallback(t *testing.T)
 				require.Equal(t, []int64{75}, released)
 			}
 			state := settings.adaptiveScheduler.stats.snapshot(time.Now())
-			require.Len(t, state.RecentDecisions, 1)
-			require.Equal(t, int64(71), state.RecentDecisions[0].BaselineAccountID)
-			require.Equal(t, int64(75), state.RecentDecisions[0].ProposedAccountID)
-			require.Equal(t, "cost_guard", state.RecentDecisions[0].Reason)
-			require.False(t, state.RecentDecisions[0].Applied, "ordinary fallback does not count as an adaptive choice")
+			require.EqualValues(t, 1, state.Decisions)
+			require.Zero(t, state.Applied, "ordinary fallback does not count as an adaptive choice")
 		})
 	}
 }

@@ -17,6 +17,14 @@ func TestAdaptivePerformanceSignals(t *testing.T) {
 	for range 5 {
 		stats.record(now, key, sample)
 	}
+	rows := stats.snapshot(now).RecentModels
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].TPS, "streaming throughput must reach the cross-group model view")
+	require.Equal(t, 50.0, *rows[0].TPS)
+	nonStream := key
+	nonStream.features.stream = false
+	stats.record(now, nonStream, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, durationMs: 4000, semanticTTFTMs: 1000, outputTokens: 600})
+	require.Equal(t, 50.0, *stats.snapshot(now).RecentModels[0].TPS)
 	e := stats.evidenceLocked(now, key)
 	require.Equal(t, 50.0, e.tps)
 	other := key

@@ -11,6 +11,12 @@
       <div><dt>{{ label('schedule') }}</dt><dd><RouteBadge :value="eligibility(model, model)" /></dd></div>
       <div v-if="until"><dt>{{ label('until') }}</dt><dd>{{ until }}</dd></div>
     </dl>
+    <div v-if="performance" class="flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-gray-200 pt-3 text-xs dark:border-dark-700">
+      <strong>{{ label('actual') }}</strong>
+      <span v-for="metric in performanceMetrics(performance, locale)" :key="metric.key">
+        {{ label(metric.key) }} <b class="tabular-nums">{{ metric.value }}</b>
+      </span>
+    </div>
     <ul v-if="model.scopes.length" class="space-y-2 border-t border-gray-200 pt-3 dark:border-dark-700">
       <li v-for="(scope, index) in model.scopes" :key="index" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5">
         <span v-if="scope.group || scope.group_id" class="break-all font-medium">{{ scope.group || t('admin.channelRoutes.groupsFallback', { id: scope.group_id }) }}</span>
@@ -31,10 +37,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { RouteAccount, RouteModel } from '@/api/admin/adaptiveScheduler'
+import type { AdaptiveModel, RouteAccount, RouteModel } from '@/api/admin/adaptiveScheduler'
 import RouteBadge from './RouteBadge.vue'
-import { eligibility, health } from './routeStatus'
-const props = defineProps<{ account: RouteAccount; model: RouteModel }>()
+import { eligibility, health, performanceMetrics } from './routeStatus'
+const props = defineProps<{ account: RouteAccount; model: RouteModel; performance?: AdaptiveModel }>()
 defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
 const label = (key: string) => t('admin.channelRoutes.' + key)

@@ -34,33 +34,6 @@ export interface SupplierCircuitTelemetry {
   half_open_attempts: number
   recovered: number
 }
-export interface AdaptiveDecision {
-  at: string
-  request_id?: string
-  group_id: number
-  platform: string
-  model: string
-  protocol: string
-  mode: AdaptiveMode
-  profile: AdaptiveProfile
-  candidate_count: number
-  baseline_account_id: number
-  proposed_account_id: number
-  selected_account_id: number
-  applied: boolean
-  probe_health_used?: boolean
-  exploration: boolean
-  reason: string
-  candidates?: AdaptiveCandidateTrace[]
-  usage_id?: string
-}
-export interface AdaptiveCandidateTrace {
-  account_id: number
-  reason: string
-  score_delta?: number
-  ttft_ms?: number
-  tps?: number
-}
 export interface AdaptiveModel {
   account_id: number
   platform: string
@@ -90,7 +63,6 @@ export interface AdaptiveTelemetry {
   applied: number
   explorations: number
   tracked_series: number
-  recent_decisions: AdaptiveDecision[]
   recent_models: AdaptiveModel[]
   supplier_circuit?: SupplierCircuitTelemetry
 }
@@ -127,9 +99,11 @@ export interface RouteAccount extends RouteSchedule {
   models: RouteModel[]
 }
 
+export interface RouteStatus { accounts: RouteAccount[]; recent_models?: AdaptiveModel[] }
+
 export const adaptiveSchedulerAPI = {
-  async status(signal?: AbortSignal): Promise<{ accounts: RouteAccount[] }> {
-    const { data } = await apiClient.get<{ accounts: RouteAccount[] }>('/admin/settings/adaptive-scheduler/status', { signal })
+  async status(signal?: AbortSignal): Promise<RouteStatus> {
+    const { data } = await apiClient.get<RouteStatus>('/admin/settings/adaptive-scheduler/status', { signal })
     return data
   },
   async get(): Promise<AdaptiveSchedulerState> {

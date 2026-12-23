@@ -462,9 +462,7 @@ func TestAdaptiveOptionalPlannerSharesTextAffinity(t *testing.T) {
 				require.Equal(t, a.ID, pinned.Account.ID)
 				pinned.ReleaseFunc()
 				selectPlan(prepare(), b.ID)
-				decision := settings.adaptiveScheduler.stats.snapshot(time.Now()).RecentDecisions[0]
-				require.Equal(t, "slow_sticky_trial", decision.Reason)
-				require.True(t, decision.Applied)
+				require.Positive(t, settings.adaptiveScheduler.stats.snapshot(time.Now()).Applied)
 			} else {
 				selectPlan(prepare(), a.ID)
 			}

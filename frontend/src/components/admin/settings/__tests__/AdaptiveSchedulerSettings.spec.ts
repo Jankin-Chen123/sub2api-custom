@@ -14,10 +14,6 @@ function fixture(): AdaptiveSchedulerState {
       group_overrides: { '99': { mode: 'off', profile: 'economy', rollout_percent: 0, max_cost_premium_percent: 0 } } },
     telemetry: { attempts: 12, completed: 8, failed: 1, incomplete: 2, canceled: 1, ignored: 0,
       decisions: 10, differences: 4, applied: 0, explorations: 1, tracked_series: 1,
-      recent_decisions: [{ at: '2026-12-15T01:00:00+08:00', request_id: 'fixture-request-id', group_id: 7, platform: 'openai', model: 'fixture-model',
-        protocol: 'responses', mode: 'shadow', profile: 'balanced', candidate_count: 2,
-        baseline_account_id: 1, proposed_account_id: 2, selected_account_id: 1, applied: false,
-        exploration: false, reason: 'ranked' }],
       recent_models: [{ account_id: 1, platform: 'openai', model: 'fixture-model', attempts: 12, completed: 8,
         failed: 1, incomplete: 2, canceled: 1, ignored: 0, first_event_ms: 1000, last_seen: '2026-12-15T01:00:00+08:00' }]
     }
@@ -78,8 +74,6 @@ describe('AdaptiveSchedulerSettings', () => {
   it('展示探测来源、兼容提示并移除旧的调度记录', async () => {
     const data = fixture()
     data.legacy_health_mode = 'enabled'
-    data.telemetry.recent_decisions[0].probe_health_used = true
-    data.telemetry.recent_decisions[0].reason = 'probe_health'
     mocks.get.mockResolvedValueOnce(data)
     const wrapper = render()
     await flushPromises()
@@ -112,7 +106,31 @@ describe('AdaptiveSchedulerSettings', () => {
     await flushPromises()
     expect(mocks.status).not.toHaveBeenCalled()
     expect(wrapper.text()).not.toContain('按线路')
-    expect(wrapper.text()).not.toContain('fixture-request-id')
+    expect(wrapper.find('[data-test="decision-history"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="performance-history"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('fixture-model')
+  })
+  it('说明四档输入规模、迁移条件和范围，显示即时示例，支持恢复默认但不自动保存', async () => {
+    const w = render()
+    await flushPromises()
+    const panel = w.get('[data-test="performance-tuning"]')
+    expect(panel.text()).toContain('32,000')
+    expect(panel.text()).toContain('256,000')
+    expect(panel.text()).toContain('5 次')
+    expect(panel.text()).toContain('3 次')
+    expect(panel.text()).toContain('7 秒')
+    await panel.get('[data-test="min_gain_percent"]').setValue('50')
+    expect(panel.text()).toContain('最多等 5 秒')
+    await panel.findAll('input')[1].setValue('4')
+    await w.get('[data-test="save"]').trigger('click')
+    expect(panel.attributes('open')).toBeDefined()
+    expect(panel.text()).toContain('不能低于')
+    await panel.get('[data-test="reset-tuning"]').trigger('click')
+    expect(mocks.update).not.toHaveBeenCalled()
+    await w.get('[data-test="save"]').trigger('click')
+    expect(mocks.update.mock.calls[0][0].tuning).toEqual({
+      slow_seconds: [5, 10, 15, 30], min_gain_percent: 30, hold_minutes: 5, window_minutes: 30, exploration_percent: 5
+    })
   })
   it('保存策略保留未知分组覆盖', async () => {
     const wrapper = render()

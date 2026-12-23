@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AccountHealthItem, ChannelMonitor } from '@/api/admin/channelMonitor'
-import MonitorAccountHealthDialog from '@/components/admin/monitor/MonitorAccountHealthDialog.vue'
+import RouteProbeHealth from '@/components/admin/channel/RouteProbeHealth.vue'
 
 const { listAccountHealth } = vi.hoisted(() => ({ listAccountHealth: vi.fn() }))
 
@@ -21,13 +21,6 @@ vi.mock('vue-i18n', async () => {
     useI18n: () => ({ t: (key: string) => key }),
   }
 })
-
-vi.mock('@/components/common/BaseDialog.vue', () => ({
-  default: {
-    props: ['show', 'title'],
-    template: '<div v-if="show" data-testid="dialog"><h1>{{ title }}</h1><slot /><slot name="footer" /></div>',
-  },
-}))
 
 function makeMonitor(): ChannelMonitor {
   return {
@@ -83,13 +76,13 @@ function makeItem(overrides: Partial<AccountHealthItem> = {}): AccountHealthItem
   }
 }
 
-describe('MonitorAccountHealthDialog', () => {
+describe('RouteProbeHealth', () => {
   it('loads and renders account health snapshots with model filtering', async () => {
     listAccountHealth.mockResolvedValue({
       items: [makeItem(), makeItem({ account_id: 18, account_name: 'upstream-b', model: 'gpt-4o', health_state: 'degraded', score: 61 })],
     })
-    const wrapper = mount(MonitorAccountHealthDialog, {
-      props: { show: true, monitor: makeMonitor() },
+    const wrapper = mount(RouteProbeHealth, {
+      props: { monitor: makeMonitor() },
     })
     await flushPromises()
 
@@ -103,10 +96,23 @@ describe('MonitorAccountHealthDialog', () => {
     expect(wrapper.text()).toContain('upstream-b')
   })
 
+  it('ignores a late result after switching monitors', async () => {
+    let resolveFirst!: (value: unknown) => void
+    listAccountHealth.mockReturnValueOnce(new Promise(resolve => { resolveFirst = resolve }))
+      .mockResolvedValueOnce({ items: [makeItem({ account_name: 'new account' })] })
+    const wrapper = mount(RouteProbeHealth, { props: { monitor: makeMonitor() } })
+    await wrapper.setProps({ monitor: { ...makeMonitor(), id: 43 } })
+    await flushPromises()
+    resolveFirst({ items: [makeItem()] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('new account')
+    expect(wrapper.text()).not.toContain('upstream-a')
+  })
+
   it('marks stale snapshots as unknown in the state badge', async () => {
     listAccountHealth.mockResolvedValue({ items: [makeItem({ stale: true, health_state: 'unknown' })] })
-    const wrapper = mount(MonitorAccountHealthDialog, {
-      props: { show: true, monitor: makeMonitor() },
+    const wrapper = mount(RouteProbeHealth, {
+      props: { monitor: makeMonitor() },
     })
     await flushPromises()
 

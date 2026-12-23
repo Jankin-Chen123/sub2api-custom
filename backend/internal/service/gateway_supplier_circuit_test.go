@@ -251,8 +251,8 @@ func TestGatewaySupplierCircuitOpenAIScheduling(t *testing.T) {
 			require.EqualValues(t, tc.wouldAvoid, telemetry.SupplierCircuit.WouldAvoid)
 			require.EqualValues(t, tc.avoided, telemetry.SupplierCircuit.Avoided)
 			if tc.guardian {
-				require.Len(t, telemetry.RecentDecisions, 1)
-				require.True(t, telemetry.RecentDecisions[0].Applied, "shadow must preserve the existing performance governor")
+				require.EqualValues(t, 1, telemetry.Decisions)
+				require.EqualValues(t, 1, telemetry.Applied, "shadow must preserve the existing performance governor")
 			} else {
 				require.Zero(t, telemetry.Decisions, "the performance policy is still off")
 			}
