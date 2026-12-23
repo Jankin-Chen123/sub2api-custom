@@ -112,8 +112,8 @@ func (s *adaptiveSchedulerStats) persistentSnapshot(now time.Time) adaptivePersi
 	s.dirty.Store(false)
 	out.Counts = s.counts
 	for element := s.lru.Front(); element != nil; element = element.Next() {
-		row := element.Value.(*adaptiveSchedulerSeries)
-		if now.Sub(row.lastSeen) > adaptiveSchedulerSeriesTTL {
+		row, ok := element.Value.(*adaptiveSchedulerSeries)
+		if !ok || row == nil || now.Sub(row.lastSeen) > adaptiveSchedulerSeriesTTL {
 			continue
 		}
 		out.Series = append(out.Series, adaptivePersistedSeries{
@@ -139,8 +139,8 @@ func (snap adaptivePersistedStats) encode() (string, error) {
 	var out strings.Builder
 	out.Grow(min(adaptiveSchedulerPersistMaxBytes, len(header)+len(rows)*400+16))
 	// Series is omitted in the header. Reopen the object to stream its array.
-	out.Write(header[:len(header)-1])
-	out.WriteString(`,"Series":[`)
+	_, _ = out.Write(header[:len(header)-1])
+	_, _ = out.WriteString(`,"Series":[`)
 	batch := 64
 	for i := 0; i < len(rows); {
 		n := min(batch, len(rows)-i)
@@ -157,12 +157,12 @@ func (snap adaptivePersistedStats) encode() (string, error) {
 			continue
 		}
 		if i != 0 {
-			out.WriteByte(',')
+			_ = out.WriteByte(',')
 		}
-		out.Write(data[1 : len(data)-1])
+		_, _ = out.Write(data[1 : len(data)-1])
 		i += n
 	}
-	out.WriteString("]}")
+	_, _ = out.WriteString("]}")
 	return out.String(), nil
 }
 
@@ -190,7 +190,10 @@ func (s *adaptiveSchedulerStats) restore(snap adaptivePersistedStats, now time.T
 		}
 		key := adaptiveSchedulerStatsKey{item.GroupID, item.AccountID, item.Platform, item.Model, item.Features.features()}
 		if existing := s.series[key]; existing != nil {
-			live := existing.Value.(*adaptiveSchedulerSeries)
+			live, ok := existing.Value.(*adaptiveSchedulerSeries)
+			if !ok || live == nil {
+				continue
+			}
 			live.counts.merge(adaptiveSchedulerAttemptCounts(item.Counts))
 			if live.bad.samples == 0 {
 				live.bad = item.Bad.metric()
