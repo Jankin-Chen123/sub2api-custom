@@ -244,12 +244,12 @@ func TestAdaptiveModelInterleavedRetries(t *testing.T) {
 	for _, id := range []uint64{1, 2, 1, 2} {
 		stats.record(now, key, adaptiveSchedulerObservation{requestID: id, outcome: adaptiveSchedulerFailed})
 	}
-	require.True(t, stats.evidenceLocked(now, key).avoidUntil.IsZero())
+	require.True(t, stats.evidenceWithin(now, key, adaptiveSchedulerSeriesTTL).avoidUntil.IsZero())
 	stats.record(now, key, adaptiveSchedulerObservation{requestID: 3, outcome: adaptiveSchedulerIncomplete})
-	require.Equal(t, now.Add(adaptiveFailureAvoidance), stats.evidenceLocked(now, key).avoidUntil)
+	require.Equal(t, now.Add(adaptiveFailureAvoidance), stats.evidenceWithin(now, key, adaptiveSchedulerSeriesTTL).avoidUntil)
 	later := now.Add(adaptiveFailureWindow + time.Second)
 	stats.record(later, key, adaptiveSchedulerObservation{requestID: 4, outcome: adaptiveSchedulerFailed})
-	require.True(t, stats.evidenceLocked(later, key).avoidUntil.IsZero())
+	require.True(t, stats.evidenceWithin(later, key, adaptiveSchedulerSeriesTTL).avoidUntil.IsZero())
 }
 
 func TestAdaptiveOptionalImageToolRouting(t *testing.T) {
@@ -366,6 +366,7 @@ func TestAdaptiveSlowStickyMigration(t *testing.T) {
 }
 
 func TestAdaptiveMigrationWindow(t *testing.T) {
+	tuning := defaultAdaptiveTuning()
 	now := time.Now()
 	for i, tc := range []struct {
 		tokens    int
@@ -377,23 +378,23 @@ func TestAdaptiveMigrationWindow(t *testing.T) {
 		require.Equal(t, uint8(i+1), band)
 		var stats adaptiveMigrationStats
 		key := migrationKey{account: 71, session: 42}
-		stats.add(now.Add(-migrationWindow), key, band, tc.threshold)
+		stats.add(now.Add(-tuning.window()), key, band, tc.threshold)
 		for range 4 {
 			stats.add(now, key, band, tc.threshold)
 		}
 		w := stats.windows[key]
-		_, slow := w.estimate(now)
+		_, slow := w.estimateWith(now, tuning)
 		require.Zero(t, slow, "the oldest sample expired")
 		stats.add(now, key, band, tc.threshold-1)
-		_, slow = w.estimate(now)
+		_, slow = w.estimateWith(now, tuning)
 		require.Equal(t, 4, slow)
-		w.holdUntil = now.Add(migrationHold)
-		_, slow = w.estimate(now)
+		w.holdUntil = now.Add(tuning.hold())
+		_, slow = w.estimateWith(now, tuning)
 		require.Zero(t, slow)
-		_, slow = w.estimate(now.Add(migrationHold))
+		_, slow = w.estimateWith(now.Add(tuning.hold()), tuning)
 		require.Equal(t, 4, slow)
 		stats.add(now, key, band%4+1, tc.threshold)
-		_, slow = w.estimate(now.Add(migrationHold))
+		_, slow = w.estimateWith(now.Add(tuning.hold()), tuning)
 		require.Zero(t, slow, "changing context band restarts the session window")
 	}
 }

@@ -9,11 +9,7 @@ import (
 // Evaluate successful, visible output only. A session's slow window is private
 // to that conversation. Peer estimates use cold starts so a hot prompt cache
 // on a different account cannot make a migration look artificially cheap.
-const (
-	migrationWindow  = 30 * time.Minute
-	migrationHold    = 5 * time.Minute
-	migrationMaxKeys = 4096
-)
+const migrationMaxKeys = 4096
 
 type adaptiveMigration struct {
 	from, to int64
@@ -51,10 +47,6 @@ func migrationBand(tokens int) uint8 {
 	default:
 		return 4
 	}
-}
-
-func (w *migrationSamples) estimate(now time.Time) (float64, int) {
-	return w.estimateWith(now, defaultAdaptiveTuning())
 }
 
 func (w *migrationSamples) estimateWith(now time.Time, tuning AdaptiveTuning) (float64, int) {

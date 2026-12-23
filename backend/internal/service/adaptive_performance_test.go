@@ -25,14 +25,14 @@ func TestAdaptivePerformanceSignals(t *testing.T) {
 	nonStream.features.stream = false
 	stats.record(now, nonStream, adaptiveSchedulerObservation{outcome: adaptiveSchedulerCompleted, durationMs: 4000, semanticTTFTMs: 1000, outputTokens: 600})
 	require.Equal(t, 50.0, *stats.snapshot(now).RecentModels[0].TPS)
-	e := stats.evidenceLocked(now, key)
+	e := stats.evidenceWithin(now, key, adaptiveSchedulerSeriesTTL)
 	require.Equal(t, 50.0, e.tps)
 	other := key
 	other.features.effort = "xhigh"
-	require.Zero(t, stats.evidenceLocked(now, other).tps)
+	require.Zero(t, stats.evidenceWithin(now, other, adaptiveSchedulerSeriesTTL).tps)
 	other.features = key.features
 	other.features.warm = true
-	require.Zero(t, stats.evidenceLocked(now, other).tps)
+	require.Zero(t, stats.evidenceWithin(now, other, adaptiveSchedulerSeriesTTL).tps)
 	candidate := e
 	candidate.tps = 100
 	load := &AccountLoadInfo{}

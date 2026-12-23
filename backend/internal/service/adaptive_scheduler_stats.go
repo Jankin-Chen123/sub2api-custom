@@ -300,10 +300,6 @@ type adaptiveSchedulerEvidence struct {
 	broadLatency  float64
 }
 
-func (s *adaptiveSchedulerStats) evidenceLocked(now time.Time, key adaptiveSchedulerStatsKey) adaptiveSchedulerEvidence {
-	return s.evidenceWithin(now, key, adaptiveSchedulerSeriesTTL)
-}
-
 func (s *adaptiveSchedulerStats) evidenceWithin(now time.Time, key adaptiveSchedulerStatsKey, window time.Duration) adaptiveSchedulerEvidence {
 	var evidence adaptiveSchedulerEvidence
 	for _, features := range []adaptiveSchedulerFeatures{key.features, key.features.broader(), {protocol: key.features.protocol, routeOnly: true}} {
