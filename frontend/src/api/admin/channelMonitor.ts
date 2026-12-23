@@ -373,15 +373,16 @@ export async function listHistory(
 }
 
 /**
- * List the latest per-account health snapshots observed by one monitor.
+ * List the latest per-account health snapshots, optionally scoped to one monitor.
  */
 export async function listAccountHealth(
-  id: number,
-  params: { model?: string } = {}
+  id?: number,
+  params: { model?: string } = {},
+  signal?: AbortSignal
 ): Promise<AccountHealthResponse> {
   const { data } = await apiClient.get<AccountHealthResponse>(
-    `/admin/channel-monitors/${id}/account-health`,
-    { params }
+    id == null ? '/admin/channel-monitors/account-health' : `/admin/channel-monitors/${id}/account-health`,
+    { params, signal }
   )
   return data
 }

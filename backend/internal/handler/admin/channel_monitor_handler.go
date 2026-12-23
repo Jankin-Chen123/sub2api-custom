@@ -531,6 +531,12 @@ func (h *ChannelMonitorHandler) History(c *gin.Context) {
 	response.Success(c, gin.H{"items": out})
 }
 
+// AllAccountHealth returns the latest shared snapshots in one bounded admin read.
+func (h *ChannelMonitorHandler) AllAccountHealth(c *gin.Context) {
+	items, err := h.monitorService.ListAccountHealthSnapshots(c.Request.Context(), nil, "", "", 1000)
+	writeAccountHealth(c, items, err)
+}
+
 // AccountHealth GET /api/v1/admin/channel-monitors/:id/account-health
 func (h *ChannelMonitorHandler) AccountHealth(c *gin.Context) {
 	id, ok := ParseChannelMonitorID(c)
@@ -543,6 +549,10 @@ func (h *ChannelMonitorHandler) AccountHealth(c *gin.Context) {
 		return
 	}
 	items, err := h.monitorService.ListAccountHealthSnapshotsForMonitor(c.Request.Context(), id, model, 1000)
+	writeAccountHealth(c, items, err)
+}
+
+func writeAccountHealth(c *gin.Context, items []*service.ChannelMonitorAccountHealthSnapshot, err error) {
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

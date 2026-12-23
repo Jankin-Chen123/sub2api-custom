@@ -16,6 +16,8 @@ import (
 
 type accountHealthViewRepoStub struct {
 	service.ChannelMonitorRepository
+	service.ChannelMonitorAccountProbeResultRepository
+	service.ChannelMonitorAccountHealthRepository
 	monitor   *service.ChannelMonitor
 	snapshots []*service.ChannelMonitorAccountHealthSnapshot
 }
@@ -29,6 +31,23 @@ func (r *accountHealthViewRepoStub) GetByID(_ context.Context, id int64) (*servi
 
 func (r *accountHealthViewRepoStub) ListAccountHealthSnapshotsForMonitor(_ context.Context, _ int64, _ string, _ []string, _ string, _ int) ([]*service.ChannelMonitorAccountHealthSnapshot, error) {
 	return r.snapshots, nil
+}
+
+func (r *accountHealthViewRepoStub) ListAccountHealthSnapshots(_ context.Context, group *int64, provider, model string, limit int) ([]*service.ChannelMonitorAccountHealthSnapshot, error) {
+	if group != nil || provider != "" || model != "" || limit != 1000 {
+		return nil, service.ErrChannelMonitorNotFound
+	}
+	return r.snapshots, nil
+}
+
+func TestChannelMonitorAccountHealthOverview(t *testing.T) {
+	router := setupAccountHealthRouter(t)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/admin/channel-monitors/account-health", nil))
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"account_id":17`)
+	require.Contains(t, recorder.Body.String(), `"health_state":"unknown"`)
+	require.Contains(t, recorder.Body.String(), `"stale":true`)
 }
 
 func setupAccountHealthRouter(t *testing.T) *gin.Engine {
@@ -50,9 +69,12 @@ func setupAccountHealthRouter(t *testing.T) *gin.Engine {
 			},
 		},
 	}
-	handler := NewChannelMonitorHandler(service.NewChannelMonitorService(repo, nil))
+	svc := service.NewChannelMonitorService(repo, nil)
+	svc.SetAccountProbeResultRepository(repo)
+	handler := NewChannelMonitorHandler(svc)
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
+	router.GET("/api/v1/admin/channel-monitors/account-health", handler.AllAccountHealth)
 	router.GET("/api/v1/admin/channel-monitors/:id/account-health", handler.AccountHealth)
 	return router
 }

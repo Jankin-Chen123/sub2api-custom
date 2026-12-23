@@ -5,7 +5,7 @@
       {{ label(tab.label) }}
     </RouterLink>
   </nav>
-  <RouteStatusPanel v-if="view !== 'health'" :performance-only="view === 'performance'" />
+  <RouteStatusPanel v-if="view === 'overview'" />
   <RouteHealthView v-else :monitor-mode="monitorMode" />
 </template>
 
@@ -20,11 +20,10 @@ const route = useRoute()
 defineProps<{ monitorMode?: 'v1' | 'v2' | 'off' }>()
 const { t } = useI18n()
 const label = (key: string) => t('admin.channelRoutes.' + key)
-const view = computed(() => ['performance', 'health'].includes(String(route.query.view)) ? route.query.view : 'overview')
+const view = computed(() => ['performance', 'health'].includes(String(route.query.view)) ? 'health' : 'overview')
 const tabs = computed(() => [
   { key: 'overview', label: 'overview', query: {} },
-  { key: 'performance', label: 'performance', query: { view: 'performance' } },
-  { key: 'health', label: 'probes', query: { view: 'health', monitor: route.query.monitor } }
+  { key: 'health', label: 'combined', query: { view: 'health', monitor: route.query.monitor } }
 ])
 </script>
 
