@@ -29,6 +29,8 @@ type AdaptiveSchedulerTelemetry struct {
 }
 
 type AdaptiveSchedulerDecision struct {
+	Candidates        []AdaptiveCandidateTrace  `json:"candidates,omitempty"`
+	UsageID           string                    `json:"usage_id,omitempty"`
 	ProbeHealthUsed   bool                      `json:"probe_health_used,omitempty"`
 	RequestID         string                    `json:"request_id,omitempty"`
 	At                time.Time                 `json:"at"`
@@ -48,9 +50,10 @@ type AdaptiveSchedulerDecision struct {
 }
 
 type AdaptiveSchedulerModelSnapshot struct {
-	AccountID int64  `json:"account_id"`
-	Platform  string `json:"platform"`
-	Model     string `json:"model"`
+	TPS       *float64 `json:"tps,omitempty"`
+	AccountID int64    `json:"account_id"`
+	Platform  string   `json:"platform"`
+	Model     string   `json:"model"`
 	adaptiveSchedulerAttemptCounts
 	SemanticTTFTMs *float64  `json:"semantic_ttft_ms,omitempty"`
 	FirstEventMs   *float64  `json:"first_event_ms,omitempty"`
@@ -79,6 +82,7 @@ const (
 )
 
 type adaptiveSchedulerObservation struct {
+	outputTokens      int
 	requestID         uint64
 	outcome           adaptiveSchedulerOutcome
 	semanticTTFTMs    int64
@@ -97,6 +101,9 @@ type adaptiveSchedulerStatsKey struct {
 }
 
 type adaptiveSchedulerSeries struct {
+	tps            adaptiveSchedulerEWMA
+	lastTPS        time.Time
+	lastLatency    time.Time
 	lastFailure    time.Time
 	failedRequests [adaptiveFailureThreshold]uint64
 	failures       uint8
@@ -234,6 +241,18 @@ func (s *adaptiveSchedulerStats) recordSeries(now time.Time, key adaptiveSchedul
 	case adaptiveSchedulerCompleted:
 		series.failures = 0
 		series.bad.add(0)
+		if key.features.stream {
+			if v := sample.throughput(); v > 0 {
+				if now.Sub(series.lastTPS) > adaptiveSchedulerSeriesTTL {
+					series.tps = adaptiveSchedulerEWMA{}
+				}
+				series.tps.add(v)
+				series.lastTPS = now
+			}
+		}
+		if (key.features.stream && sample.semanticTTFTMs > 0) || (!key.features.stream && sample.durationMs > 0) {
+			series.lastLatency = now
+		}
 		if sample.semanticTTFTMs > 0 {
 			series.semantic.add(float64(sample.semanticTTFTMs))
 		}
@@ -273,6 +292,7 @@ const (
 )
 
 type adaptiveSchedulerEvidence struct {
+	tps           float64
 	avoidUntil    time.Time
 	reliability   adaptiveSchedulerEWMA
 	previousTries int64
@@ -281,6 +301,10 @@ type adaptiveSchedulerEvidence struct {
 }
 
 func (s *adaptiveSchedulerStats) evidenceLocked(now time.Time, key adaptiveSchedulerStatsKey) adaptiveSchedulerEvidence {
+	return s.evidenceWithin(now, key, adaptiveSchedulerSeriesTTL)
+}
+
+func (s *adaptiveSchedulerStats) evidenceWithin(now time.Time, key adaptiveSchedulerStatsKey, window time.Duration) adaptiveSchedulerEvidence {
 	var evidence adaptiveSchedulerEvidence
 	for _, features := range []adaptiveSchedulerFeatures{key.features, key.features.broader(), {protocol: key.features.protocol, routeOnly: true}} {
 		key.features = features
@@ -289,7 +313,7 @@ func (s *adaptiveSchedulerStats) evidenceLocked(now time.Time, key adaptiveSched
 			continue
 		}
 		series, ok := element.Value.(*adaptiveSchedulerSeries)
-		if !ok || now.Sub(series.lastSeen) > adaptiveSchedulerSeriesTTL {
+		if !ok || now.Sub(series.lastSeen) > window {
 			continue
 		}
 		if features.routeOnly {
@@ -312,7 +336,10 @@ func (s *adaptiveSchedulerStats) evidenceLocked(now time.Time, key adaptiveSched
 		if features.stream {
 			metric = series.semantic
 		}
-		if metric.samples >= adaptiveSchedulerMinSamples && metric.value > 0 {
+		if features.exact && features.stream && series.tps.samples >= adaptiveSchedulerMinSamples && now.Sub(series.lastTPS) <= window {
+			evidence.tps = series.tps.value
+		}
+		if metric.samples >= adaptiveSchedulerMinSamples && metric.value > 0 && now.Sub(series.lastLatency) <= window {
 			if features.exact {
 				evidence.exactLatency = metric.value
 			} else {
@@ -364,7 +391,7 @@ func (s *adaptiveSchedulerStats) snapshot(now time.Time) AdaptiveSchedulerTeleme
 			AccountID: series.key.accountID, Platform: series.key.platform, Model: series.key.model,
 			adaptiveSchedulerAttemptCounts: series.counts,
 			SemanticTTFTMs:                 series.semantic.ptr(), FirstEventMs: series.firstEvent.ptr(),
-			DurationMs: series.duration.ptr(), CacheReadRatio: series.cacheRead.ptr(),
+			TPS: series.tps.ptr(), DurationMs: series.duration.ptr(), CacheReadRatio: series.cacheRead.ptr(),
 			LastSeen: series.lastSeen,
 		})
 	}

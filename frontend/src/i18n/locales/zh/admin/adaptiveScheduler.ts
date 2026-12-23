@@ -1,5 +1,21 @@
 export default {
   adaptiveScheduler: {
+    tuningTitle: '性能调参',
+    tuningDescription: '这些参数控制慢会话迁移和探索流量，保存后用于新的调度决策。',
+    tuningSummary: '{gain}% 提升 · {window} 分钟窗口',
+    slowThresholds: '首字慢速阈值（秒）',
+    slowThreshold: '第 {index} 档慢速阈值',
+    minGain: '最低速度提升（%）',
+    holdMinutes: '迁移保护（分钟）',
+    windowMinutes: '统计窗口（分钟）',
+    explorationPercent: '探索流量（%）',
+    performanceHistory: '近期性能',
+    model: '模型',
+    account: '账号',
+    ttft: '首字延迟',
+    tps: 'TPS',
+    successRate: '成功率',
+    decisionHistory: '最近调度决策',
     supplierCircuit: {
       avoid: '自动避开',
       title: '故障线路保护',

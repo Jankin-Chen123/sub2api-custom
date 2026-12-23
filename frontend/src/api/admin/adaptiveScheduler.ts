@@ -8,7 +8,15 @@ export interface AdaptivePolicyRule {
   rollout_percent: number
   max_cost_premium_percent: number
 }
+export interface AdaptiveTuning {
+  slow_seconds: [number, number, number, number]
+  min_gain_percent: number
+  hold_minutes: number
+  window_minutes: number
+  exploration_percent: number
+}
 export interface AdaptivePolicy extends AdaptivePolicyRule {
+  tuning?: AdaptiveTuning
   group_overrides?: Record<string, AdaptivePolicyRule>
   supplier_circuit?: SupplierCircuitPolicy
 }
@@ -43,6 +51,15 @@ export interface AdaptiveDecision {
   probe_health_used?: boolean
   exploration: boolean
   reason: string
+  candidates?: AdaptiveCandidateTrace[]
+  usage_id?: string
+}
+export interface AdaptiveCandidateTrace {
+  account_id: number
+  reason: string
+  score_delta?: number
+  ttft_ms?: number
+  tps?: number
 }
 export interface AdaptiveModel {
   account_id: number
@@ -54,6 +71,7 @@ export interface AdaptiveModel {
   incomplete: number
   canceled: number
   ignored: number
+  tps?: number
   semantic_ttft_ms?: number
   first_event_ms?: number
   duration_ms?: number

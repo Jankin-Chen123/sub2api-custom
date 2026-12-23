@@ -48,6 +48,7 @@ type AdaptiveSchedulerPolicy struct {
 }
 
 type AdaptiveSchedulerConfig struct {
+	Tuning AdaptiveTuning `json:"tuning"`
 	AdaptiveSchedulerPolicy
 	GroupOverrides  map[string]AdaptiveSchedulerPolicy `json:"group_overrides,omitempty"`
 	SupplierCircuit GatewaySupplierCircuitPolicy       `json:"supplier_circuit"`
@@ -64,6 +65,7 @@ type GatewaySupplierCircuitPolicyUpdate struct {
 }
 
 type AdaptiveSchedulerPolicyUpdate struct {
+	Tuning                *AdaptiveTuning                     `json:"tuning"`
 	Mode                  *AdaptiveSchedulerMode              `json:"mode"`
 	Profile               *AdaptiveSchedulerProfile           `json:"profile"`
 	RolloutPercent        *int                                `json:"rollout_percent"`
@@ -89,11 +91,14 @@ type cachedAdaptiveSchedulerConfig struct {
 }
 
 type gatewayAdaptiveScheduler struct {
-	config     atomic.Pointer[cachedAdaptiveSchedulerConfig]
-	refreshing atomic.Bool
-	mu         sync.Mutex
-	stats      adaptiveSchedulerStats
-	supplier   gatewaySupplierCircuit
+	config           atomic.Pointer[cachedAdaptiveSchedulerConfig]
+	refreshing       atomic.Bool
+	statsLoaded      atomic.Bool
+	statsPersisting  atomic.Bool
+	statsPersistedAt atomic.Int64
+	mu               sync.Mutex
+	stats            adaptiveSchedulerStats
+	supplier         gatewaySupplierCircuit
 }
 
 type adaptiveSchedulerSettingsStore interface {
@@ -102,6 +107,7 @@ type adaptiveSchedulerSettingsStore interface {
 
 func defaultAdaptiveSchedulerConfig() AdaptiveSchedulerConfig {
 	return AdaptiveSchedulerConfig{
+		Tuning:                  defaultAdaptiveTuning(),
 		AdaptiveSchedulerPolicy: AdaptiveSchedulerPolicy{Mode: AdaptiveSchedulerOff, Profile: AdaptiveSchedulerBalanced},
 		SupplierCircuit:         GatewaySupplierCircuitPolicy{Mode: AdaptiveSchedulerOff},
 	}
@@ -163,6 +169,9 @@ func (p AdaptiveSchedulerPolicy) validate() error {
 }
 
 func (c AdaptiveSchedulerConfig) validate() error {
+	if err := c.tuning().validate(); err != nil {
+		return err
+	}
 	if err := c.AdaptiveSchedulerPolicy.validate(); err != nil {
 		return err
 	}
@@ -314,6 +323,9 @@ func (s *SettingService) UpdateAdaptiveSchedulerPolicy(ctx context.Context, patc
 			config, _ = decodeAdaptiveSchedulerConfig(current)
 		case !errors.Is(err, ErrSettingNotFound):
 			return AdaptiveSchedulerStatus{}, err
+		}
+		if patch.Tuning != nil {
+			config.Tuning = *patch.Tuning
 		}
 		if patch.Mode != nil {
 			config.Mode = *patch.Mode

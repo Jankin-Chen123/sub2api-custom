@@ -16,6 +16,80 @@
             {{ t(state.legacy_health_mode === 'enabled' ? 'admin.adaptiveScheduler.legacyEnabled' : 'admin.adaptiveScheduler.legacyShadow') }}
           </p>
           <AdaptivePolicyFields v-model="draft" prefix="adaptive-global" :disabled="busy" />
+          <details data-test="performance-tuning" class="extra">
+            <summary>
+              <Icon name="cog" size="sm" aria-hidden="true" />
+              <span class="flex-1 font-medium">{{ t('admin.adaptiveScheduler.tuningTitle') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.tuningSummary', { gain: tuning.min_gain_percent, window: tuning.window_minutes }) }}</span>
+              <Icon name="chevronDown" size="sm" class="arrow" aria-hidden="true" />
+            </summary>
+            <fieldset class="space-y-3 pb-5" :disabled="busy">
+              <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('admin.adaptiveScheduler.tuningDescription') }}</p>
+              <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <label class="text-sm">{{ t('admin.adaptiveScheduler.slowThresholds') }}
+                  <div class="mt-1 grid grid-cols-4 gap-2">
+                    <input v-for="(_, index) in tuning.slow_seconds" :key="index" v-model.number="tuning.slow_seconds[index]" class="input min-w-0" type="number" min="1" max="300" :aria-label="t('admin.adaptiveScheduler.slowThreshold', { index: index + 1 })" />
+                  </div>
+                </label>
+                <label class="text-sm">{{ t('admin.adaptiveScheduler.minGain') }}
+                  <input v-model.number="tuning.min_gain_percent" class="input mt-1 w-full" type="number" min="5" max="90" />
+                </label>
+                <label class="text-sm">{{ t('admin.adaptiveScheduler.holdMinutes') }}
+                  <input v-model.number="tuning.hold_minutes" class="input mt-1 w-full" type="number" min="1" max="60" />
+                </label>
+                <label class="text-sm">{{ t('admin.adaptiveScheduler.windowMinutes') }}
+                  <input v-model.number="tuning.window_minutes" class="input mt-1 w-full" type="number" min="5" max="120" />
+                </label>
+                <label class="text-sm">{{ t('admin.adaptiveScheduler.explorationPercent') }}
+                  <input v-model.number="tuning.exploration_percent" class="input mt-1 w-full" type="number" min="0" max="20" />
+                </label>
+              </div>
+            </fieldset>
+          </details>
+          <details v-if="state.telemetry.recent_decisions.length" data-test="decision-history" class="extra">
+            <summary>
+              <Icon name="chartBar" size="sm" aria-hidden="true" />
+              <span class="flex-1 font-medium">{{ t('admin.adaptiveScheduler.decisionHistory') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ state.telemetry.decisions }}</span>
+              <Icon name="chevronDown" size="sm" class="arrow" aria-hidden="true" />
+            </summary>
+            <div class="space-y-2 pb-5 text-xs">
+              <div v-for="decision in state.telemetry.recent_decisions.slice(0, 8)" :key="decision.at + decision.request_id" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-900">
+                <div class="flex flex-wrap gap-x-3 gap-y-1 font-medium">
+                  <span>{{ decision.reason }}</span><span>{{ decision.model }}</span><span>{{ decision.group_id }}</span>
+                  <span v-if="decision.usage_id" class="font-mono text-gray-500">{{ decision.usage_id }}</span>
+                </div>
+                <div v-if="decision.candidates?.length" class="mt-2 space-y-1 text-gray-500 dark:text-gray-400">
+                  <div v-for="candidate in decision.candidates" :key="candidate.account_id + candidate.reason">
+                    #{{ candidate.account_id }} · {{ candidate.reason }}
+                    <template v-if="candidate.ttft_ms"> · {{ Math.round(candidate.ttft_ms) }}ms TTFT</template>
+                    <template v-if="candidate.tps"> · {{ candidate.tps.toFixed(1) }} TPS</template>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+          <details v-if="state.telemetry.recent_models.length" data-test="performance-history" class="extra">
+            <summary>
+              <Icon name="chart" size="sm" aria-hidden="true" />
+              <span class="flex-1 font-medium">{{ t('admin.adaptiveScheduler.performanceHistory') }}</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ state.telemetry.recent_models.length }}</span>
+              <Icon name="chevronDown" size="sm" class="arrow" aria-hidden="true" />
+            </summary>
+            <div class="overflow-x-auto pb-5">
+              <table class="w-full min-w-[40rem] text-left text-xs">
+                <thead><tr class="text-gray-500"><th class="px-2 py-1">{{ t('admin.adaptiveScheduler.model') }}</th><th class="px-2 py-1">{{ t('admin.adaptiveScheduler.account') }}</th><th class="px-2 py-1">{{ t('admin.adaptiveScheduler.ttft') }}</th><th class="px-2 py-1">{{ t('admin.adaptiveScheduler.tps') }}</th><th class="px-2 py-1">{{ t('admin.adaptiveScheduler.successRate') }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in state.telemetry.recent_models.slice(0, 12)" :key="row.account_id + row.platform + row.model" class="border-t border-gray-100 dark:border-dark-700">
+                    <td class="px-2 py-1 font-mono">{{ row.model }}</td><td class="px-2 py-1">{{ row.account_id }}</td>
+                    <td class="px-2 py-1">{{ row.semantic_ttft_ms ? Math.round(row.semantic_ttft_ms) + 'ms' : '-' }}</td>
+                    <td class="px-2 py-1">{{ row.tps ? row.tps.toFixed(1) : '-' }}</td>
+                    <td class="px-2 py-1">{{ row.attempts ? Math.round(row.completed / row.attempts * 100) + '%' : '-' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
           <p v-if="draft.mode !== 'off' || overrideCount" class="flex items-start gap-2 text-xs leading-5 text-gray-500 dark:text-gray-400 sm:ml-[9.25rem]">
             <Icon name="chart" size="sm" class="mt-0.5 shrink-0" aria-hidden="true" />
             {{ t(activeProbes ? 'admin.adaptiveScheduler.withProbes' : 'admin.adaptiveScheduler.trafficOnly') }}
@@ -101,7 +175,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { adaptiveSchedulerAPI, type AdaptivePolicyRule, type AdaptiveSchedulerState, type SupplierCircuitPolicy } from '@/api/admin/adaptiveScheduler'
+import { adaptiveSchedulerAPI, type AdaptivePolicyRule, type AdaptiveSchedulerState, type AdaptiveTuning, type SupplierCircuitPolicy } from '@/api/admin/adaptiveScheduler'
 import { getAll } from '@/api/admin/groups'
 import type { AdminGroup } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
@@ -114,6 +188,8 @@ const groupSettings = ref<HTMLDetailsElement>()
 const routeSettings = ref<HTMLDetailsElement>()
 const state = ref<AdaptiveSchedulerState | null>(null)
 const draft = ref<AdaptivePolicyRule>({ mode: 'off', profile: 'balanced', rollout_percent: 0, max_cost_premium_percent: 0 })
+const defaultTuning = (): AdaptiveTuning => ({ slow_seconds: [5, 10, 15, 30], min_gain_percent: 30, hold_minutes: 5, window_minutes: 30, exploration_percent: 5 })
+const tuning = ref<AdaptiveTuning>(defaultTuning())
 const circuit = ref<SupplierCircuitPolicy>({ mode: 'off', rollout_percent: 0 })
 const overrides = ref<Record<string, AdaptivePolicyRule>>({})
 const groups = ref<AdminGroup[]>([])
@@ -124,20 +200,21 @@ const error = ref('')
 const saved = ref(false)
 const edited = computed(() => {
   if (!state.value) return false
-  const { group_overrides, supplier_circuit, ...rule } = state.value.policy
+  const { group_overrides, supplier_circuit, tuning: policyTuning, ...rule } = state.value.policy
   const route = supplier_circuit ?? { mode: 'off', rollout_percent: 0 }
-  return JSON.stringify([draft.value, circuit.value, overrides.value]) !==
-    JSON.stringify([rule, route, group_overrides ?? {}])
+  return JSON.stringify([draft.value, tuning.value, circuit.value, overrides.value]) !==
+    JSON.stringify([rule, policyTuning ?? defaultTuning(), route, group_overrides ?? {}])
 })
 const overrideCount = computed(() => Object.keys(overrides.value).length)
-watch([draft, circuit, overrides], () => {
+watch([draft, tuning, circuit, overrides], () => {
   saved.value = false
 }, { deep: true, flush: 'sync' })
 const availableGroups = computed(() => groups.value.filter(group => !overrides.value[String(group.id)]))
 
 function applyPolicy(result: AdaptiveSchedulerState) {
-  const { group_overrides, supplier_circuit, ...rule } = result.policy
+  const { group_overrides, supplier_circuit, tuning: policyTuning, ...rule } = result.policy
   draft.value = { ...rule }
+  tuning.value = policyTuning ? { ...defaultTuning(), ...policyTuning, slow_seconds: [...policyTuning.slow_seconds] as AdaptiveTuning['slow_seconds'] } : defaultTuning()
   circuit.value = supplier_circuit ? { ...supplier_circuit } : { mode: 'off', rollout_percent: 0 }
   overrides.value = Object.fromEntries(Object.entries(group_overrides ?? {}).map(([id, value]) => [id, { ...value }]))
 }
@@ -165,7 +242,13 @@ async function save() {
   const invalidRoute =
     !['off', 'shadow', 'enforce'].includes(circuit.value.mode) || !Number.isInteger(circuit.value.rollout_percent) ||
     circuit.value.rollout_percent < 0 || circuit.value.rollout_percent > 100
-  if (!valid(draft.value) || invalidGroups || invalidRoute) {
+  const invalidTuning = tuning.value.slow_seconds.some((value, index) =>
+    !Number.isInteger(value) || value < 1 || value > 300 || (index > 0 && tuning.value.slow_seconds[index - 1] > value)
+  ) || !Number.isInteger(tuning.value.min_gain_percent) || tuning.value.min_gain_percent < 5 || tuning.value.min_gain_percent > 90 ||
+    !Number.isInteger(tuning.value.hold_minutes) || tuning.value.hold_minutes < 1 || tuning.value.hold_minutes > 60 ||
+    !Number.isInteger(tuning.value.window_minutes) || tuning.value.window_minutes < 5 || tuning.value.window_minutes > 120 ||
+    !Number.isInteger(tuning.value.exploration_percent) || tuning.value.exploration_percent < 0 || tuning.value.exploration_percent > 20
+  if (!valid(draft.value) || invalidGroups || invalidRoute || invalidTuning) {
     if (invalidGroups && groupSettings.value) groupSettings.value.open = true
     if (invalidRoute && routeSettings.value) routeSettings.value.open = true
     error.value = t('admin.adaptiveScheduler.invalid')
@@ -176,6 +259,7 @@ async function save() {
   try {
     state.value = await adaptiveSchedulerAPI.update({
       ...draft.value,
+      tuning: { ...tuning.value, slow_seconds: [...tuning.value.slow_seconds] },
       supplier_circuit: { ...circuit.value },
       group_overrides: Object.fromEntries(Object.entries(overrides.value).map(([id, rule]) => [id, { ...rule }]))
     })

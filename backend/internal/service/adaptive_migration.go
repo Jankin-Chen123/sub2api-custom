@@ -54,10 +54,14 @@ func migrationBand(tokens int) uint8 {
 }
 
 func (w *migrationSamples) estimate(now time.Time) (float64, int) {
-	if w == nil || w.count < len(w.ms) || now.Sub(w.at[w.count%len(w.ms)]) >= migrationWindow || now.Before(w.holdUntil) {
+	return w.estimateWith(now, defaultAdaptiveTuning())
+}
+
+func (w *migrationSamples) estimateWith(now time.Time, tuning AdaptiveTuning) (float64, int) {
+	if w == nil || w.count < len(w.ms) || now.Sub(w.at[w.count%len(w.ms)]) >= tuning.window() || now.Before(w.holdUntil) {
 		return 0, 0
 	}
-	threshold := [...]int64{0, 5000, 10000, 15000, 30000}[w.band]
+	threshold := int64(tuning.SlowSeconds[w.band-1]) * 1000
 	var slow int
 	var sum int64
 	for _, v := range w.ms {
@@ -155,7 +159,7 @@ func (s *OpenAIGatewayService) observeAdaptiveMigration(ctx context.Context, r *
 	}
 	// A successful return to an account must not resurrect its old slow window.
 	m.mu.Lock()
-	*m.windowLocked(key) = migrationSamples{holdUntil: time.Now().Add(migrationHold)}
+	*m.windowLocked(key) = migrationSamples{holdUntil: time.Now().Add(r.config.tuning().hold())}
 	m.mu.Unlock()
 	if legacy != "" && s.openAISessionHashDualWriteOldEnabled() {
 		_, _ = cache.CompareAndBindSessionAccountID(writeCtx, gid, legacy, account.ID, replace, s.openAIStickyLegacyTTL(openaiStickySessionTTL))
@@ -181,7 +185,8 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 	key := sc.request.migrationKey(base.ID, sc.accountModel(base))
 	m.mu.Lock()
 	w := m.windows[key]
-	baseline, slow := w.estimate(now)
+	tuning := sc.request.config.tuning()
+	baseline, slow := w.estimateWith(now, tuning)
 	if slow < 3 {
 		m.mu.Unlock()
 		return nil
@@ -189,6 +194,7 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 	band := w.band
 	m.mu.Unlock()
 	sc.decision.Reason = "slow_sticky_no_peer"
+	sc.trace(base.ID, "slow_sticky", 0, adaptiveSchedulerEvidence{exactLatency: baseline})
 	sc.decision.BaselineAccountID = base.ID
 	sc.decision.ProposedAccountID = base.ID
 	baseRate, known := adaptiveSchedulerRate(base, now)
@@ -234,9 +240,9 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 		candidate.session = 0
 		candidate.band = band
 		m.mu.Lock()
-		latency, peerSlow := m.windows[candidate].estimate(now)
+		latency, peerSlow := m.windows[candidate].estimateWith(now, tuning)
 		m.mu.Unlock()
-		if latency <= 0 || latency > baseline*0.70 || peerSlow >= 3 || !eligible(a) {
+		if latency <= 0 || latency > baseline*float64(100-tuning.MinGainPercent)/100 || peerSlow >= 3 || !eligible(a) {
 			continue
 		}
 		peers = append(peers, peer{a, latency})
@@ -255,8 +261,10 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 	for _, p := range peers {
 		load := loads[p.account.ID]
 		if !adaptiveSchedulerAccountReady(adaptiveSchedulerCandidate{account: p.account, load: load}) || load.WaitingCount > 0 {
+			sc.trace(p.account.ID, "busy", 0, adaptiveSchedulerEvidence{exactLatency: p.ms})
 			continue
 		}
+		sc.trace(p.account.ID, "eligible", 0, adaptiveSchedulerEvidence{exactLatency: p.ms})
 		if target == nil || p.ms < best {
 			target, best = p.account, p.ms
 		}
@@ -273,11 +281,11 @@ func (s *OpenAIGatewayService) tryAdaptiveMigration(ctx context.Context, group *
 	}
 	// Claim once per window even when several turns arrive concurrently.
 	m.mu.Lock()
-	if _, stillSlow := w.estimate(time.Now()); w != m.windows[key] || w.band != band || stillSlow < 3 {
+	if _, stillSlow := w.estimateWith(time.Now(), tuning); w != m.windows[key] || w.band != band || stillSlow < 3 {
 		m.mu.Unlock()
 		return nil
 	}
-	w.holdUntil = now.Add(migrationHold)
+	w.holdUntil = now.Add(tuning.hold())
 	m.mu.Unlock()
 	slot, err := s.tryAcquireAccountSlot(ctx, fresh.ID, fresh.Concurrency)
 	if err != nil || slot == nil || !slot.Acquired {

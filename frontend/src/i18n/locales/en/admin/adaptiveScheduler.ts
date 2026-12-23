@@ -1,5 +1,21 @@
 export default {
   adaptiveScheduler: {
+    tuningTitle: 'Performance tuning',
+    tuningDescription: 'These controls affect slow-session migration and exploration. Changes apply to new decisions after saving.',
+    tuningSummary: '{gain}% gain · {window} min window',
+    slowThresholds: 'Slow TTFT thresholds (seconds)',
+    slowThreshold: 'Slow threshold {index}',
+    minGain: 'Minimum speed gain (%)',
+    holdMinutes: 'Migration hold (minutes)',
+    windowMinutes: 'Evidence window (minutes)',
+    explorationPercent: 'Exploration share (%)',
+    performanceHistory: 'Recent performance',
+    model: 'Model',
+    account: 'Account',
+    ttft: 'TTFT',
+    tps: 'TPS',
+    successRate: 'Success rate',
+    decisionHistory: 'Recent scheduling decisions',
     supplierCircuit: {
       avoid: 'Avoid automatically',
       title: 'Supplier route failure protection',

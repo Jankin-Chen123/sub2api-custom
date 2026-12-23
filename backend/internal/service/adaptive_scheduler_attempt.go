@@ -126,6 +126,9 @@ func (s *OpenAIGatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Conte
 		if result.UpstreamModel != "" {
 			model = result.UpstreamModel
 		}
+		if result.ImageCount == 0 && len(result.TurnUsages) <= 1 {
+			observation.outputTokens = result.Usage.OutputTokens
+		}
 		observation.durationMs = result.Duration.Milliseconds()
 		if input := result.Usage.InputTokens; input > 0 {
 			observation.cacheReadRatio = clamp01(float64(result.Usage.CacheReadInputTokens) / float64(input))
@@ -135,6 +138,7 @@ func (s *OpenAIGatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Conte
 		model = resolveOpenAIAccountUpstreamModelForRequest(account, model, false)
 	}
 	adaptiveSchedulerRecordAttempt(ctx, account, model, observation)
+	request.settings.persistAdaptiveSchedulerStats()
 }
 
 func (s *OpenAIGatewayService) ObserveAdaptiveSchedulerWSTurn(ctx context.Context, account *Account, model string, turn int, result *OpenAIForwardResult, forwardErr error) {
@@ -164,7 +168,8 @@ func (s *GatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Context, ac
 
 	outcome := adaptiveSchedulerClassifyOutcome(ctx, attempt, result != nil, result != nil && result.ClientDisconnect, forwardErr)
 	observeGatewaySupplierAttempt(ctx, attempt, outcome, forwardErr)
-	if request := adaptiveRequestFromContext(ctx); request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
+	request := adaptiveRequestFromContext(ctx)
+	if request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
 		return
 	}
 	rememberAdaptiveSupplierFailure(ctx, account, outcome, forwardErr)
@@ -175,6 +180,7 @@ func (s *GatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Context, ac
 		} else if result.Model != "" {
 			model = result.Model
 		}
+		observation.outputTokens = result.Usage.OutputTokens
 		observation.durationMs = result.Duration.Milliseconds()
 		if input := result.Usage.InputTokens + result.Usage.CacheCreationInputTokens + result.Usage.CacheReadInputTokens; input > 0 {
 			observation.cacheReadRatio = clamp01(float64(result.Usage.CacheReadInputTokens) / float64(input))
@@ -189,6 +195,7 @@ func (s *GatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Context, ac
 		}
 	}
 	adaptiveSchedulerRecordAttempt(ctx, account, model, observation)
+	request.settings.persistAdaptiveSchedulerStats()
 }
 
 func adaptiveSchedulerClassifyOutcome(ctx context.Context, attempt *adaptiveSchedulerAttempt, hasResult, clientDisconnected bool, forwardErr error) adaptiveSchedulerOutcome {

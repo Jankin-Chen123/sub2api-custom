@@ -79,6 +79,7 @@ func (s *SettingService) prepareAdaptiveSchedulerRequest(ctx context.Context, pr
 		return ctx
 	}
 	cached := s.adaptiveSchedulerConfig()
+	s.ensureAdaptiveSchedulerStatsLoaded()
 	if !cached.active {
 		return ctx
 	}
@@ -220,13 +221,20 @@ func newAdaptiveSchedulerSelection(ctx context.Context, groupID *int64, platform
 		request.sessionSeed.Store(0)
 	}
 	request.migration.Store(nil)
+	var usageID string
+	if client, _ := ctx.Value(ctxkey.ClientRequestID).(string); client != "" || selectionFailureRequestID(ctx) != "" {
+		usageID = resolveUsageBillingRequestID(ctx, "")
+		if len(usageID) > 256 {
+			usageID = ""
+		}
+	}
 	scope := &adaptiveSchedulerSelection{
 		request: request, policy: policy, stable: stable, seed: exploration, requestedModel: modelForMapping,
 		enforce:         policy.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(policy.RolloutPercent)*100,
 		supplierEnabled: supplierEnabled,
 		supplierEnforce: supplierEnabled && supplier.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(supplier.RolloutPercent)*100,
 		decision: AdaptiveSchedulerDecision{
-			At: time.Now(), RequestID: selectionFailureRequestID(ctx), GroupID: id, Platform: platform, Model: model,
+			UsageID: usageID, At: time.Now(), RequestID: selectionFailureRequestID(ctx), GroupID: id, Platform: platform, Model: model,
 			Protocol: request.features.protocol, Mode: policy.Mode, Profile: policy.Profile,
 		},
 	}
@@ -394,18 +402,21 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 		rate, known := adaptiveSchedulerRate(item.account, now)
 		if !known || rate > s.costLimit {
 			s.decision.Reason = "cost_guard"
+			s.trace(item.account.ID, "cost_guard", 0, adaptiveSchedulerEvidence{})
 			continue
 		}
 		health := s.probeSnapshot(now, item.account.ID)
 		if channelMonitorHealthHighConfidenceUnhealthy(health) {
 			s.decision.ProbeHealthUsed = true
 			s.decision.Reason = "probe_health"
+			s.trace(item.account.ID, "probe_health", 0, adaptiveSchedulerEvidence{})
 			continue
 		}
 		if health != nil || baseHealth != nil {
 			s.decision.ProbeHealthUsed = true
 		}
 		if s.supplierEnforce && !s.supplierPinned && s.supplierPhase(now, item.account) != gatewaySupplierClosed {
+			s.trace(item.account.ID, "circuit", 0, adaptiveSchedulerEvidence{})
 			continue
 		}
 		candidate := comparableCandidate{item: item, rate: rate, health: health}
@@ -428,8 +439,9 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 		groupID: s.decision.GroupID, accountID: baseline.account.ID, platform: baseline.account.Platform, model: s.costModel,
 		features: s.request.features,
 	}
-	baseEvidence := stats.evidenceLocked(now, key)
-	canExplore := !retry && s.stable && s.seed%10000 < 500
+	baseEvidence := stats.evidenceWithin(now, key, s.request.config.tuning().window())
+	s.trace(baseline.account.ID, "baseline", 0, baseEvidence)
+	canExplore := !retry && s.stable && s.seed%10000 < uint64(s.request.config.tuning().ExplorationPercent)*100
 	bestScore := 0.08
 	var bestID, exploreID int64
 	var probeChoice bool
@@ -437,8 +449,9 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 	for _, candidate := range comparable {
 		accountID := candidate.item.account.ID
 		key.accountID = accountID
-		evidence := stats.evidenceLocked(now, key)
+		evidence := stats.evidenceWithin(now, key, s.request.config.tuning().window())
 		if now.Before(evidence.avoidUntil) {
+			s.trace(accountID, "model_failures", 0, evidence)
 			continue
 		}
 		// A recent failure streak is sufficient to try an eligible peer even
@@ -456,6 +469,7 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 			continue
 		}
 		if evidence.reliability.samples < adaptiveSchedulerMinSamples || baseEvidence.reliability.samples < adaptiveSchedulerMinSamples {
+			s.trace(accountID, "insufficient_evidence", 0, evidence)
 			// A probe-only promotion must not cross a priority tier, raise cost,
 			// or displace a proven reliable baseline with a known poor candidate.
 			if baseHealth != nil && candidate.health != nil &&
@@ -483,6 +497,7 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 		bad := evidence.reliability.value
 		baseBad := baseEvidence.reliability.value
 		if bad >= baseBad+0.10 || (bad > 0.25 && bad >= baseBad) {
+			s.trace(accountID, "reliability", 0, evidence)
 			continue
 		}
 		// Use the higher risk, never sum a probe failure and a real failure.
@@ -498,6 +513,7 @@ func (s *adaptiveSchedulerSelection) rank(now time.Time, baseline adaptiveSchedu
 		if candidate.differentSupplier {
 			score += 0.12
 		}
+		s.trace(accountID, "ranked", score, evidence)
 		if score > bestScore {
 			bestScore, bestID = score, accountID
 			probeChoice = base.reliability.value != baseBad || evidence.reliability.value != bad
@@ -557,6 +573,19 @@ func adaptiveSchedulerScore(profile AdaptiveSchedulerProfile, baseline, candidat
 	if baseLatency > 0 && candidateLatency > 0 {
 		speedTerm = math.Max(-1, math.Min(1, math.Log(baseLatency/candidateLatency)))
 	}
+	// Only blend comparable, sufficiently sampled streaming rates. Preserve
+	// the established latency-only ranking for unmeasured routes.
+	if baseline.tps > 0 && candidate.tps > 0 {
+		share := 0.44
+		switch profile {
+		case AdaptiveSchedulerSpeed:
+			share = 30.0 / 65
+		case AdaptiveSchedulerEconomy:
+			share = 0.5
+		}
+		tpsTerm := math.Max(-1, math.Min(1, math.Log(candidate.tps/baseline.tps)))
+		speedTerm = (1-share)*speedTerm + share*tpsTerm
+	}
 	costTerm := 0.0
 	if baseRate != candidateRate {
 		costTerm = math.Max(-1, math.Min(1, math.Log((baseRate+1e-6)/(candidateRate+1e-6))))
@@ -582,7 +611,7 @@ func (s *adaptiveSchedulerSelection) modelSignals(account *Account, now time.Tim
 	key.features.warm = warm
 	stats := &s.request.settings.adaptiveScheduler.stats
 	stats.mu.RLock()
-	evidence := stats.evidenceLocked(now, key)
+	evidence := stats.evidenceWithin(now, key, s.request.config.tuning().window())
 	stats.mu.RUnlock()
 	if evidence.reliability.samples >= adaptiveSchedulerMinSamples {
 		bad = evidence.reliability.value
