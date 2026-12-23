@@ -174,3 +174,30 @@ func TestGatewayProviderFingerprintIgnoresKeysAndCredentialURLFields(t *testing.
 	account.Credentials["base_url"] = "https://provider.example/another-tenant"
 	require.NotEqual(t, fingerprint, gatewayProviderFingerprint(account))
 }
+
+func TestFlatBalanceRejectionPreemptsPoolMode(t *testing.T) {
+	account := &Account{ID: 123, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, UpdatedAt: time.Now(), Credentials: map[string]any{"pool_mode": true}}
+	repo := &gatewayCooldownTestRepo{account: account}
+	svc := &OpenAIGatewayService{accountRepo: repo, rateLimitService: &RateLimitService{accountRepo: repo}}
+	body := []byte(`{"code":"INSUFFICIENT_BALANCE","message":"Insufficient account balance"}`)
+	require.True(t, account.IsPoolModeRetryableStatus(403))
+	disable := svc.handleOpenAIAccountUpstreamError(context.Background(), account, 403, nil, body, "model")
+	failure := svc.newOpenAIAccountFailoverError(account, 403, nil, body, "Insufficient account balance", disable, true)
+	require.Equal(t, GatewayFailureReasonUpstreamBalance, failure.Reason)
+	require.True(t, failure.ShouldRetryNextAccount())
+	require.False(t, failure.RetryableOnSameAccount)
+	require.True(t, disable)
+	require.NotNil(t, account.TempUnschedulableUntil)
+	require.WithinDuration(t, time.Now().Add(gatewayBalanceCooldown), *account.TempUnschedulableUntil, time.Second)
+	for _, bad := range []string{
+		`{"code":"INSUFFICIENT_BALANCE","message":"Insufficient account balance","input":"echo"}`,
+		`{"code":"INSUFFICIENT_BALANCE","message":"Insufficient account balance","type":"success"}`,
+		`{"code":"INSUFFICIENT_BALANCE","message":"User quota exceeded"}`,
+		`{"code":"USER_QUOTA_EXCEEDED","message":"Insufficient account balance"}`,
+		`{"message":"Insufficient account balance"}`,
+		`{"code":"INSUFFICIENT_BALANCE","message":"Insufficient account balance","code":"invalid_request"}`,
+	} {
+		require.Empty(t, classifyGatewayUpstreamRejection(403, []byte(bad)), bad)
+	}
+	require.Empty(t, classifyGatewayUpstreamRejection(200, body))
+}

@@ -134,15 +134,16 @@ func (e adaptiveSchedulerEWMA) ptr() *float64 {
 }
 
 type adaptiveSchedulerStats struct {
-	mu        sync.RWMutex
-	series    map[adaptiveSchedulerStatsKey]*list.Element
-	lru       list.List
-	counts    adaptiveSchedulerAttemptCounts
-	decisions [adaptiveSchedulerMaxDecisions]AdaptiveSchedulerDecision
-	nDecision int64
-	nDiff     int64
-	nApplied  int64
-	nExplore  int64
+	migrationStats adaptiveMigrationStats
+	mu             sync.RWMutex
+	series         map[adaptiveSchedulerStatsKey]*list.Element
+	lru            list.List
+	counts         adaptiveSchedulerAttemptCounts
+	decisions      [adaptiveSchedulerMaxDecisions]AdaptiveSchedulerDecision
+	nDecision      int64
+	nDiff          int64
+	nApplied       int64
+	nExplore       int64
 }
 
 func (c *adaptiveSchedulerAttemptCounts) add(outcome adaptiveSchedulerOutcome) {

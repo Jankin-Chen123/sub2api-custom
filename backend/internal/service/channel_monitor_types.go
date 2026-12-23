@@ -150,6 +150,8 @@ type CheckResult struct {
 // remains the one aggregate history row written for each model and scheduler
 // cycle.
 type ChannelMonitorAccountProbeResult struct {
+	// Upper bound including jitter; not persisted in probe history.
+	ProbeInterval   time.Duration `json:"-"`
 	MonitorID       int64
 	GroupID         int64
 	AccountID       int64

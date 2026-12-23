@@ -45,6 +45,8 @@ var adaptiveRequestSequence atomic.Uint64
 
 type adaptiveSchedulerRequest struct {
 	sequence          uint64
+	sessionSeed       atomic.Uint64
+	migration         atomic.Pointer[adaptiveMigration]
 	stickyPrefix      string
 	probeHealth       bool
 	settings          *SettingService
@@ -212,6 +214,12 @@ func newAdaptiveSchedulerSelection(ctx context.Context, groupID *int64, platform
 
 	userID, _ := ctx.Value(ctxkey.UserID).(int64)
 	cohort, exploration, stable := adaptiveSchedulerCohort(id, userID, session)
+	if session != "" {
+		request.sessionSeed.Store(exploration)
+	} else {
+		request.sessionSeed.Store(0)
+	}
+	request.migration.Store(nil)
 	scope := &adaptiveSchedulerSelection{
 		request: request, policy: policy, stable: stable, seed: exploration, requestedModel: modelForMapping,
 		enforce:         policy.Mode == AdaptiveSchedulerEnforce && stable && cohort%10000 < uint64(policy.RolloutPercent)*100,
@@ -513,7 +521,7 @@ func (s *adaptiveSchedulerSelection) probeSnapshot(now time.Time, accountID int6
 	}
 	snapshot, ok := cachedChannelMonitorHealthSnapshot(s.decision.GroupID, accountID, s.decision.Platform, s.requestedModel, now)
 	if !ok || snapshot.SampleCount < channelMonitorHealthMinSamples || snapshot.HealthState == ChannelMonitorHealthStateUnknown ||
-		snapshot.ExpiresAt.IsZero() || (!snapshot.LastProbeAt.IsZero() && now.Sub(snapshot.LastProbeAt) > channelMonitorHealthStaleTTL) {
+		snapshot.ExpiresAt.IsZero() || (!snapshot.LastProbeAt.IsZero() && now.Sub(snapshot.LastProbeAt) >= 2*time.Hour) {
 		return nil
 	}
 	return snapshot

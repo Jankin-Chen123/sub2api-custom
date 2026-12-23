@@ -251,3 +251,223 @@ func TestAdaptiveModelInterleavedRetries(t *testing.T) {
 	stats.record(later, key, adaptiveSchedulerObservation{requestID: 4, outcome: adaptiveSchedulerFailed})
 	require.True(t, stats.evidenceLocked(later, key).avoidUntil.IsZero())
 }
+
+func TestAdaptiveOptionalImageToolRouting(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"model":"gpt-6.1-sol","tools":[{"type":"image_generation"}]}`, true},
+		{`{"model":"gpt-6.1-sol","tools":[{"type":"image_generation"}],"tool_choice":"auto"}`, true},
+		{`{"model":"gpt-6.1-sol","tools":[{"type":"image_generation"}],"tool_choice":"required"}`, false},
+		{`{"model":"gpt-6.1-sol","tool_choice":{"type":"image_generation"}}`, false},
+		{`{"model":"gpt-image-1","tools":[{"type":"image_generation"}]}`, false},
+	} {
+		require.Equal(t, tc.want, OpenAIOptionalImageToolForScheduling([]byte(tc.body)), tc.body)
+	}
+}
+
+type migrationCache struct{ schedulerTestGatewayCache }
+
+func (c *migrationCache) CompareAndBindSessionAccountID(ctx context.Context, g int64, k string, id int64, replace []int64, ttl time.Duration) (bool, error) {
+	old := c.sessionBindings[k]
+	if old != 0 && old != id && (len(replace) == 0 || old != replace[0]) {
+		return false, nil
+	}
+	return true, c.SetSessionAccountID(ctx, g, k, id, ttl)
+}
+
+func TestAdaptiveSlowStickyMigration(t *testing.T) {
+	resetOpenAIAdvancedSchedulerSettingCacheForTest()
+	t.Cleanup(resetOpenAIAdvancedSchedulerSettingCacheForTest)
+	for _, tc := range []struct {
+		name               string
+		delays             []int64
+		peerMS             int64
+		rate               float64
+		want               int64
+		failed, concurrent bool
+	}{
+		{"confirmed slow", []int64{34000, 32000, 42000, 21000, 19000}, 8000, 1.5, 75, false, false},
+		{"transient", []int64{45000, 50000, 9000, 9000, 10000}, 3000, 1, 71, false, false},
+		{"cost", []int64{45000, 45000, 45000, 45000, 45000}, 3000, 2.1, 71, false, false},
+		{"little benefit", []int64{34000, 34000, 34000, 34000, 34000}, 27000, 1, 71, false, false},
+		{"failed trial", []int64{34000, 34000, 34000, 34000, 34000}, 4000, 1, 75, true, false},
+		{"concurrent rebind", []int64{34000, 34000, 34000, 34000, 34000}, 4000, 1, 75, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings := modelRoutingSettings()
+			cfg := settings.adaptiveScheduler.config.Load()
+			cfg.config.Profile = AdaptiveSchedulerSpeed
+			cfg.config.MaxCostPremiumPercent = 100
+			conf := &config.Config{}
+			conf.Gateway.Scheduling.LoadBatchEnabled = true
+			base := 1.0
+			a := Account{ID: 71, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 2, RateMultiplier: &base}
+			b := a
+			b.ID = 75
+			b.RateMultiplier = &tc.rate
+			cache := &migrationCache{}
+			load := &upstreamCostTrackingConcurrencyCache{loadMap: map[int64]*AccountLoadInfo{71: {AccountID: 71}, 75: {AccountID: 75}}}
+			svc := &OpenAIGatewayService{cfg: conf, settingService: settings, cache: cache, accountRepo: schedulerTestOpenAIAccountRepo{accounts: []Account{a, b}}, concurrencyService: NewConcurrencyService(load), rateLimitService: newOpenAIAdvancedSchedulerRateLimitService("false")}
+			prepare := func() context.Context {
+				return svc.PrepareAdaptiveSchedulerRequest(context.Background(), AdaptiveSchedulerResponses, []byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"xhigh"}}`), true)
+			}
+			ctx := prepare()
+			require.NoError(t, svc.BindStickySession(ctx, nil, "dialog", 71))
+			record := func(account *Account, session string, ms int64, warm bool) {
+				c, sc := newAdaptiveSchedulerSelection(prepare(), nil, PlatformOpenAI, "gpt-6.1-sol", session)
+				sc.finish(&AccountSelectionResult{Account: account}, warm)
+				c = BeginAdaptiveSchedulerAttempt(c)
+				at := adaptiveAttemptFromContext(c)
+				at.semantic.Store(ms)
+				markAdaptiveStreamTerminal(at, true)
+				svc.ObserveAdaptiveSchedulerAttempt(c, account, "gpt-6.1-sol", &OpenAIForwardResult{Usage: OpenAIUsage{InputTokens: 350000}}, nil)
+			}
+			for _, ms := range tc.delays {
+				record(&a, "dialog", ms, true)
+				record(&b, "peer", tc.peerMS, false)
+			}
+			pick, _, err := svc.SelectAccountWithScheduler(ctx, nil, "", "dialog", "gpt-6.1-sol", nil, OpenAIUpstreamTransportAny, false)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, pick.Account.ID)
+			defer pick.ReleaseFunc()
+			bound, _ := svc.getStickySessionAccountID(ctx, nil, "dialog")
+			require.Equal(t, int64(71), bound, "selection cannot move a live conversation before success")
+			if tc.want != 75 {
+				return
+			}
+			repeat, _, err := svc.SelectAccountWithScheduler(prepare(), nil, "", "dialog", "gpt-6.1-sol", nil, OpenAIUpstreamTransportAny, false)
+			require.NoError(t, err)
+			require.Equal(t, int64(71), repeat.Account.ID, "only one trial during the hold")
+			repeat.ReleaseFunc()
+			if tc.concurrent {
+				require.NoError(t, svc.BindStickySession(ctx, nil, "dialog", 79))
+			}
+			ctx = BeginAdaptiveSchedulerAttempt(ctx)
+			if tc.failed {
+				svc.ObserveAdaptiveSchedulerAttempt(ctx, &b, "gpt-6.1-sol", nil, &UpstreamFailoverError{StatusCode: 502})
+			} else {
+				adaptiveAttemptFromContext(ctx).semantic.Store(tc.peerMS)
+				markAdaptiveStreamTerminal(adaptiveAttemptFromContext(ctx), true)
+				svc.ObserveAdaptiveSchedulerAttempt(ctx, &b, "gpt-6.1-sol", &OpenAIForwardResult{Usage: OpenAIUsage{InputTokens: 350000}}, nil)
+			}
+			wantBinding := int64(75)
+			if tc.failed {
+				wantBinding = 71
+			}
+			if tc.concurrent {
+				wantBinding = 79
+			}
+			bound, _ = svc.getStickySessionAccountID(ctx, nil, "dialog")
+			require.Equal(t, wantBinding, bound)
+		})
+	}
+}
+
+func TestAdaptiveMigrationWindow(t *testing.T) {
+	now := time.Now()
+	for i, tc := range []struct {
+		tokens    int
+		threshold int64
+	}{
+		{32000, 5000}, {128000, 10000}, {256000, 15000}, {256001, 30000},
+	} {
+		band := migrationBand(tc.tokens)
+		require.Equal(t, uint8(i+1), band)
+		var stats adaptiveMigrationStats
+		key := migrationKey{account: 71, session: 42}
+		stats.add(now.Add(-migrationWindow), key, band, tc.threshold)
+		for range 4 {
+			stats.add(now, key, band, tc.threshold)
+		}
+		w := stats.windows[key]
+		_, slow := w.estimate(now)
+		require.Zero(t, slow, "the oldest sample expired")
+		stats.add(now, key, band, tc.threshold-1)
+		_, slow = w.estimate(now)
+		require.Equal(t, 4, slow)
+		w.holdUntil = now.Add(migrationHold)
+		_, slow = w.estimate(now)
+		require.Zero(t, slow)
+		_, slow = w.estimate(now.Add(migrationHold))
+		require.Equal(t, 4, slow)
+		stats.add(now, key, band%4+1, tc.threshold)
+		_, slow = w.estimate(now.Add(migrationHold))
+		require.Zero(t, slow, "changing context band restarts the session window")
+	}
+}
+
+func TestAdaptiveOptionalPlannerSharesTextAffinity(t *testing.T) {
+	resetOpenAIAdvancedSchedulerSettingCacheForTest()
+	t.Cleanup(resetOpenAIAdvancedSchedulerSettingCacheForTest)
+	const model = "gpt-6.1-sol"
+	const session = "planner-dialog"
+	for _, mode := range []AdaptiveSchedulerMode{AdaptiveSchedulerEnforce, AdaptiveSchedulerShadow, AdaptiveSchedulerOff} {
+		t.Run(string(mode), func(t *testing.T) {
+			settings := modelRoutingSettings()
+			cfg := settings.adaptiveScheduler.config.Load()
+			cfg.config.Mode, cfg.config.Profile = mode, AdaptiveSchedulerSpeed
+			conf := &config.Config{}
+			conf.Gateway.Scheduling.LoadBatchEnabled = true
+			rate := 1.0
+			a := Account{ID: 71, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Concurrency: 2, RateMultiplier: &rate}
+			b := a
+			b.ID = 75
+			load := &upstreamCostTrackingConcurrencyCache{loadMap: map[int64]*AccountLoadInfo{71: {AccountID: 71}, 75: {AccountID: 75}}}
+			svc := &OpenAIGatewayService{
+				cfg: conf, settingService: settings, cache: &migrationCache{},
+				accountRepo:        schedulerTestOpenAIAccountRepo{accounts: []Account{a, b}},
+				concurrencyService: NewConcurrencyService(load), rateLimitService: newOpenAIAdvancedSchedulerRateLimitService("false"),
+			}
+			text := svc.PrepareAdaptiveSchedulerRequest(context.Background(), AdaptiveSchedulerResponses, []byte(`{"model":"gpt-6.1-sol"}`), true)
+			require.NoError(t, svc.BindStickySession(text, nil, session, a.ID))
+			body := []byte(`{"model":"gpt-6.1-sol","tools":[{"type":"image_generation"}],"tool_choice":"auto"}`)
+			require.True(t, OpenAIOptionalImageToolForScheduling(body))
+			prepare := func() context.Context {
+				return svc.PrepareAdaptiveSchedulerRequest(context.Background(), AdaptiveSchedulerResponses, body, true)
+			}
+			require.Equal(t, adaptiveStickyKey(text, 0, session), adaptiveStickyKey(prepare(), 0, session))
+			_, seed, _ := adaptiveSchedulerCohort(0, 0, session)
+			stats := &settings.adaptiveScheduler.stats.migrationStats
+			base := migrationKey{account: a.ID, session: seed, model: model, size: 1}
+			peer := migrationKey{account: b.ID, model: model, size: 1, band: 1}
+			for range 5 {
+				stats.add(time.Now(), base, 1, 9000)
+				stats.add(time.Now(), peer, 1, 1000)
+			}
+			selectPlan := func(ctx context.Context, want int64) {
+				t.Helper()
+				pick, _, err := svc.SelectAccountWithSchedulerForImagePlanning(ctx, nil, "", session, model, nil, "", false, false, false, PlatformOpenAI)
+				require.NoError(t, err)
+				defer pick.ReleaseFunc()
+				require.Equal(t, want, pick.Account.ID)
+			}
+			load.loadMap[75].LoadRate = 100
+			selectPlan(prepare(), a.ID)
+			load.loadMap[75].LoadRate = 0
+			for _, change := range []func(*adaptiveSchedulerRequest){
+				func(r *adaptiveSchedulerRequest) { r.config.Profile = AdaptiveSchedulerBalanced },
+				func(r *adaptiveSchedulerRequest) { r.features.tier = "fast" },
+				func(r *adaptiveSchedulerRequest) { r.features.stream = false },
+				func(r *adaptiveSchedulerRequest) { r.features.effort = "xhigh" },
+			} {
+				ctx := prepare()
+				change(adaptiveRequestFromContext(ctx))
+				selectPlan(ctx, a.ID)
+			}
+			if mode == AdaptiveSchedulerEnforce {
+				pinned, _, err := svc.SelectAccountWithScheduler(prepare(), nil, "resp_previous", session, model, nil, OpenAIUpstreamTransportAny, false)
+				require.NoError(t, err)
+				require.Equal(t, a.ID, pinned.Account.ID)
+				pinned.ReleaseFunc()
+				selectPlan(prepare(), b.ID)
+				decision := settings.adaptiveScheduler.stats.snapshot(time.Now()).RecentDecisions[0]
+				require.Equal(t, "slow_sticky_trial", decision.Reason)
+				require.True(t, decision.Applied)
+			} else {
+				selectPlan(prepare(), a.ID)
+			}
+		})
+	}
+}

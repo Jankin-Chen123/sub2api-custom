@@ -300,3 +300,33 @@ func TestAdvancedOpenAISchedulerHealthInfluenceStaysWithinPriorityTier(t *testin
 func healthInt64Pointer(value int64) *int64 {
 	return &value
 }
+
+func TestScheduledProbeConfidenceSurvivesLongIntervals(t *testing.T) {
+	now := time.Now()
+	var snapshot *ChannelMonitorAccountHealthSnapshot
+	for i := 0; i < 3; i++ {
+		at := now.Add(time.Duration(i) * 41 * time.Minute)
+		row := healthProbeRow(MonitorStatusOperational, at, intPointer(500))
+		row.ProbeInterval = 40 * time.Minute
+		snapshot = AdvanceChannelMonitorAccountHealthSnapshot(snapshot, row, at)
+	}
+	require.Equal(t, 3, snapshot.SampleCount)
+	require.Equal(t, ChannelMonitorHealthStateHealthy, snapshot.HealthState)
+	require.True(t, snapshot.ExpiresAt.After(snapshot.LastProbeAt.Add(41*time.Minute)))
+	require.False(t, snapshot.ExpiresAt.After(snapshot.LastProbeAt.Add(2*time.Hour)))
+	resetChannelMonitorHealthCacheForTest()
+	t.Cleanup(resetChannelMonitorHealthCacheForTest)
+	cacheChannelMonitorHealthSnapshots([]*ChannelMonitorAccountHealthSnapshot{snapshot})
+	sc := &adaptiveSchedulerSelection{
+		request: &adaptiveSchedulerRequest{probeHealth: true}, requestedModel: snapshot.Model,
+		policy:   AdaptiveSchedulerPolicy{Mode: AdaptiveSchedulerEnforce},
+		decision: AdaptiveSchedulerDecision{GroupID: snapshot.GroupID, Platform: PlatformOpenAI},
+	}
+	require.NotNil(t, sc.probeSnapshot(snapshot.LastProbeAt.Add(41*time.Minute), snapshot.AccountID))
+	require.Nil(t, sc.probeSnapshot(snapshot.ExpiresAt, snapshot.AccountID))
+	earlier := healthProbeRow(MonitorStatusFailed, snapshot.LastProbeAt.Add(-time.Minute), nil)
+	require.Equal(t, snapshot, AdvanceChannelMonitorAccountHealthSnapshot(snapshot, earlier, snapshot.LastProbeAt))
+	stale := healthProbeRow(MonitorStatusOperational, snapshot.ExpiresAt, intPointer(20))
+	stale.ProbeInterval = 40 * time.Minute
+	require.Equal(t, 1, AdvanceChannelMonitorAccountHealthSnapshot(snapshot, stale, stale.CheckedAt).SampleCount)
+}

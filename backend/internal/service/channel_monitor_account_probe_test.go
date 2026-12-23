@@ -10,7 +10,7 @@ import (
 )
 
 func TestRunChannelMonitorAccountProbes_ProbesEachDistinctAccountAndAggregatesOperational(t *testing.T) {
-	monitor := &ChannelMonitor{ID: 7, Provider: MonitorProviderOpenAI}
+	monitor := &ChannelMonitor{ID: 7, Provider: MonitorProviderOpenAI, IntervalSeconds: 2400, JitterSeconds: 60}
 	request := ChannelMonitorAccountProbeRequest{Monitor: monitor, GroupID: 9, Model: "gpt-test"}
 	accounts := []Account{
 		probeTestAccount(4), probeTestAccount(2), probeTestAccount(3), probeTestAccount(1), probeTestAccount(2),
@@ -40,6 +40,11 @@ func TestRunChannelMonitorAccountProbes_ProbesEachDistinctAccountAndAggregatesOp
 	}
 	if len(run.Results) != 4 {
 		t.Fatalf("result rows = %d, want four distinct accounts", len(run.Results))
+	}
+	for _, row := range run.Results {
+		if row.ProbeInterval != 41*time.Minute {
+			t.Errorf("probe interval = %v, want 41m including jitter", row.ProbeInterval)
+		}
 	}
 	for id, count := range called {
 		if count != 1 {

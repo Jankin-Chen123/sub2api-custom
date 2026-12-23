@@ -2515,7 +2515,14 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	if strings.TrimSpace(previousResponseID) == "" {
 		guardianParentAccountID = s.resolveOpenAIGuardianParentAccountID(ctx, groupID)
 	}
-	if platform == PlatformOpenAI && requestStage == OpenAIRequestStageText && useUpstreamTokenCost && !requireCompact {
+	// An optional image tool still uses text affinity. Keep token-cost sorting
+	// independent of this decision, including in shadow mode.
+	prepared := adaptiveRequestFromContext(ctx)
+	adaptiveText := requestStage == OpenAIRequestStageText && useUpstreamTokenCost
+	if prepared != nil && prepared.features.protocol == AdaptiveSchedulerResponses && requiredImageCapability == "" {
+		adaptiveText = requestStage == OpenAIRequestStageText || requestStage == OpenAIRequestStageImagePlanning
+	}
+	if platform == PlatformOpenAI && adaptiveText && !requireCompact {
 		var adaptive *adaptiveSchedulerSelection
 		ctx, adaptive = newAdaptiveSchedulerSelection(ctx, groupID, platform, requestedModel, sessionHash)
 		if adaptive != nil {

@@ -45,7 +45,7 @@ UNION ALL
 SELECT account_id, group_id, model, '', '',
  CASE health_state WHEN 'unhealthy' THEN 'failed' WHEN 'degraded' THEN 'unstable' ELSE 'healthy' END, true, provider
  FROM channel_monitor_account_health_snapshots
- WHERE last_probe_at >= $1 AND last_probe_at <= $2 AND expires_at > $2 AND sample_count >= $3
+ WHERE last_probe_at > $2 - interval '2 hours' AND last_probe_at <= $2 AND expires_at > $2 AND sample_count >= $3
  AND health_state IN ('healthy','degraded','unhealthy')`
 
 func (r *opsRepository) AdaptiveRouteEvidence(ctx context.Context, since, now time.Time, minSamples int) ([]service.RouteEvidence, error) {

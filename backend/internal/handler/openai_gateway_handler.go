@@ -809,7 +809,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	}
 
 	pricingCtx = c.Request.Context()
-	if requestPlatform == service.PlatformOpenAI && !imageIntent && !requireCompact {
+	// A planner may advertise image_generation on every turn. Share the
+	// model-scoped text affinity without weakening image authorization.
+	adaptiveText := !imageIntent || service.OpenAIOptionalImageToolForScheduling(body)
+	if requestPlatform == service.PlatformOpenAI && adaptiveText && !requireCompact && !videoRead {
 		pricingCtx = h.gatewayService.PrepareAdaptiveSchedulerRequest(pricingCtx, service.AdaptiveSchedulerResponses, body, reqStream)
 	}
 	if previousResponseID != "" && !allowDedicatedImageContinuation && !compositePoolResponseStateGuardApplies(c, apiKey) {

@@ -77,6 +77,15 @@ type ChannelMonitorAccountHealthSnapshot struct {
 	ExpiresAt            time.Time
 }
 
+// Allow the next scheduled round plus one missed round, with a hard cap
+// so a monitor that stops running cannot vouch for a route indefinitely.
+func channelProbeFreshness(interval time.Duration) time.Duration {
+	if interval <= channelMonitorHealthStaleTTL/2 {
+		return channelMonitorHealthStaleTTL
+	}
+	return 2 * min(interval, time.Hour)
+}
+
 // AdvanceChannelMonitorAccountHealthSnapshot applies one real, applicable
 // probe observation. Skipped observations intentionally return the previous
 // snapshot unchanged and therefore do not affect confidence or score.
@@ -98,8 +107,14 @@ func AdvanceChannelMonitorAccountHealthSnapshot(
 
 	// A stale row is not allowed to provide a free confidence boost when the
 	// first fresh sample arrives after an outage or a long monitor pause.
-	if previous != nil && !previous.LastProbeAt.IsZero() && checkedAt.Sub(previous.LastProbeAt) > channelMonitorHealthStaleTTL {
-		previous = nil
+	ttl := channelProbeFreshness(observation.ProbeInterval)
+	if previous != nil && !previous.LastProbeAt.IsZero() {
+		if checkedAt.Before(previous.LastProbeAt) {
+			return cloneChannelMonitorHealthSnapshot(previous)
+		}
+		if checkedAt.Sub(previous.LastProbeAt) >= ttl || (!previous.ExpiresAt.IsZero() && !checkedAt.Before(previous.ExpiresAt)) {
+			previous = nil
+		}
 	}
 
 	next := &ChannelMonitorAccountHealthSnapshot{
@@ -112,7 +127,7 @@ func AdvanceChannelMonitorAccountHealthSnapshot(
 		LastStatus:  strings.TrimSpace(observation.Status),
 		LastProbeAt: checkedAt,
 		UpdatedAt:   now,
-		ExpiresAt:   checkedAt.Add(channelMonitorHealthStaleTTL),
+		ExpiresAt:   checkedAt.Add(ttl),
 	}
 	if previous != nil {
 		next.Score = clampChannelMonitorHealthScore(previous.Score)

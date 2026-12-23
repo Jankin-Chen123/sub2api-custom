@@ -54,6 +54,12 @@ func classifyGatewayUpstreamRejection(status int, body []byte) GatewayFailureRea
 		node = root.Get("response.error")
 	}
 	if !node.IsObject() {
+		// Some relays return exactly {code,message} without an error wrapper.
+		// Require a matching pair, HTTP status and shape: echoed inputs, user
+		// quota errors and ambiguous 403s must never cool an upstream key.
+		if gatewayBalanceStatus(status) && flatAccountBalanceRejection(root) {
+			return GatewayFailureReasonUpstreamBalance
+		}
 		if root.Get("type").String() != "error" || root.Get("code").String() == "" {
 			return ""
 		}
@@ -62,6 +68,29 @@ func classifyGatewayUpstreamRejection(status int, body []byte) GatewayFailureRea
 	code := strings.ToLower(strings.TrimSpace(node.Get("code").String()))
 	typ := strings.ToLower(strings.TrimSpace(node.Get("type").String()))
 	return classifyGatewayRejectionFields(status, code, typ, node.Get("message").String())
+}
+
+func flatAccountBalanceRejection(root gjson.Result) bool {
+	if !root.IsObject() {
+		return false
+	}
+	var code, message bool
+	valid := true
+	root.ForEach(func(key, value gjson.Result) bool {
+		switch key.Str {
+		case "code":
+			valid = !code && value.Type == gjson.String && (strings.EqualFold(value.Str, "insufficient_balance") || strings.EqualFold(value.Str, "insufficient_account_balance"))
+			code = true
+		case "message":
+			msg := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value.Str)), ".")
+			valid = !message && value.Type == gjson.String && (msg == "insufficient account balance" || msg == "insufficient balance")
+			message = true
+		default:
+			valid = false
+		}
+		return valid
+	})
+	return valid && code && message
 }
 
 func classifyGatewayRejectionFields(status int, code, typ, message string) GatewayFailureReason {

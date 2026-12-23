@@ -115,9 +115,11 @@ func (s *OpenAIGatewayService) ObserveAdaptiveSchedulerAttempt(ctx context.Conte
 	}
 	outcome := adaptiveSchedulerClassifyOutcome(ctx, attempt, result != nil, (result != nil && result.ClientDisconnect) || attempt.disconnected, forwardErr)
 	observeGatewaySupplierAttempt(ctx, attempt, outcome, forwardErr)
-	if request := adaptiveRequestFromContext(ctx); request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
+	request := adaptiveRequestFromContext(ctx)
+	if request == nil || request.config.forGroup(request.groupID.Load()).Mode == AdaptiveSchedulerOff {
 		return
 	}
+	s.observeAdaptiveMigration(ctx, request, account, model, result, outcome)
 	rememberAdaptiveSupplierFailure(ctx, account, outcome, forwardErr)
 	observation := adaptiveSchedulerObservation{outcome: outcome}
 	if result != nil {

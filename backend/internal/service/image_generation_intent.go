@@ -561,3 +561,15 @@ func openAIJSONString(value gjson.Result) string {
 	}
 	return strings.TrimSpace(value.String())
 }
+
+// OpenAIOptionalImageToolForScheduling only classifies the planner's text
+// turn. Permission, concurrency, size and native capability checks still use
+// the original image intent. Never route a forced image through this path.
+func OpenAIOptionalImageToolForScheduling(body []byte) bool {
+	root := parseRawJSONView(body)
+	if isOpenAIImageGenerationModel(root.Get("model").String()) || !openAIJSONToolsContainNativeImageGeneration(root.Get("tools")) {
+		return false
+	}
+	choice := root.Get("tool_choice")
+	return !choice.Exists() || (choice.Type == gjson.String && (choice.Str == "auto" || choice.Str == "none"))
+}

@@ -168,6 +168,9 @@ func runChannelMonitorAccountProbes(
 	for _, row := range rows {
 		if row != nil {
 			row.RoundDurationMs = roundDurationMs
+			if m := request.Monitor; m != nil && m.IntervalSeconds > 0 {
+				row.ProbeInterval = time.Duration(min(m.IntervalSeconds, 7200)+min(max(m.JitterSeconds, 0), 7200)) * time.Second
+			}
 		}
 	}
 

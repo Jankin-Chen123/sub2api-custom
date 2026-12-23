@@ -1377,6 +1377,11 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 					} else if !parentHealthyForShadow(account, s.parentAccountLookup(ctx)) {
 						_ = s.deleteStickySessionAccountID(ctx, groupID, sessionHash)
 					} else {
+						if len(excludedIDs) == 0 && !requireCompact {
+							if trial := s.tryAdaptiveMigration(ctx, groupID, sessionHash, account, accounts, requestedModel, requiredTransport, requiredCapability); trial != nil {
+								return trial, nil
+							}
+						}
 						result, err := s.tryAcquireAccountSlot(ctx, accountID, account.Concurrency)
 						if err == nil && result != nil && result.Acquired {
 							selection, selectErr := s.newAcquiredSelectionResult(ctx, groupID, account, result.ReleaseFunc)
