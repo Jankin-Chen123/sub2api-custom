@@ -347,7 +347,7 @@ func TestForwardOpenAIAPIKeyVideoReadPreUploadAndPostUploadBoundaries(t *testing
 		_, err := svc.Forward(ctx, c, newAccount(), body)
 		require.Error(t, err)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
-		require.Contains(t, rec.Body.String(), "does not support video_read")
+		require.Contains(t, rec.Body.String(), "当前模型不支持 video_read")
 		require.Empty(t, upstream.snapshot())
 	})
 
