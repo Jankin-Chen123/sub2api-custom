@@ -1337,7 +1337,7 @@ func TestGatewayVideoReadSparkSchedulingAndChannelAliasRestoration(t *testing.T)
 	h.router.ServeHTTP(wSpark, sparkReq)
 	require.Equal(t, http.StatusBadRequest, wSpark.Code, "%s", wSpark.Body.String())
 	require.Equal(t, "invalid_request_error", gjson.GetBytes(wSpark.Body.Bytes(), "error.type").String())
-	require.Equal(t, "请求参数无效，请检查接口要求后重试。", gjson.GetBytes(wSpark.Body.Bytes(), "error.message").String())
+	require.Equal(t, "当前模型不支持 video_read，请更换支持视频理解的模型。", gjson.GetBytes(wSpark.Body.Bytes(), "error.message").String())
 	require.Len(t, h.upstream.snapshot(), callsBeforeSpark)
 }
 
