@@ -1128,6 +1128,7 @@ func TestForwardAsChatCompletions_BufferedContextWindowResponseFailedReturnsErro
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.True(t, IsOpsRequestScopedError(c))
 	require.Contains(t, rec.Body.String(), "context_length_exceeded")
 	require.Contains(t, rec.Body.String(), "输入超过模型的上下文长度限制")
 }
@@ -1174,6 +1175,7 @@ func TestForwardAsChatCompletions_StreamContextWindowResponseFailedReturnsErrorW
 	require.False(t, errors.As(err, &failoverErr))
 	require.True(t, c.Writer.Written())
 	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.True(t, IsOpsRequestScopedError(c))
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
 	require.Contains(t, rec.Body.String(), "context_length_exceeded")
 	require.Contains(t, rec.Body.String(), "输入超过模型的上下文长度限制")

@@ -274,6 +274,10 @@ func Upstream(status int, body []byte) Error {
 	}
 	if !isProviderState(detail.Get("code").Str) && !isProviderState(detail.Get("type").Str) {
 		switch {
+		case (status == http.StatusBadRequest || status == 0) && missingJSONObjectHint(detail.Get("message").Str):
+			e := fromDetail(http.StatusBadRequest, detail)
+			e.Message = jsonObjectHint
+			return e
 		case contextLengthFailure(status, detail):
 			return clientError(clientStatus(status), "context_length_exceeded", SafeParam(detail.Get("param").Str))
 		case status == http.StatusBadRequest && strings.EqualFold(strings.TrimSpace(detail.Get("message").Str), "cached content is too small"):
@@ -363,7 +367,7 @@ func fromDetail(status int, detail gjson.Result) Error {
 			return clientError(http.StatusRequestEntityTooLarge, "request_too_large", "")
 		case "invalid_request_error", "invalid_value", "unknown_parameter", "invalid_type", "invalid_json",
 			"invalid_parameter", "missing_required_parameter", "unsupported_parameter", "unsupported_value",
-			"invalid_input", "invalid_prompt", "invalid_tool_arguments", "invalid_function_parameters",
+			"invalid_input", "invalid_prompt", "invalid_json_schema", "invalid_request", "invalid_tool_arguments", "invalid_function_parameters",
 			"invalid_encrypted_content", "unsupported_image", "image_generation_user_error", "model_specific_rejection",
 			"invalid_image", "invalid_image_format", "invalid_image_url", "image_parse_error",
 			"image_invalid_size", "invalid_size", "image_too_large", "unsupported_file", "invalid_file",
@@ -484,7 +488,7 @@ func publicParameterName(name string) bool {
 	case "model", "messages", "input", "role", "content", "type", "text", "input_text",
 		"tools", "tool_choice", "tool_calls", "function", "functions", "name", "arguments", "parameters",
 		"max_tokens", "max_output_tokens", "max_completion_tokens", "temperature", "top_p", "stop",
-		"reasoning", "reasoning_effort", "effort", "mode", "stream", "stream_options", "response_format", "thinking", "session",
+		"reasoning", "reasoning_effort", "effort", "mode", "stream", "stream_options", "response_format", "format", "thinking", "session",
 		"previous_response_id", "call_id", "item_reference", "instructions", "metadata", "service_tier", "encrypted_content",
 		"image", "image_url", "size", "quality", "prompt", "file", "file_id", "output_format", "n", "parallel_tool_calls",
 		"contents", "parts", "generation_config", "cached_content", "ttl":

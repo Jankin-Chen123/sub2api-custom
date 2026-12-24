@@ -9,7 +9,15 @@ import (
 
 // Code-based messages are for gateway-owned codes and the documented upstream
 // codes that Upstream explicitly recognizes.
+const jsonObjectHint = "使用 json_object 格式时，请在输入消息中明确包含 JSON。"
+
+func missingJSONObjectHint(text string) bool {
+	return strings.Contains(text, "must contain the word 'json'") && strings.Contains(text, "json_object")
+}
+
 var messagesByCode = map[string]string{
+	"invalid_prompt":                         "输入提示无效，请检查请求内容后重试。",
+	"invalid_json_schema":                    "JSON Schema 无效，请检查响应格式。",
 	"API_KEY_REQUIRED":                       "缺少 API 密钥，请通过请求头提供密钥。",
 	"INVALID_API_KEY":                        "API 密钥无效，请检查客户端中的密钥配置。",
 	"API_KEY_DISABLED":                       "API 密钥已停用，请在控制台检查密钥状态。",
@@ -104,41 +112,47 @@ var messagesByCode = map[string]string{
 }
 
 var legacyMessages = map[string]string{
-	"Invalid API key":                                       messagesByCode["INVALID_API_KEY"],
-	"API key is required":                                   messagesByCode["API_KEY_REQUIRED"],
-	"API key is disabled":                                   messagesByCode["API_KEY_DISABLED"],
-	"API key 已过期":                                           messagesByCode["API_KEY_EXPIRED"],
-	"API key 额度已用完":                                         messagesByCode["API_KEY_QUOTA_EXHAUSTED"],
-	"API Key 所属分组已删除":                                       messagesByCode["GROUP_DELETED"],
-	"API Key 所属分组已停用":                                       messagesByCode["GROUP_DISABLED"],
-	"API Key 所属专属分组不再允许当前用户使用":                              messagesByCode["GROUP_NOT_ALLOWED"],
-	"Too many invalid authentication attempts; retry later": messagesByCode["INVALID_AUTH_RATE_LIMITED"],
-	"Query parameter api_key is deprecated. Use Authorization header or key instead.": "请通过 Authorization 请求头或 key 参数传入 API 密钥。",
-	"API key authentication is temporarily unavailable":                               messagesByCode["API_KEY_AUTH_OVERLOADED"],
-	"User associated with API key not found":                                          messagesByCode["USER_NOT_FOUND"],
-	"User account is not active":                                                      messagesByCode["USER_INACTIVE"],
-	"No active subscription found for this group":                                     messagesByCode["SUBSCRIPTION_NOT_FOUND"],
-	"Insufficient account balance":                                                    messagesByCode["INSUFFICIENT_BALANCE"],
-	"insufficient balance":                                                            messagesByCode["INSUFFICIENT_BALANCE"],
-	"Image generation is not enabled for this group":                                  "当前分组未开放图像生成，请选择支持图像生成的分组。",
-	"This group is restricted to Claude Code clients":                                 "当前分组仅开放给 Claude Code 客户端，请更换客户端或分组。",
-	"daily usage limit exceeded":                                                      "订阅日额度已用完，请等待额度恢复后重试。",
-	"weekly usage limit exceeded":                                                     "订阅周额度已用完，请等待额度恢复后重试。",
-	"monthly usage limit exceeded":                                                    "订阅月额度已用完，请等待额度恢复后重试。",
-	"api key 5小时限额已用完":                                                                "API 密钥的 5 小时额度已用完，请等待额度恢复后重试。",
-	"api key 1天限额已用完":                                                                 "API 密钥日额度已用完，请等待额度恢复后重试。",
-	"api key 7天限额已用完":                                                                 "API 密钥周额度已用完，请等待额度恢复后重试。",
-	"group requests-per-minute limit exceeded":                                        "当前分组的每分钟请求数已达上限，请稍后重试。",
-	"user requests-per-minute limit exceeded":                                         "当前账号的每分钟请求数已达上限，请稍后重试。",
-	"prompt is too long":                                                              messagesByCode["context_length_exceeded"],
-	"Request body is empty":                                                           "请求体为空，请提供请求数据。",
-	"Failed to read request body":                                                     "无法读取请求体，请检查请求数据是否完整。",
-	"Timed out reading request body":                                                  "读取请求体超时，请检查网络连接后重试。",
-	"Failed to parse request body":                                                    "无法解析请求体，请检查 JSON 格式。",
-	"Invalid request body":                                                            "请求体无效，请检查 JSON 格式。",
-	"Invalid JSON":                                                                    "请求体不是有效的 JSON，请检查格式后重试。",
-	"invalid JSON payload":                                                            "请求数据不是有效的 JSON，请检查格式后重试。",
-	"Request body must be valid UTF-8 JSON. Send UTF-8 encoded bytes.":                "请求体须使用 UTF-8 编码的有效 JSON。",
+	"Request blocked by safeguards":                                           messagesByCode["content_policy_violation"],
+	"No compatible Gemini accounts available for Interactions API":            "当前没有支持 Interactions API 的 Gemini 账号。",
+	"video_read requires an OpenAI OAuth or video_read-enabled API key group": "video_read 需要 OpenAI OAuth 或已开启视频读取的 API 密钥分组。",
+	"video_read requires an OpenAI OAuth or video_read-enabled API key model": "video_read 需要 OpenAI OAuth 或已开启视频读取的 API 密钥模型。",
+	"video_read is not available on the upstream ChatGPT account plan (video_understanding tool is not enabled for this workspace or subscription; use a ChatGPT Plus or Pro account)": "当前账号套餐未开放 video_read，请换用支持视频理解的账号。",
+
+	"Invalid API key":     messagesByCode["INVALID_API_KEY"],
+	"API key is required": messagesByCode["API_KEY_REQUIRED"],
+	"API key is disabled": messagesByCode["API_KEY_DISABLED"],
+	"API key 已过期":         messagesByCode["API_KEY_EXPIRED"],
+	"API key 额度已用完":       messagesByCode["API_KEY_QUOTA_EXHAUSTED"],
+	"API Key 所属分组已删除":     messagesByCode["GROUP_DELETED"],
+	"API Key 所属分组已停用":     messagesByCode["GROUP_DISABLED"],
+	"API Key 所属专属分组不再允许当前用户使用":                                                            messagesByCode["GROUP_NOT_ALLOWED"],
+	"Too many invalid authentication attempts; retry later":                               messagesByCode["INVALID_AUTH_RATE_LIMITED"],
+	"Query parameter api_key is deprecated. Use Authorization header or key instead.":     "请通过 Authorization 请求头或 key 参数传入 API 密钥。",
+	"API key authentication is temporarily unavailable":                                   messagesByCode["API_KEY_AUTH_OVERLOADED"],
+	"User associated with API key not found":                                              messagesByCode["USER_NOT_FOUND"],
+	"User account is not active":                                                          messagesByCode["USER_INACTIVE"],
+	"No active subscription found for this group":                                         messagesByCode["SUBSCRIPTION_NOT_FOUND"],
+	"Insufficient account balance":                                                        messagesByCode["INSUFFICIENT_BALANCE"],
+	"insufficient balance":                                                                messagesByCode["INSUFFICIENT_BALANCE"],
+	"Image generation is not enabled for this group":                                      "当前分组未开放图像生成，请选择支持图像生成的分组。",
+	"This group is restricted to Claude Code clients":                                     "当前分组仅开放给 Claude Code 客户端，请更换客户端或分组。",
+	"daily usage limit exceeded":                                                          "订阅日额度已用完，请等待额度恢复后重试。",
+	"weekly usage limit exceeded":                                                         "订阅周额度已用完，请等待额度恢复后重试。",
+	"monthly usage limit exceeded":                                                        "订阅月额度已用完，请等待额度恢复后重试。",
+	"api key 5小时限额已用完":                                                                    "API 密钥的 5 小时额度已用完，请等待额度恢复后重试。",
+	"api key 1天限额已用完":                                                                     "API 密钥日额度已用完，请等待额度恢复后重试。",
+	"api key 7天限额已用完":                                                                     "API 密钥周额度已用完，请等待额度恢复后重试。",
+	"group requests-per-minute limit exceeded":                                            "当前分组的每分钟请求数已达上限，请稍后重试。",
+	"user requests-per-minute limit exceeded":                                             "当前账号的每分钟请求数已达上限，请稍后重试。",
+	"prompt is too long":                                                                  messagesByCode["context_length_exceeded"],
+	"Request body is empty":                                                               "请求体为空，请提供请求数据。",
+	"Failed to read request body":                                                         "无法读取请求体，请检查请求数据是否完整。",
+	"Timed out reading request body":                                                      "读取请求体超时，请检查网络连接后重试。",
+	"Failed to parse request body":                                                        "无法解析请求体，请检查 JSON 格式。",
+	"Invalid request body":                                                                "请求体无效，请检查 JSON 格式。",
+	"Invalid JSON":                                                                        "请求体不是有效的 JSON，请检查格式后重试。",
+	"invalid JSON payload":                                                                "请求数据不是有效的 JSON，请检查格式后重试。",
+	"Request body must be valid UTF-8 JSON. Send UTF-8 encoded bytes.":                    "请求体须使用 UTF-8 编码的有效 JSON。",
 	"OpenAI WSv1 is temporarily unsupported. Please enable responses_websockets_v2.":      "Responses WebSocket v1 暂不可用，请使用 WebSocket v2。",
 	"This account only allows Codex official clients":                                     "此接口仅兼容官方 Codex 客户端。",
 	"Responses WebSocket API only supports OpenAI-compatible models for composite groups": "此模型不支持 Responses WebSocket，请更换模型。",
@@ -214,6 +228,9 @@ var requestSizeMessage = regexp.MustCompile(`^Request body too large, limit is (
 
 func localMessage(status int, errType, code, diagnostic string) string {
 	diagnostic = strings.TrimSpace(diagnostic)
+	if status == http.StatusBadRequest && missingJSONObjectHint(diagnostic) {
+		return jsonObjectHint
+	}
 	// Known local limits can include a number. Other dynamic inputs are not
 	// interpolated, including values and names reported by validators.
 	if status == http.StatusRequestEntityTooLarge {

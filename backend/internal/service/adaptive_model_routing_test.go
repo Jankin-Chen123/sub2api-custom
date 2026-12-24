@@ -47,6 +47,13 @@ func TestAdaptiveModelBinding(t *testing.T) {
 	id, err = gateway.GetCachedSessionAccountID(a, &group, session)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), id)
+	require.NoError(t, gateway.RollbackTentativeStickySession(a, &group, session, 1, 3))
+	id, err = gateway.GetCachedSessionAccountID(a, &group, session)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), id)
+	id, err = gateway.GetCachedSessionAccountID(b, &group, session)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), id)
 	for _, mode := range []AdaptiveSchedulerMode{AdaptiveSchedulerOff, AdaptiveSchedulerShadow, AdaptiveSchedulerEnforce} {
 		c := prepare("model-b", AdaptiveSchedulerMessages)
 		adaptiveRequestFromContext(c).config.GroupOverrides = map[string]AdaptiveSchedulerPolicy{"9": {Mode: mode, RolloutPercent: 0}}
